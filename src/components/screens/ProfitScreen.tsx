@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product, Transaction, ServiceTransaction, ExtraIncome } from '@/lib/types';
-import { TrendingUp, Calendar, ChevronDown, Package, IndianRupee, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { TrendingUp, Calendar, CalendarDays, ChevronDown, Package, IndianRupee, ArrowUpRight, ArrowDownRight, Wrench, ArrowLeftRight, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { getTransactionsOffline, getProductsOffline, getServiceTransactionsOffline, getExtraIncomeOffline, localDateStr, isRevenueSale } from '@/lib/offline-service';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -56,6 +56,24 @@ interface ProductProfit {
   cost: number;
   profit: number;
   margin: number; // percentage
+}
+
+// v2.49.0 — one profit SOURCE line inside a day's expanded breakdown
+// (every sale bill / service income-expense / extra income entry of that day)
+type DaySourceItem =
+  | { kind: 'sale'; name: string; qty: number; profit: number }
+  | { kind: 'service'; name: string; cat: 'repairing' | 'withdraw-deposit'; income: boolean; amount: number }
+  | { kind: 'extra'; name: string; amount: number };
+
+// One date row of the Day-wise Profit list (same canonical profit definition
+// as the total card: sale profit + net service + extra income)
+interface DayProfitRow {
+  date: string;
+  saleProfit: number;
+  serviceNet: number;
+  extra: number;
+  total: number;
+  items: DaySourceItem[];
 }
 
 // Date range preset
@@ -121,6 +139,8 @@ export default function ProfitScreen() {
   const [extraIncome, setExtraIncome] = useState<ExtraIncome[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAllProducts, setShowAllProducts] = useState(false);
+  // v2.49.0 — which day's profit-source breakdown is expanded (one at a time)
+  const [expandedDay, setExpandedDay] = useState<string | null>(null);
 
   const fetchData = useCallback(async () => {
     if (!user?.id) return;
@@ -299,6 +319,68 @@ export default function ProfitScreen() {
     return Array.from(dailyMap.values());
   }, [sellTransactions, dateRange, productMap, extraIncome]);
 
+  // v2.49.0 — Day-wise profit rows: every date in range that earned or lost
+  // profit, with ALL of that day's profit sources (each sale, each service
+  // income/expense, each extra income). Grouping uses the transaction's own
+  // LOCAL day — `date` is normalized to YYYY-MM-DD at read time (legacy ISO
+  // rows are sliced the same way), so rows always match the total card.
+  const dayProfitRows = useMemo<DayProfitRow[]>(() => {
+    const map = new Map<string, DayProfitRow>();
+    const rowFor = (day: string): DayProfitRow => {
+      let r = map.get(day);
+      if (!r) {
+        r = { date: day, saleProfit: 0, serviceNet: 0, extra: 0, total: 0, items: [] };
+        map.set(day, r);
+      }
+      return r;
+    };
+
+    for (const t of sellTransactions) {
+      const day = (t.date || '').slice(0, 10);
+      if (!day) continue;
+      const row = rowFor(day);
+      const profit = (t.totalAmount || 0) - costOf(t);
+      row.saleProfit += profit;
+      row.items.push({
+        kind: 'sale',
+        name: productMap.get(t.productId)?.name ?? t.product?.name ?? 'Unknown',
+        qty: t.quantity || 0,
+        profit,
+      });
+    }
+
+    for (const s of serviceTransactions) {
+      if (!inRange(s.date)) continue;
+      const day = (s.date || '').slice(0, 10);
+      if (!day) continue;
+      const row = rowFor(day);
+      const income = s.transactionType === 'income';
+      const amount = s.amount || 0;
+      row.serviceNet += income ? amount : -amount;
+      row.items.push({
+        kind: 'service',
+        name: s.purpose || (s.categoryType === 'repairing' ? 'Repairing' : 'Withdraw/Deposit'),
+        cat: s.categoryType,
+        income,
+        amount,
+      });
+    }
+
+    for (const e of extraIncome) {
+      if (!inRange(e.date)) continue;
+      const day = (e.date || '').slice(0, 10);
+      if (!day) continue;
+      const row = rowFor(day);
+      row.extra += e.amount || 0;
+      row.items.push({ kind: 'extra', name: e.sourceName || e.note || 'Extra Income', amount: e.amount || 0 });
+    }
+
+    const rows = Array.from(map.values());
+    for (const r of rows) r.total = r.saleProfit + r.serviceNet + r.extra;
+    rows.sort((a, b) => b.date.localeCompare(a.date));
+    return rows;
+  }, [sellTransactions, serviceTransactions, extraIncome, inRange, costOf, productMap]);
+
   // Display products - show top 5 by default, expandable
   const displayedProducts = useMemo(() => {
     return showAllProducts ? productProfits : productProfits.slice(0, 5);
@@ -307,6 +389,26 @@ export default function ProfitScreen() {
   // Margin based on PRODUCT profit vs product revenue (service income would
   // otherwise push margin above 100%).
   const profitMargin = totalRevenue > 0 ? Math.round((productProfit / totalRevenue) * 100) : 0;
+
+  // v2.49.0 — day-wise helpers
+  const todayStr = localDateStr();
+  const fmtDayLabel = (dateStr: string) => {
+    const d = new Date(`${dateStr}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return dateStr;
+    return d.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' });
+  };
+  const daySrcLabels = {
+    sale: language === 'bn' ? 'বিক্রি' : language === 'hi' ? 'बिक्री' : 'Sales',
+    service: language === 'bn' ? 'সার্ভিস' : language === 'hi' ? 'सेवा' : 'Service',
+    extra: language === 'bn' ? 'এক্সট্রা' : language === 'hi' ? 'अतिरिक्त' : 'Extra',
+    sources: language === 'bn' ? 'টি সোর্স' : language === 'hi' ? 'स्रोत' : 'sources',
+    today: language === 'bn' ? 'আজ' : language === 'hi' ? 'आज' : 'Today',
+    dayTotal: language === 'bn' ? 'দিনের মোট প্রফিট' : language === 'hi' ? 'दिन का कुल लाभ' : "Day's Total Profit",
+    productSale: language === 'bn' ? 'প্রোডাক্ট বিক্রি' : language === 'hi' ? 'उत्पाद बिक्री' : 'Product Sale',
+    serviceIncome: language === 'bn' ? 'সার্ভিস আয়' : language === 'hi' ? 'सेवा आय' : 'Service Income',
+    serviceExpense: language === 'bn' ? 'সার্ভিস খরচ' : language === 'hi' ? 'सेवा व्यय' : 'Service Expense',
+    extraIncome: language === 'bn' ? 'এক্সট্রা আয়' : language === 'hi' ? 'अतिरिक्त आय' : 'Extra Income',
+  };
 
   return (
     <div className="animated-bg min-h-screen pb-24">
@@ -482,6 +584,135 @@ export default function ProfitScreen() {
             </div>
           ) : (
             <LazyBarChart data={chartData} />
+          )}
+        </div>
+
+        {/* v2.49.0 — Day-wise Profit: tap any date's profit → ALL profit sources of that day */}
+        <div className="mb-6">
+          <div className="flex items-center gap-2 mb-3">
+            <CalendarDays size={16} className="text-emerald-400" />
+            <h2 className="text-sm font-bold">
+              {language === 'bn' ? 'দিন অনুযায়ী প্রফিট' : language === 'hi' ? 'दिनवार लाभ' : 'Day-wise Profit'}
+            </h2>
+          </div>
+
+          {loading ? (
+            <div className="text-center py-8 text-white/40">{t('loading', language)}</div>
+          ) : dayProfitRows.length === 0 ? (
+            <div className="glass-card p-6 text-center text-white/40">{t('noData', language)}</div>
+          ) : (
+            <div className="space-y-2 max-h-96 overflow-y-auto">
+              {dayProfitRows.map((row, idx) => {
+                const expanded = expandedDay === row.date;
+                const subParts: string[] = [];
+                if (row.saleProfit !== 0) subParts.push(`${daySrcLabels.sale} ₹${row.saleProfit.toLocaleString()}`);
+                if (row.serviceNet !== 0) subParts.push(`${daySrcLabels.service} ₹${row.serviceNet.toLocaleString()}`);
+                if (row.extra !== 0) subParts.push(`${daySrcLabels.extra} ₹${row.extra.toLocaleString()}`);
+                return (
+                  <motion.div
+                    key={row.date}
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: Math.min(idx * 0.03, 0.3) }}
+                    className="glass-card overflow-hidden"
+                  >
+                    {/* date row — the tap target (date's profit) */}
+                    <button
+                      onClick={() => setExpandedDay(expanded ? null : row.date)}
+                      className="w-full p-4 flex items-center justify-between gap-3 text-left"
+                      aria-expanded={expanded}
+                      aria-label={`${fmtDayLabel(row.date)} profit ₹${row.total.toLocaleString()}`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold">{fmtDayLabel(row.date)}</span>
+                          {row.date === todayStr && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-[#D4A853]/20 text-[#D4A853] font-semibold">
+                              {daySrcLabels.today}
+                            </span>
+                          )}
+                          <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-white/5 text-white/50 font-medium">
+                            {row.items.length} {daySrcLabels.sources}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-white/40 mt-1 truncate">
+                          {subParts.length > 0 ? subParts.join(' · ') : `₹${row.total.toLocaleString()}`}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`text-sm font-bold ${row.total >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                          ₹{row.total.toLocaleString()}
+                        </span>
+                        <ChevronDown size={16} className={`text-white/40 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                      </div>
+                    </button>
+
+                    {/* expanded — EVERY profit source of this day */}
+                    <AnimatePresence>
+                      {expanded && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="px-4 pb-4 pt-3 border-t border-white/5 bg-white/[0.02] space-y-2.5">
+                            {row.items.map((item, i) => {
+                              const icon = item.kind === 'sale'
+                                ? <Package size={13} className="text-emerald-400" />
+                                : item.kind === 'service'
+                                  ? (item.cat === 'repairing'
+                                    ? <Wrench size={13} className={item.income ? 'text-emerald-400' : 'text-orange-400'} />
+                                    : <ArrowLeftRight size={13} className={item.income ? 'text-emerald-400' : 'text-orange-400'} />)
+                                  : <Sparkles size={13} className="text-[#D4A853]" />;
+                              const kindLabel = item.kind === 'sale'
+                                ? daySrcLabels.productSale
+                                : item.kind === 'service'
+                                  ? (item.income ? daySrcLabels.serviceIncome : daySrcLabels.serviceExpense)
+                                  : daySrcLabels.extraIncome;
+                              const amountText = item.kind === 'sale'
+                                ? `${item.profit >= 0 ? '+' : '-'}₹${Math.abs(item.profit).toLocaleString()}`
+                                : item.kind === 'service'
+                                  ? `${item.income ? '+' : '-'}₹${Math.abs(item.amount).toLocaleString()}`
+                                  : `+₹${Math.abs(item.amount).toLocaleString()}`;
+                              const amountClass = item.kind === 'sale'
+                                ? (item.profit >= 0 ? 'text-green-400' : 'text-red-400')
+                                : item.kind === 'service'
+                                  ? (item.income ? 'text-green-400' : 'text-orange-400')
+                                  : 'text-green-400';
+                              return (
+                                <div key={`${row.date}-item-${i}`} className="flex items-center justify-between gap-3">
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span className="w-7 h-7 rounded-lg bg-white/5 flex items-center justify-center shrink-0">
+                                      {icon}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-medium truncate">
+                                        {item.kind === 'sale' && item.qty > 1 ? `${item.name} ×${item.qty}` : item.name}
+                                      </p>
+                                      <p className="text-[9px] text-white/35">{kindLabel}</p>
+                                    </div>
+                                  </div>
+                                  <span className={`text-xs font-bold shrink-0 ${amountClass}`}>{amountText}</span>
+                                </div>
+                              );
+                            })}
+                            {/* day total — equals the tapped profit above */}
+                            <div className="flex items-center justify-between pt-2.5 mt-0.5 border-t border-white/5">
+                              <span className="text-xs font-semibold text-white/60">{daySrcLabels.dayTotal}</span>
+                              <span className={`text-xs font-bold ${row.total >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                                ₹{row.total.toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </motion.div>
+                );
+              })}
+            </div>
           )}
         </div>
 
