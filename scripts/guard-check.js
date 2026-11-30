@@ -214,22 +214,23 @@ function hookExecOk(p) {
 function checkHooks() {
   let hp = '';
   try { hp = git('config core.hooksPath'); } catch { /* unset */ }
-  const pre = path.join(ROOT, '.githooks', 'pre-commit');
-  const msg = path.join(ROOT, '.githooks', 'commit-msg');
-  const both = fs.existsSync(pre) && fs.existsSync(msg);
-  if (!both) {
-    soft('.githooks/pre-commit or .githooks/commit-msg missing from the tree');
+  // pre-push (v2.48.0) is the full-tree push gate: guard + eslint . + tsc
+  const names = ['pre-commit', 'commit-msg', 'pre-push'];
+  const hooks = names.map((n) => path.join(ROOT, '.githooks', n));
+  const all = hooks.every((p) => fs.existsSync(p));
+  if (!all) {
+    soft('.githooks hooks incomplete — pre-commit, commit-msg AND pre-push must all exist');
     return false;
   }
   // v2.40.0: existence alone is NOT enough — git SILENTLY skips non-executable
   // hooks (sandbox restores / 100644 index modes strip the bit). Caught live:
   // a commit slipped through with "hook was ignored because it's not executable".
-  const execOk = hookExecOk(pre) && hookExecOk(msg);
+  const execOk = hooks.every(hookExecOk);
   if (hp === '.githooks' && execOk) {
-    console.log('✅ resurrection hooks installed (core.hooksPath=.githooks: pre-commit + commit-msg, executable)');
+    console.log('✅ bug-guard hooks installed (core.hooksPath=.githooks: pre-commit + commit-msg + pre-push, executable)');
     return true;
   }
-  if (hp !== '.githooks') soft(`core.hooksPath is "${hp || '(unset)'}" — resurrection hooks NOT active`);
+  if (hp !== '.githooks') soft(`core.hooksPath is "${hp || '(unset)'}" — bug-guard hooks NOT active`);
   if (!execOk) soft('.githooks hooks lost the executable bit — git silently SKIPS them (chmod +x / update-index --chmod=+x)');
   return false;
 }
@@ -279,10 +280,16 @@ function repair({ junk, localOnly, behind }, residueHits) {
   if (!checkHooks()) {
     git('config core.hooksPath .githooks');
     try {
-      fs.chmodSync(path.join(ROOT, '.githooks', 'pre-commit'), 0o755);
-      fs.chmodSync(path.join(ROOT, '.githooks', 'commit-msg'), 0o755);
+      for (const name of ['pre-commit', 'commit-msg', 'pre-push']) {
+        const p = path.join(ROOT, '.githooks', name);
+        if (fs.existsSync(p)) fs.chmodSync(p, 0o755);
+        // core.filemode=false sandboxes DROP the exec bit on git add — force
+        // the INDEX mode too, or fresh clones get 100644 hooks that git
+        // silently skips (caught live in v2.48.0: pre-push committed 100644)
+        try { git(`update-index --chmod=+x .githooks/${name}`); } catch { /* best-effort */ }
+      }
     } catch { /* chmod best-effort — index mode 100755 also restores it */ }
-    console.log('🔧 core.hooksPath=.githooks installed + hooks chmod +x');
+    console.log('🔧 core.hooksPath=.githooks installed + hooks chmod +x (disk + index)');
   }
 }
 

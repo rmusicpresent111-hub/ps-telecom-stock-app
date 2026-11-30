@@ -37,6 +37,11 @@ Additional hard layers (all committed to the repo so they survive resets):
   commit staging resurrected dead files; commit-msg blocks bare-UUID junk
   auto-commit subjects. `core.hooksPath` is a local git config; if a restore
   wipes it, `guard-check.js --fix` reinstalls.
+- **`.githooks/pre-push`** — FULL-TREE bug gate on every `git push` to main:
+  guard check + `eslint .` + `tsc --noEmit`. Auto-fixable lint findings are
+  repaired, committed (`chore: auto-fix before push`) and re-pushed
+  automatically; type errors BLOCK the push. Non-main refs (gh-pages mirror,
+  tags, deletions) pass through untouched.
 - **`scripts/build-apk.js` STEP G** + **`scripts/build-web-pages.js` STEP G** —
   every APK / web-mirror build runs the guard first and aborts on any finding,
   so a stale snapshot can never reach the owner's users.

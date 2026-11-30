@@ -1,14 +1,16 @@
-# PS TELECOM AUTO-FIX (v2.47.0) — "code e next bug ele jeno auto fix hoy"
+# PS TELECOM AUTO-FIX (v2.48.0) — "code e auto bug na ase ba eleo auto fix hoy"
 #
 # After every push to main this workflow re-runs the safe repair train
 # (eslint --fix ×2) on the repo. Anything it repairs is committed back
-# automatically with [skip ci] (no loop). tsc --noEmit runs last and its
-# failure turns the workflow red — a visible, permanent record that the
-# branch carries a type-level bug.
+# automatically with [skip ci] (no loop). Then TWO hard gates run last —
+# eslint verdict + tsc --noEmit — and their failure turns the workflow red:
+# a visible, permanent record that the branch carries a real bug.
 #
 # Local layers of the same guarantee:
-#   - bun run fix        (scripts/auto-fix.js)
-#   - .githooks/pre-commit (staged TS/TSX auto-fixed before every commit)
+#   - bun run fix              (scripts/auto-fix.js)
+#   - .githooks/pre-commit     (staged TS/TSX auto-fixed before every commit)
+#   - .githooks/pre-push       (FULL-TREE gate: guard + eslint . + tsc, on
+#                               every push to main — auto-fix commit + re-push)
 
 name: auto-fix
 
@@ -19,6 +21,10 @@ on:
       - 'src/**'
       - 'scripts/**'
       - 'package.json'
+      - 'tsconfig.json'
+      - 'eslint.config.mjs'
+      - '.githooks/**'
+      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:
@@ -59,6 +65,9 @@ jobs:
           else
             echo "Nothing to fix — tree already clean."
           fi
+
+      - name: Lint verdict (hard gate, red on failure)
+        run: bunx eslint .
 
       - name: Type check (hard gate, red on failure)
         run: npx tsc --noEmit

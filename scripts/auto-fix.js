@@ -5,17 +5,23 @@
  * "code e next bug ele jeno auto fix hoy" — this is that guarantee, in code.
  *
  * It runs the full repair train in one command (`bun run fix`) and is wired
- * into THREE layers so a newly-introduced bug gets repaired automatically:
+ * into FOUR layers so a newly-introduced bug gets repaired automatically:
  *
  *   1. LOCAL  — `bun run fix`            (developer runs it anytime)
  *   2. COMMIT — .githooks/pre-commit     (staged TS/TSX get eslint --fix'd
  *                                          and re-staged BEFORE the commit
  *                                          lands; type errors BLOCK the
  *                                          commit, so main never carries one)
- *   3. REPO   — .github/workflows/auto-fix.yml  (after every push to main:
+ *   3. PUSH   — .githooks/pre-push       (FULL-TREE gate on every `git push`
+ *                                          to main: guard + eslint . + tsc;
+ *                                          lint repairs are committed and
+ *                                          re-pushed automatically, type
+ *                                          errors BLOCK the push)
+ *   4. REPO   — .github/workflows/auto-fix.yml  (after every push to main:
  *                                          eslint --fix + guard repair, the
  *                                          result is committed back with
- *                                          [skip ci]; tsc failures show red)
+ *                                          [skip ci]; eslint verdict + tsc
+ *                                          failures show red)
  *
  * What it AUTO-FIXES (safe, deterministic):
  *   - every auto-fixable ESLint violation in src/ (unused vars, hook deps,

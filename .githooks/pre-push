@@ -1,0 +1,111 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# PS TELECOM bug-guard — PRE-PUSH FULL GATE
+# "git ee age theke push korle rakkha — code e jeno kono bug na ase,
+#  eleo seta auto-fix korar beebosttha"
+#
+# The push-time layer of the 4-layer auto-fix guarantee:
+#   1. LOCAL    bun run fix                 (manual, anytime)
+#   2. COMMIT   .githooks/pre-commit        (staged TS/TSX fix + tsc gate)
+#   3. PUSH     .githooks/pre-push  ← THIS  (FULL-TREE gate on every push to main)
+#   4. REPO     .github/workflows/auto-fix.yml (post-push verdict, red on failure)
+#
+# On `git push origin main` this hook:
+#   1. guard-check      — rollback/junk signatures BLOCK the push (exit >= 2)
+#   2. eslint . (check) — violations → eslint --fix x2 → auto-fix commit
+#                         → re-pushes automatically (env-guarded, once)
+#   3. tsc --noEmit     — type errors BLOCK the push (never reach main)
+#
+# Non-main refs (gh-pages mirror force-push, tags, deletions) pass through.
+# Do NOT bypass with --no-verify — if blocked, the tree carries a real bug:
+#   lint not fixable / tsc errors →  bun run fix   (then repair by hand)
+#   guard hard finding            →  bun run guard:fix
+# ---------------------------------------------------------------------------
+
+# inner re-push (env-guarded): gates just ran on this exact tree — pass through
+if [ "$PS_TELECOM_GUARD_PUSH" = "1" ]; then
+  exit 0
+fi
+
+REMOTE_NAME="$1"
+
+# consume the ref list; gate only when refs/heads/main actually moves
+PUSH_MAIN=0
+NEEDS_GATE=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -n "$local_ref" ] || continue
+  # branch deletion (all-zero local sha) → nothing to gate
+  case "$local_sha" in
+    0000000000000000000000000000000000000000) continue ;;
+  esac
+  if [ "$local_sha" != "$remote_sha" ]; then NEEDS_GATE=1; fi
+  if [ "$remote_ref" = "refs/heads/main" ]; then PUSH_MAIN=1; fi
+done
+
+if [ "$NEEDS_GATE" -eq 0 ] || [ "$PUSH_MAIN" -eq 0 ]; then
+  exit 0
+fi
+
+echo "🛡  PS TELECOM pre-push gate: guard → eslint . → tsc (main)…"
+
+# 1) resurrection guard — hard findings (exit >= 2) BLOCK the push
+guard_out=$(node scripts/guard-check.js 2>&1)
+guard_code=$?
+echo "$guard_out" | tail -n 6 | sed 's/^/   /'
+if [ "$guard_code" -ge 2 ]; then
+  echo "✋ PRE-PUSH GUARD: rollback/pollution signature — push BLOCKED."
+  echo "   Repair first:  bun run guard:fix   → then push again."
+  exit 1
+fi
+
+FIXED=0
+
+# 2) full-tree lint — exactly what `bun run lint` runs
+if [ -f node_modules/.bin/eslint ]; then
+  if ! npx eslint . >/tmp/ps-prepush-lint.log 2>&1; then
+    echo "🔧 PRE-PUSH AUTO-FIX: lint problems found — eslint --fix (2 passes)…"
+    npx eslint . --fix >/dev/null 2>&1 || true
+    npx eslint . --fix >/dev/null 2>&1 || true
+    if ! npx eslint . >/tmp/ps-prepush-lint.log 2>&1; then
+      echo "✋ PRE-PUSH: lint errors remain after --fix (not auto-fixable) — push BLOCKED:"
+      head -n 20 /tmp/ps-prepush-lint.log | sed 's/^/      /'
+      echo "   Full log: /tmp/ps-prepush-lint.log · fix by hand, or: bun run fix"
+      exit 1
+    fi
+    if [ -n "$(git status --porcelain)" ]; then
+      git add -u
+      if git commit -m "chore: auto-fix before push (eslint --fix) [skip ci]" >/dev/null 2>&1; then
+        FIXED=1
+        echo "✅ PRE-PUSH AUTO-FIX: repairs committed as $(git rev-parse --short HEAD)"
+      else
+        echo "⚠️  PRE-PUSH AUTO-FIX: repairs applied but the fix-commit failed (see above)"
+      fi
+    fi
+  fi
+fi
+
+# 3) type check — the hard gate (type bugs never enter main)
+if [ -f tsconfig.json ] && [ -d node_modules ]; then
+  if ! npx tsc --noEmit >/tmp/ps-prepush-tsc.log 2>&1; then
+    echo "✋ PRE-PUSH: TypeScript errors — push BLOCKED (nothing was auto-fixable):"
+    head -n 15 /tmp/ps-prepush-tsc.log | sed 's/^/      /'
+    echo "   Full log: /tmp/ps-prepush-tsc.log · try: bun run fix"
+    exit 1
+  fi
+fi
+
+if [ "$FIXED" -eq 1 ]; then
+  echo "🚀 PRE-PUSH: re-pushing automatically with the auto-fix commit…"
+  if PS_TELECOM_GUARD_PUSH=1 git push "$REMOTE_NAME" "HEAD:refs/heads/main" </dev/null; then
+    echo "✅ PRE-PUSH: done — auto-fix + all commits are on the remote."
+    echo "   (The outer push's 'failed to push some refs' line below is EXPECTED:"
+    echo "    the real push already succeeded above — ignore it.)"
+  else
+    echo "⚠️  PRE-PUSH: automatic re-push failed — run: git push"
+  fi
+  # the outer push must not re-push the stale sha over the fresh remote → decline
+  exit 1
+fi
+
+echo "✅ PRE-PUSH GATE CLEAN — pushing."
+exit 0
