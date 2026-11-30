@@ -16,6 +16,7 @@ export type AdminSection =
   | 'cash'
   | 'invest'
   | 'products'
+  | 'categories' // v2.48.0 — Manage Categories (drawer + desktop sidebar)
   | 'bills'
   | 'due'
   /** @deprecated v2.44.0 — merged into 'due' (kept only so migrate can map stale persisted values). */

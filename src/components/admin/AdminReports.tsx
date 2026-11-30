@@ -215,7 +215,10 @@ export default function AdminReports() {
     const topProducts = [...prodMap.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 8);
     const maxRevenue = Math.max(1, ...topProducts.map((p) => p.revenue));
     return { totalSales, totalProfit, byDay, topProducts, maxRevenue };
-  }, [txns]);
+    // v2.48.0 audit fix: `products` was missing from the deps — the cost
+    // fallback reads it, so a products refresh without a txns refresh kept
+    // stale prices in the FIFO fallback.
+  }, [txns, products]);
 
   // ── category aggregation (stock + period sold/purchased + profit) ──
   const catAgg = useMemo(() => {
@@ -285,6 +288,43 @@ export default function AdminReports() {
     list.sort((a, b) => b.revenue - a.revenue || b.stockQty - a.stockQty || a.name.localeCompare(b.name));
     return list;
   }, [products, prodCat, allTxns, txns, t]);
+
+  // v2.48.0 audit fix — ALL-TIME category quantities for the catqty tab.
+  // catAgg's soldQty/revenue/cost/profit come from `txns` (the period-filtered
+  // set) which is CORRECT for the period-aware catprofit tab — but catqty is
+  // PERIODLESS (its selector is hidden), so its "Sold" column silently
+  // reflected whatever period was last selected. stockQty/inQty here read the
+  // same all-time bases as catAgg; soldQty now reads allTxns.
+  const catQtyRows = useMemo(() => {
+    const sold = new Map<string, number>();
+    for (const x of allTxns) {
+      if (!isRevenueSale(x)) continue;
+      const name = prodCat.get(x.productId) || t('rep.unknownCat');
+      sold.set(name, (sold.get(name) || 0) + (x.quantity || 0));
+    }
+    const agg = new Map<string, { name: string; stockQty: number; inQty: number; soldQty: number }>();
+    for (const p of products) {
+      const name = prodCat.get(p.id) || t('rep.unknownCat');
+      const row = agg.get(name) || { name, stockQty: 0, inQty: 0, soldQty: 0 };
+      row.stockQty += p.quantity || 0;
+      agg.set(name, row);
+    }
+    for (const x of allTxns) {
+      if (x.type !== 'STOCK_IN') continue;
+      const name = prodCat.get(x.productId) || t('rep.unknownCat');
+      const row = agg.get(name) || { name, stockQty: 0, inQty: 0, soldQty: 0 };
+      row.inQty += x.quantity || 0;
+      agg.set(name, row);
+    }
+    for (const [name, qty] of sold) {
+      const row = agg.get(name) || { name, stockQty: 0, inQty: 0, soldQty: 0 };
+      row.soldQty += qty;
+      agg.set(name, row);
+    }
+    const list = [...agg.values()].filter((r) => r.stockQty > 0 || r.soldQty > 0 || r.inQty > 0);
+    list.sort((a, b) => b.soldQty - a.soldQty || b.stockQty - a.stockQty || a.name.localeCompare(b.name));
+    return list;
+  }, [products, prodCat, allTxns, t]);
 
   // ── category-wise LOW STOCK aggregation (v2.33.0) ───────────────
   /** All low/out-of-stock products, most critical first. */
@@ -434,9 +474,9 @@ export default function AdminReports() {
         periodLabel,
         lang,
         chips: [
-          { k: t('rep.categories'), v: String(catAgg.length) },
-          { k: t('rep.soldQty'), v: String(catAgg.reduce((s, r) => s + r.soldQty, 0)) },
-          { k: t('rep.inQty'), v: String(catAgg.reduce((s, r) => s + r.inQty, 0)) },
+          { k: t('rep.categories'), v: String(catQtyRows.length) },
+          { k: t('rep.soldQty'), v: String(catQtyRows.reduce((s, r) => s + r.soldQty, 0)) },
+          { k: t('rep.inQty'), v: String(catQtyRows.reduce((s, r) => s + r.inQty, 0)) },
         ],
         tables: [
           {
@@ -447,8 +487,8 @@ export default function AdminReports() {
               { label: t('rep.inQty'), right: true },
               { label: t('rep.soldQty'), right: true },
             ],
-            rows: catAgg.map((r, i) => [String(i + 1), escHtml(r.name), String(r.stockQty), String(r.inQty), String(r.soldQty)]),
-            totalRow: [t('bills.grandTotal'), '', String(catAgg.reduce((s, r) => s + r.stockQty, 0)), String(catAgg.reduce((s, r) => s + r.inQty, 0)), String(catAgg.reduce((s, r) => s + r.soldQty, 0))],
+            rows: catQtyRows.map((r, i) => [String(i + 1), escHtml(r.name), String(r.stockQty), String(r.inQty), String(r.soldQty)]),
+            totalRow: [t('bills.grandTotal'), '', String(catQtyRows.reduce((s, r) => s + r.stockQty, 0)), String(catQtyRows.reduce((s, r) => s + r.inQty, 0)), String(catQtyRows.reduce((s, r) => s + r.soldQty, 0))],
           },
         ],
       });
@@ -976,7 +1016,7 @@ export default function AdminReports() {
       {/* ── CATEGORY-WISE QUANTITY ── */}
       {tab === 'catqty' && (
         <AdminCard title={t('rep.tab.catqty')} bodyClass="!p-0">
-          {catAgg.length === 0 ? (
+          {catQtyRows.length === 0 ? (
             <div className="p-6">
               <EmptyState icon={<Hash size={22} />} title={t('rep.noData')} />
             </div>
@@ -993,7 +1033,7 @@ export default function AdminReports() {
                   </tr>
                 </thead>
                 <tbody>
-                  {catAgg.map((r, i) => (
+                  {catQtyRows.map((r, i) => (
                     <tr key={r.name} className="hover:bg-[var(--psa-row-hover)] transition-colors">
                       <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
                       <Td className="font-semibold text-[var(--psa-sub)]">{r.name}</Td>

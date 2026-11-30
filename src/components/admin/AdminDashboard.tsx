@@ -31,15 +31,26 @@ import {
   ResponsiveContainer,
   Cell,
 } from 'recharts';
-import { getDashboardOffline, getCashBookOffline, getDueEntriesOffline, dueEntryOutstanding } from '@/lib/offline-service';
+import {
+  getDashboardOffline,
+  getCashBookOffline,
+  getDueEntriesOffline,
+  dueEntryOutstanding,
+  getTransactionsOffline,
+  getProductsOffline,
+  getServiceTransactionsOffline,
+  getExtraIncomeOffline,
+  isRevenueSale,
+  localDateStr,
+} from '@/lib/offline-service';
 import type { CashBook } from '@/lib/offline-service';
-import type { DueEntry } from '@/lib/types';
+import type { DueEntry, Transaction, Product, ServiceTransaction, ExtraIncome } from '@/lib/types';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore } from '@/store/adminStore';
 import { ta, taf } from '@/lib/admin-i18n';
 import { useAdminDataTick } from './useAdminData';
 import { loadCached } from './adminCache';
-import { AdminCard, StatCard, Badge, Btn, fmtMoney, EmptyState } from './admin-ui';
+import { AdminCard, StatCard, Badge, Btn, Modal, Spinner, fmtMoney, EmptyState } from './admin-ui';
 import type { Bill } from '@/lib/types';
 
 type Dashboard = Awaited<ReturnType<typeof getDashboardOffline>>;
@@ -64,6 +75,8 @@ export default function AdminDashboard({
   const [cash, setCash] = useState<CashBook | null>(null);
   // v2.44.0 — standalone due entries count into the To Collect total
   const [dueEntries, setDueEntries] = useState<DueEntry[]>([]);
+  // v2.48.0 — Today's Profit card taps open a day-wise profit breakdown
+  const [profitOpen, setProfitOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -149,6 +162,7 @@ export default function AdminDashboard({
           label={t('dash.todayProfit')}
           value={fmtMoney(todayProfit)}
           tone="green"
+          onClick={() => setProfitOpen(true)}
         />
         <StatCard
           icon={<Wallet size={20} />}
@@ -305,6 +319,194 @@ export default function AdminDashboard({
           )}
         </AdminCard>
       </div>
+
+      {/* v2.48.0 — tap the Today's Profit card → day-wise profit breakdown */}
+      <ProfitDayModal open={profitOpen} onClose={() => setProfitOpen(false)} lang={lang} />
     </div>
+  );
+}
+
+/**
+ * v2.48.0 — Day-wise profit breakdown (opens from the Today's Profit card).
+ *
+ * EXACTLY the same profit definition as the card itself and the mobile Profit
+ * tab: revenue-side sale profit (totalAmount − qty × FIFO cost snapshot) +
+ * net service income + extra income, grouped by LOCAL calendar day
+ * (dayOfIso — never a UTC slice). The today row therefore always equals the
+ * card value on the same tick.
+ */
+type ProfitDayRow = {
+  date: string;
+  saleProfit: number;
+  serviceNet: number;
+  extra: number;
+  total: number;
+};
+
+function dayOfIsoLocal(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? String(iso).slice(0, 10) : localDateStr(d);
+}
+
+function ProfitDayModal({
+  open,
+  onClose,
+  lang,
+}: {
+  open: boolean;
+  onClose: () => void;
+  lang: 'bn' | 'en' | 'hi';
+}) {
+  const [rows, setRows] = useState<ProfitDayRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setRows(null);
+    setFailed(false);
+    (async () => {
+      const svc = await import('@/lib/offline-service');
+      const [txns, products, svcTxns, extra] = await Promise.all([
+        svc.getTransactionsOffline(DEFAULT_USER_ID),
+        svc.getProductsOffline(DEFAULT_USER_ID),
+        svc.getServiceTransactionsOffline(DEFAULT_USER_ID),
+        svc.getExtraIncomeOffline(DEFAULT_USER_ID),
+      ]);
+      if (!alive) return;
+
+      const prodMap = new Map<string, Product>((products as Product[]).map((p) => [p.id, p]));
+      const dayMap = new Map<string, ProfitDayRow>();
+      const rowFor = (day: string): ProfitDayRow => {
+        let r = dayMap.get(day);
+        if (!r) {
+          r = { date: day, saleProfit: 0, serviceNet: 0, extra: 0, total: 0 };
+          dayMap.set(day, r);
+        }
+        return r;
+      };
+
+      for (const tx of txns as Transaction[]) {
+        if (!isRevenueSale(tx)) continue;
+        const day = dayOfIsoLocal(tx.date || '');
+        const cost =
+          (tx.quantity || 0) *
+          (tx.product?.purchasePrice ?? prodMap.get(tx.productId)?.purchasePrice ?? 0);
+        rowFor(day).saleProfit += (tx.totalAmount || 0) - cost;
+      }
+      for (const s of svcTxns as ServiceTransaction[]) {
+        const day = dayOfIsoLocal(s.date || '');
+        rowFor(day).serviceNet += s.transactionType === 'income' ? (s.amount || 0) : -(s.amount || 0);
+      }
+      for (const e of extra as ExtraIncome[]) {
+        if (!e || typeof e.date !== 'string') continue;
+        rowFor(dayOfIsoLocal(e.date)).extra += Number(e.amount) || 0;
+      }
+
+      const out = Array.from(dayMap.values()).map((r) => ({
+        ...r,
+        saleProfit: r.saleProfit,
+        serviceNet: r.serviceNet,
+        extra: r.extra,
+        total: r.saleProfit + r.serviceNet + r.extra,
+      }));
+      out.sort((a, b) => b.date.localeCompare(a.date));
+      if (alive) setRows(out);
+    })().catch(() => {
+      if (alive) setFailed(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
+
+  const t = (k: string) => ta(k, lang);
+  const today = localDateStr();
+  const grand = (rows || []).reduce((s, r) => s + r.total, 0);
+
+  const fmtDay = (dateStr: string) => {
+    const d = new Date(`${dateStr}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return dateStr;
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title={t('dash.dayWiseProfit')} wide>
+      {rows === null && !failed && (
+        <div className="flex items-center justify-center py-10">
+          <Spinner />
+        </div>
+      )}
+      {failed && (
+        <EmptyState
+          icon={<AlertTriangle size={22} />}
+          title={t('c.error')}
+        />
+      )}
+      {rows !== null && rows.length === 0 && (
+        <EmptyState icon={<PiggyBank size={22} />} title={t('c.noData')} />
+      )}
+      {rows !== null && rows.length > 0 && (
+        <div className="space-y-3">
+          {/* summary chips */}
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-xl psa-neu-in-sm p-2.5 text-center">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[var(--psa-faint)]">{t('dash.profitSale')}</p>
+              <p className="text-sm font-bold tabular-nums text-[var(--psa-ink)] mt-0.5">
+                {fmtMoney(rows.reduce((s, r) => s + r.saleProfit, 0))}
+              </p>
+            </div>
+            <div className="rounded-xl psa-neu-in-sm p-2.5 text-center">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[var(--psa-faint)]">{t('dash.profitService')}</p>
+              <p className="text-sm font-bold tabular-nums text-[var(--psa-ink)] mt-0.5">
+                {fmtMoney(rows.reduce((s, r) => s + r.serviceNet, 0))}
+              </p>
+            </div>
+            <div className="rounded-xl psa-neu-in-sm p-2.5 text-center">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[var(--psa-faint)]">{t('dash.profitExtra')}</p>
+              <p className="text-sm font-bold tabular-nums text-[var(--psa-ink)] mt-0.5">
+                {fmtMoney(rows.reduce((s, r) => s + r.extra, 0))}
+              </p>
+            </div>
+          </div>
+
+          {/* day rows */}
+          <div className="divide-y divide-[var(--psa-line)] max-h-96 overflow-y-auto">
+            {rows.map((r) => (
+              <div
+                key={r.date}
+                className={`flex items-center justify-between py-2.5 gap-3 ${r.date === today ? 'bg-[var(--psa-soft-orange)]/40 -mx-2 px-2 rounded-lg' : ''}`}
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--psa-ink)] flex items-center gap-1.5">
+                    {fmtDay(r.date)}
+                    {r.date === today && (
+                      <Badge tone="orange">{t('dash.todayChip')}</Badge>
+                    )}
+                  </p>
+                  <p className="text-[11px] text-[var(--psa-faint)] truncate">
+                    {t('dash.profitSale')}: {fmtMoney(r.saleProfit)} · {t('dash.profitService')}: {fmtMoney(r.serviceNet)} ·{' '}
+                    {t('dash.profitExtra')}: {fmtMoney(r.extra)}
+                  </p>
+                </div>
+                <p
+                  className={`text-sm font-bold tabular-nums shrink-0 ${r.total >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}
+                >
+                  {fmtMoney(r.total)}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {/* grand total */}
+          <div className="flex items-center justify-between rounded-xl psa-neu-in-sm px-4 py-3 border border-[var(--psa-border)]">
+            <span className="text-sm font-bold text-[var(--psa-ink)]">{t('dash.profitGrandTotal')}</span>
+            <span className={`text-base font-black tabular-nums ${grand >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+              {fmtMoney(grand)}
+            </span>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }

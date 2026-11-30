@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Package,
+  Shapes,
   ReceiptText,
   Wallet,
   Coins,
@@ -45,6 +46,7 @@ import AdminDashboard from './AdminDashboard';
 import AdminCash from './AdminCash';
 import AdminInvest from './AdminInvest';
 import AdminProducts from './AdminProducts';
+import AdminCategories from './AdminCategories';
 import AdminBills from './AdminBills';
 import AdminDueBook from './AdminDueBook';
 import AdminExpenses from './AdminExpenses';
@@ -64,6 +66,7 @@ const NAV: { key: AdminSection; icon: React.ComponentType<{ size?: number | stri
   { key: 'cash', icon: Banknote, navKey: 'nav.cash' },
   { key: 'invest', icon: Sprout, navKey: 'nav.invest' },
   { key: 'products', icon: Package, navKey: 'nav.products' },
+  { key: 'categories', icon: Shapes, navKey: 'nav.categories' }, // v2.48.0 — Manage Categories
   { key: 'bills', icon: ReceiptText, navKey: 'nav.bills' },
   { key: 'due', icon: Wallet, navKey: 'nav.due' },
   { key: 'parties', icon: Users, navKey: 'nav.parties' },
@@ -82,6 +85,7 @@ const SECTION_TITLE: Record<AdminSection, string> = {
   cash: 'nav.cash',
   invest: 'nav.invest',
   products: 'nav.products',
+  categories: 'nav.categories', // v2.48.0
   bills: 'nav.bills',
   due: 'nav.due',
   dueentry: 'nav.due', // deprecated — never navigated to, mapped for the title lookup
@@ -387,6 +391,7 @@ function AdminShellInner() {
           {section === 'cash' && <AdminCash />}
           {section === 'invest' && <AdminInvest />}
           {section === 'products' && <AdminProducts onQuickSell={(p) => openQuickSell(p)} />}
+          {section === 'categories' && <AdminCategories />}
           {section === 'bills' && <AdminBills />}
           {section === 'due' && <AdminDueBook />}
           {section === 'parties' && <AdminParties />}

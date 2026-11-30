@@ -161,7 +161,22 @@ export default function HistoryScreen() {
     return () => { cancelled = true; };
   }, [user?.id, language]);
 
-  const billedTxnIds = useMemo(() => new Set(bills.map(b => b.transactionId)), [bills]);
+  // v2.48.0 audit fix: cart bills carry ONE txn id per cart line —
+  // `transactionIds[]` — and only [0] is mirrored into `transactionId`.
+  // Checking only `transactionId` let sibling cart lines still show
+  // "Make Bill", minting a SECOND full bill for the same goods (money and
+  // dues double-counted). The set now covers both fields, exactly like the
+  // cash-book exclusion set (offline-service billTxnIds).
+  const billedTxnIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const b of bills) {
+      if (b.transactionId) s.add(b.transactionId);
+      if (Array.isArray(b.transactionIds)) {
+        for (const x of b.transactionIds) if (typeof x === 'string' && x !== '') s.add(x);
+      }
+    }
+    return s;
+  }, [bills]);
 
   // Client-side filtering — instant, no refetch
   const filteredTxns = useMemo(() => {

@@ -93,7 +93,7 @@ function stripSync<T>(row: Record<string, unknown>): T {
  * the cloud on device B.
  */
 async function recordPendingDelete(
-  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome',
+  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories',
   itemId: string,
   userId: string
 ): Promise<void> {
@@ -338,6 +338,77 @@ export async function ensureCategoryOffline(
   if (match) return { category: stripSync<Category>(match), created: false };
   const { category } = await createCategoryOffline(name, '📦', userId);
   return { category, created: true };
+}
+
+/**
+ * v2.48.0 — Rename / re-icon a category (Manage Categories in the admin
+ * panel). Products reference the category by ID, so a rename is safe for
+ * every live surface; bills keep their own historical categoryName snapshot
+ * (deliberately untouched). Duplicate names stay impossible (same rule as
+ * create). Pushes through the normal D1 dirty-row path.
+ */
+export async function updateCategoryOffline(
+  id: string,
+  updates: { name?: string; image?: string },
+  userId: string
+): Promise<{ category: Category }> {
+  const db = await getOfflineDB();
+
+  // Duplicate-name guard BEFORE the write tx opens (same phase-1 pattern as
+  // updateProductOffline — an IndexedDB tx must never idle on a query).
+  if (updates.name !== undefined) {
+    const nextName = String(updates.name).trim();
+    if (!nextName) throw new Error('Category name is required');
+    const all = await offlineCategories.getAll(userId);
+    const clash = all.find(
+      (c) => c.id !== id && String(c.name ?? '').trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (clash) throw new Error('A category with this name already exists');
+  }
+
+  const tx = db.transaction('categories', 'readwrite');
+  const row = await tx.objectStore('categories').get(id);
+  if (!row || (userId && row.userId !== userId)) throw new Error('Category not found');
+
+  const updated = {
+    ...row,
+    ...(updates.name !== undefined ? { name: String(updates.name).trim() } : {}),
+    ...(updates.image !== undefined ? { image: String(updates.image) } : {}),
+    updatedAt: new Date().toISOString(),
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['categories']['value'];
+  void tx.objectStore('categories').put(updated);
+  await tx.done;
+
+  notifyLocalDataChanged(userId);
+  return { category: stripSync<Category>(updated) };
+}
+
+/**
+ * v2.48.0 — Delete a category (Manage Categories). Guarded: a category that
+ * still holds products cannot be deleted — the toast tells the exact count
+ * so the owner can move/delete them first. Empty categories go through the
+ * normal tombstone pipeline, so the removal syncs to every device (the
+ * v2.13.1 "categories are immortal" sync policy is retired alongside this
+ * — see d1-sync.ts).
+ */
+export async function deleteCategoryOffline(id: string, userId: string): Promise<{ message: string }> {
+  const products = await offlineProducts.getByCategory(userId, id);
+  if (products.length > 0) {
+    throw new Error(`${products.length} product(s) still use this category`);
+  }
+
+  const db = await getOfflineDB();
+  const tx = db.transaction('categories', 'readwrite');
+  const row = await tx.objectStore('categories').get(id);
+  if (!row || (userId && row.userId !== userId)) throw new Error('Category not found');
+  void tx.objectStore('categories').delete(id);
+  await tx.done;
+
+  await recordPendingDelete('categories', id, userId);
+  notifyLocalDataChanged(userId);
+  return { message: 'Category deleted successfully' };
 }
 
 // ============ PRODUCTS (Local) ============
@@ -1626,8 +1697,14 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   const entries: CashLedgerEntry[] = [];
 
   // 1) Bills — collected money (paidAmount). Dues are NOT cash yet; when the
-  //    due is collected (markBillPaidOffline) paidAmount rises and this entry
-  //    grows — cash follows reality with zero extra bookkeeping.
+  //    due is collected (markBillPaidOffline) paidAmount rises. v2.48.0 audit
+  //    fix: the whole paid used to sit on the BILL's date, so a kisti
+  //    collected TODAY on a 3-month-old bill never appeared in todayIn and
+  //    the daily balances misattributed (due-ENTRY collections were already
+  //    fixed in v2.47 to date by payment day — now bills match). The base
+  //    entry carries paidAmount − Σ(duePayments) on the bill's day; every
+  //    recorded kisti becomes its own entry dated by the payment's `at`.
+  //    Legacy rows (pre-2.45, no duePayments) keep the old single-entry shape.
   for (const b of localBills) {
     const paid = round2(Number(b.paidAmount) || 0);
     if (paid <= 0) continue; // pure-due bill — nothing in cash yet
@@ -1643,27 +1720,73 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
       const tx = txnById.get(tid);
       if (tx && !tx.correction) profit += fifoProfit(tx);
     }
-    if (docIds.size === 0 && legacyCartCreatedAt.has(b.createdAt || '')) {
-      // legacy cart bill whose sibling txns can't be linked by id — sum the
-      // same-millisecond group so the profit column still reflects all lines
+    if (legacyCartCreatedAt.has(b.createdAt || '')) {
+      // v2.48.0 audit fix: this repair branch was UNREACHABLE — it required
+      // `docIds.size === 0`, but every bill in legacyCartCreatedAt carries a
+      // transactionId, so docIds was never empty. Sibling-line profit of
+      // pre-2.47 cart bills vanished (ids[0] only in docIds, siblings
+      // excluded from section 2). The same-millisecond group sum is ADDITIVE
+      // and self-guarded (`!billTxnIds.has` skips ids already covered by
+      // docIds/transactionIds), so it is safe for legacy AND v2.47+ bills.
       for (const t of txns) {
         if (t.createdAt === b.createdAt && isSaleType(t.type) && !billTxnIds.has(t.id) && !t.correction) profit += fifoProfit(t);
       }
     }
     profit = round2(profit);
     const due = round2(Number(b.dueAmount) || 0);
-    entries.push({
-      id: `b:${b.id}`,
-      kind: 'sale',
-      date: b.date,
-      at: Date.parse(b.createdAt) || 0,
-      title: `${b.billNumber || '—'} · ${b.customerName || 'Walk-in'}`,
-      sub: due > 0 ? String(due) : '',
-      cashIn: paid,
-      cashOut: 0,
-      profit,
-      due,
-    });
+
+    // v2.48.0: split the bill's cash by payment day. kistiSum = money taken
+    // AFTER creation via the installment ledger; the rest arrived on bill day.
+    const payments = Array.isArray(b.duePayments) ? b.duePayments : [];
+    let kistiSum = 0;
+    for (const p of payments) {
+      const amount = round2(Number(p?.amount) || 0);
+      if (amount <= 0) continue;
+      kistiSum = round2(kistiSum + amount);
+      const atMs = Date.parse(p.at || '') || 0;
+      const day = atMs ? localDateStr(new Date(atMs)) : (p.at || '').slice(0, 10);
+      entries.push({
+        id: `bp:${p.id || `${b.id}:${p.at}`}`,
+        kind: 'sale',
+        date: day || localDateStr(),
+        at: atMs,
+        title: `${b.billNumber || '—'} · ${b.customerName || 'Walk-in'}`,
+        sub: 'বাকি কিস্তি',
+        cashIn: amount,
+        cashOut: 0,
+        profit: 0,
+        due: 0,
+      });
+    }
+    const base = round2(paid - kistiSum);
+    if (base > 0) {
+      entries.push({
+        id: `b:${b.id}`,
+        kind: 'sale',
+        date: b.date,
+        at: Date.parse(b.createdAt) || 0,
+        title: `${b.billNumber || '—'} · ${b.customerName || 'Walk-in'}`,
+        sub: due > 0 ? String(due) : '',
+        cashIn: base,
+        cashOut: 0,
+        profit,
+        due,
+      });
+    } else if (profit !== 0) {
+      // fully collected later — the profit still belongs to the bill's day
+      entries.push({
+        id: `bp0:${b.id}`,
+        kind: 'sale',
+        date: b.date,
+        at: Date.parse(b.createdAt) || 0,
+        title: `${b.billNumber || '—'} · ${b.customerName || 'Walk-in'}`,
+        sub: due > 0 ? String(due) : '',
+        cashIn: 0,
+        cashOut: 0,
+        profit,
+        due,
+      });
+    }
   }
 
   // 2) Sale transactions not documented by any bill (Stock-Out / instant SELL)
@@ -2641,7 +2764,15 @@ export async function createBillOffline(data: {
   const billsOs = tx.objectStore('bills');
   const existingBills = await billsOs.index('by-userId').getAll(data.userId);
 
-  const dupe = existingBills.find(b => b.transactionId === data.transactionId);
+  // v2.48.0 audit fix: cart bills store EVERY cart-line txn id in
+  // `transactionIds[]` (only [0] is mirrored into `transactionId`). The old
+  // guard missed the array, so a sibling cart line could still be billed
+  // again — a second full bill for the same goods.
+  const dupe = existingBills.find(
+    b =>
+      b.transactionId === data.transactionId ||
+      (Array.isArray(b.transactionIds) && b.transactionIds.includes(data.transactionId))
+  );
   if (dupe) throw new Error('A bill already exists for this transaction');
 
   const billNumber = nextBillNumberFromRows(existingBills, settings.billPrefix.trim() || 'PS');

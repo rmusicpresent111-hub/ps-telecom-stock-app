@@ -27,6 +27,26 @@ const D: Record<string, Entry> = {
   'shell.language': { bn: 'ভাষা', en: 'Language', hi: 'भाषा' },
 
   // ── dashboard ────────────────────────────────────────────────
+  'nav.categories': { bn: 'ক্যাটাগরি ম্যানেজ', en: 'Manage Categories', hi: 'श्रेणी प्रबंध' },
+  // v2.48.0 — Manage Categories screen
+  'catmg.sub': { bn: 'নাম বদলান, লোগো লাগান, বাদ দিন বা নতুন যোগ করুন', en: 'Rename, re-icon, remove or add categories', hi: 'नाम बदलें, लोगो लगाएं, हटाएं या जोड़ें' },
+  'catmg.add': { bn: 'নতুন ক্যাটাগরি', en: 'New Category', hi: 'नई श्रेणी' },
+  'catmg.name': { bn: 'ক্যাটাগরির নাম', en: 'Category name', hi: 'श्रेणी का नाम' },
+  'catmg.photoIcon': { bn: 'ছবি লোগো', en: 'Photo logo', hi: 'फोटो लोगो' },
+  'catmg.emojiIcon': { bn: 'ইমোজি লোগো', en: 'Emoji logo', hi: 'इमोजी लोगो' },
+  'catmg.selected': { bn: 'বাছাই করা লোগো', en: 'Selected logo', hi: 'चयनित लोगो' },
+  'catmg.rename': { bn: 'নাম বদলান', en: 'Rename', hi: 'नाम बदलें' },
+  'catmg.changeIcon': { bn: 'লোগো বদলান', en: 'Change logo', hi: 'लोगो बदलें' },
+  'catmg.remove': { bn: 'বাদ দিন', en: 'Remove', hi: 'हटाएं' },
+  'catmg.removeQ': { bn: 'ক্যাটাগরি বাদ দেবেন?', en: 'Remove category?', hi: 'श्रेणी हटाएं?' },
+  'catmg.removeWarn': { bn: '"{name}" সব ডিভাইস থেকে মুছে যাবে।', en: '"{name}" will be removed from every device.', hi: '"{name}" हर डिवाइस से हट जाएगा।' },
+  'catmg.blocked': { bn: 'এই ক্যাটাগরিতে {n} টা প্রোডাক্ট আছে — আগে ওগুলো সরান বা মুছুন।', en: '{n} product(s) still use this category — move or delete them first.', hi: 'इस श्रेणी में {n} प्रोडक्ट हैं — पहले हटाएं।' },
+  'catmg.blockedGeneric': { bn: 'এই ক্যাটাগরিতে প্রোডাক্ট আছে — আগে সরান।', en: 'Products still use this category — move them first.', hi: 'इस श्रेणी में प्रोडक्ट हैं — पहले हटाएं।' },
+  'catmg.dupName': { bn: 'এই নামে ক্যাটাগরি আগেই আছে', en: 'A category with this name already exists', hi: 'इस नाम की श्रेणी पहले से है' },
+  'catmg.listTitle': { bn: 'সব ক্যাটাগরি', en: 'All categories', hi: 'सभी श्रेणियां' },
+  'catmg.products': { bn: 'প্রোডাক্ট', en: 'products', hi: 'प्रोडक्ट' },
+  'catmg.emptyChip': { bn: 'খালি', en: 'empty', hi: 'खाली' },
+  'catmg.empty': { bn: 'এখনো কোনো ক্যাটাগরি নেই', en: 'No categories yet', hi: 'अभी कोई श्रेणी नहीं' },
   'dash.stockValue': { bn: 'স্টকের মূল্য', en: 'Stock Value', hi: 'स्टॉक मूल्य' },
   'dash.todaySale': { bn: 'আজকের বিক্রি', en: "Today's Sale", hi: 'आज की बिक्री' },
   'dash.todayProfit': { bn: 'আজকের লাভ', en: "Today's Profit", hi: 'आज का लाभ' },
@@ -42,6 +62,13 @@ const D: Record<string, Entry> = {
   'dash.noLowStock': { bn: 'সব প্রোডাক্টে যথেষ্ট স্টক আছে 🎉', en: 'All products are well stocked 🎉', hi: 'सभी प्रोडक्ट में पर्याप्त स्टॉक है 🎉' },
   'dash.quickActions': { bn: 'কুইক অ্যাকশন', en: 'Quick Actions', hi: 'क्विक एक्शन' },
   'dash.viewAll': { bn: 'সব দেখুন', en: 'View all', hi: 'सभी देखें' },
+  // v2.48.0 — day-wise profit breakdown (Today's Profit card tap)
+  'dash.dayWiseProfit': { bn: 'দিন-ভিত্তিক লাভ', en: 'Day-wise Profit', hi: 'दिन-वार लाभ' },
+  'dash.profitSale': { bn: 'বিক্রির লাভ', en: 'Sale profit', hi: 'बिक्री लाभ' },
+  'dash.profitService': { bn: 'সার্ভিস', en: 'Service', hi: 'सर्विस' },
+  'dash.profitExtra': { bn: 'এক্সট্রা', en: 'Extra', hi: 'अतिरिक्त' },
+  'dash.profitGrandTotal': { bn: 'সব দিনের মোট লাভ', en: 'All-time total', hi: 'सभी दिन का कुल' },
+  'dash.todayChip': { bn: 'আজ', en: 'Today', hi: 'आज' },
   'dash.items': { bn: 'টি বাকি', en: 'dues', hi: 'बाकी' },
 
   // ── cash book + others invest (v2.20.0) ─────────────────────

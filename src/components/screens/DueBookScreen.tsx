@@ -63,6 +63,17 @@ function isItemOverdue(it: DueScheduleItem): boolean {
   return !!it.dueDate && it.dueDate < localDateStr() && it.amount - (it.paidAmount || 0) > EPS;
 }
 
+/**
+ * v2.48.0 audit fix — local-day formatter for ISO payment timestamps.
+ * `paidAt.slice(0, 10)` yields the UTC day; between local midnight and UTC
+ * midnight (IST 00:00–05:30) it showed the PREVIOUS day — the exact bug
+ * AdminDueBook.dayOfIso was written to fix. Same fallback logic here.
+ */
+function paidDayLocal(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? String(iso).slice(0, 10) : localDateStr(d);
+}
+
 /** Same-day-of-month month addition that never overflows (Jan 31 → Feb 28). */
 function addMonthsSafe(d: Date, months: number): Date {
   const y = d.getFullYear();
@@ -962,7 +973,7 @@ function EntryTab() {
                                   </p>
                                   <p className="text-[9px] text-white/40 tabular-nums">
                                     {part ? `₹${(it.paidAmount || 0).toLocaleString('en-IN')} / ` : ''}₹{it.amount.toLocaleString('en-IN')}
-                                    {it.paidAt ? ` · ${t('dePaidOn', language)} ${it.paidAt.slice(0, 10)}` : ''}
+                                    {it.paidAt ? ` · ${t('dePaidOn', language)} ${paidDayLocal(it.paidAt)}` : ''}
                                   </p>
                                 </div>
                                 {!done && outstanding > EPS && (

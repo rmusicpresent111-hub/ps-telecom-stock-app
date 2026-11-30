@@ -60,7 +60,15 @@ function rangeForFilter(f: DateFilter, cf: string, ct: string): { from?: string;
     d.setDate(d.getDate() - 29);
     return { from: localDateStr(d), to: today };
   }
-  if (f === 'custom') return cf <= ct ? { from: cf, to: ct } : { from: ct, to: cf };
+  // v2.48.0 audit fix: with BOTH custom inputs cleared, `'' <= ''` was true
+  // and the filter became { from: '', to: '' } → falsy → the service treated
+  // it as no filter (all time) while the chip showed the custom label. Same
+  // "empty now means today" rule AdminReports got in v2.47.
+  if (f === 'custom') {
+    const from = cf || today;
+    const to = ct || today;
+    return from <= to ? { from, to } : { from: to, to: from };
+  }
   return {};
 }
 

@@ -35,11 +35,13 @@
  *    loser's id is recorded in a persisted alias map — the zombie row can
  *    never resurrect as a duplicate, and every product pointing at the
  *    loser is rewired to the winner on every device (with a dirty bump so
- *    the fix propagates cloud-wide).
- *  - CATEGORIES ARE IMMORTAL (v2.14.0): no code path deletes a category —
- *    local, remote or heal. Legacy category tombstones are purged from the
- *    cloud at boot and never cached, so a stale delete marker can never hide
- *    a live category row from any device (the "categories vanish" bug).
+ *    the fix propagates cloud-wide). Merge losers are STILL never re-asserted
+ *    by the heal pass and never pushed (alias map skip).
+ *  - CATEGORY DELETES (v2.48.0): the v2.14.0 "categories are immortal"
+ *    policy is retired — Manage Categories deletes empty categories through
+ *    the normal tombstone pipeline (guarded in offline-service: a category
+ *    that still holds products cannot be deleted), so the removal reaches
+ *    every device. Merge losers keep the alias protection above.
  *  - SELF-HEAL: if an attacker wipes or poisons cloud rows, devices restore:
  *      (a) rows missing in the cloud are re-asserted from local copies
  *      (b) rows that fail decryption ("poison") are force-overwritten
@@ -559,23 +561,11 @@ async function pushPendingDeletes(syncId: string): Promise<void> {
   const pending = (await db.getAll('pendingDeletes')).filter((p) => p.userId === DEFAULT_USER_ID);
   if (pending.length === 0) return;
 
-  // 🔒 v2.13.1: categories are never cloud-deleted. Purge any legacy queued
-  // entries from the adoption-tombstone era without pushing them.
-  const legacyCats = pending.filter((p) => p.storeName === 'categories');
-  const active = pending.filter((p) => p.storeName !== 'categories');
-  if (legacyCats.length > 0) {
-    try {
-      const txp = db.transaction('pendingDeletes', 'readwrite');
-      for (const p of legacyCats) void txp.store.delete(p.id);
-      await txp.done;
-    } catch {
-      /* non-fatal */
-    }
-  }
-  if (active.length === 0) return;
-
+  // v2.48.0: categories now delete through the normal tombstone pipeline
+  // (Manage Categories — guarded to empty categories only). The v2.13.1
+  // legacy purge that silently dropped queued category deletes is retired.
   const seen = new Map<string, number>();
-  for (const p of active) {
+  for (const p of pending) {
     const k = tombKey(p.storeName, p.itemId);
     seen.set(k, Math.max(seen.get(k) ?? 0, p.deletedAt));
   }
@@ -609,7 +599,7 @@ async function pushPendingDeletes(syncId: string): Promise<void> {
 
   // clear the local queue + refresh the resurrection-guard cache
   const tx = db.transaction('pendingDeletes', 'readwrite');
-  for (const p of active) void tx.store.delete(p.id);
+  for (const p of pending) void tx.store.delete(p.id);
   await tx.done;
   for (const [k, deletedAt] of seen.entries()) tombstoneCache.set(k, deletedAt);
 }
@@ -643,9 +633,10 @@ function collectPushCandidates(
     const sv = typeof row._sv === 'number' ? row._sv : 0;
     if (sv && sv >= pushVer) continue; // echo guard: row came from the cloud unchanged
     // resurrection guard: a newer tombstone for this id exists — drop locally instead.
-    // 🔒 v2.14.0: the guard NEVER applies to categories — they are immortal,
-    // so a stale tombstone must not block publishing a live category either.
-    if (store !== 'categories') {
+    // v2.48.0: categories now OBEY this guard too (Manage Categories deletes
+    // empty categories; the marker then correctly blocks re-publishing the
+    // dead row). Merge losers are protected by the alias map, not this guard.
+    {
       const t = tombstoneCache.get(tombKey(store, String(row.id)));
       if (t !== undefined && t >= pushVer) {
         void (async () => {
@@ -726,12 +717,28 @@ async function markPushedRows(items: PushItem[]): Promise<void> {
     const now = Date.now();
     for (const it of items) {
       if (it.store === TOMB_STORE) continue;
-      const cur = (await db.get(it.store as 'products', it.id)) as unknown as Row | undefined;
-      if (!cur) continue; // deleted while pushing — nothing to mark
-      if (cur._dirty !== it.dirty) continue; // re-edited mid-push — its own guard protects it
+      // v2.48.0 audit fix: TOCTOU — the row was read OUTSIDE the write tx, so
+      // an edit landing between the get and the put was overwritten with the
+      // stale snapshot AND its _dirty cleared → the edit never re-pushed.
+      // Re-read inside the same readwrite tx (same pattern as applyPulledRow).
       const tx = db.transaction(it.store as 'products', 'readwrite');
-      void tx.store.put({ ...cur, _dirty: 0, _sv: it.ver, _synced: now } as unknown as Row);
-      await tx.done;
+      try {
+        const cur = (await tx.store.get(it.id)) as unknown as Row | undefined;
+        if (!cur) {
+          tx.abort();
+          tx.done.catch(() => {});
+          continue; // deleted while pushing — nothing to mark
+        }
+        if (cur._dirty !== it.dirty) {
+          tx.abort();
+          tx.done.catch(() => {});
+          continue; // re-edited mid-push — its own guard protects it
+        }
+        void tx.store.put({ ...cur, _dirty: 0, _sv: it.ver, _synced: now } as unknown as Row);
+        await tx.done;
+      } catch {
+        /* aborted (re-edited mid-tx) or write failure — row re-pushes next cycle */
+      }
     }
   } catch {
     /* non-fatal — worst case the row re-pushes next cycle (idempotent UPSERT) */
@@ -865,13 +872,29 @@ function parseTombPayload(row: PullRow, payload: Record<string, unknown>): { sid
 
 async function applyLocalDelete(store: string, id: string): Promise<void> {
   const db = await getOfflineDB();
-  const local = (await db.get(store as 'products', id)) as unknown as Row | undefined;
-  if (!local) return;
-  const localDirty = typeof local._dirty === 'number' && local._dirty > 0;
-  if (localDirty) return; // local edit pending — it re-pushes and wins via MAX guard
+  // v2.48.0 audit fix: TOCTOU — the dirty check ran on a row read OUTSIDE
+  // the write tx; an edit stamped between the read and the delete was
+  // silently erased. Re-read inside the same readwrite tx and abort when a
+  // pending local edit exists (it re-pushes and wins via the MAX guard).
   const tx = db.transaction(store as 'products', 'readwrite');
-  void tx.store.delete(id);
-  await tx.done;
+  try {
+    const local = (await tx.store.get(id)) as unknown as Row | undefined;
+    if (!local) {
+      tx.abort();
+      tx.done.catch(() => {});
+      return;
+    }
+    const localDirty = typeof local._dirty === 'number' && local._dirty > 0;
+    if (localDirty) {
+      tx.abort();
+      tx.done.catch(() => {});
+      return; // local edit pending — it re-pushes and wins via MAX guard
+    }
+    void tx.store.delete(id);
+    await tx.done;
+  } catch {
+    /* aborted (edit landed mid-tx) — the edit re-pushes and wins */
+  }
 }
 
 /**
@@ -989,9 +1012,9 @@ async function applyPulledRow(
   if (!(SYNCED_STORES as readonly string[]).includes(store)) return false;
   if (payload.id !== id) return false; // integrity: payload must match row key
 
-  // categories skip the tombstone guard — a legacy delete marker must never
-  // hide a live category row from a fresh device.
-  if (store !== 'categories') {
+  // tombstone guard (v2.48.0: categories included — a delete marker hides
+  // the dead category row everywhere; merge losers are alias-protected)
+  {
     const t = tombstoneCache.get(tombKey(store, id));
     if (t !== undefined && t >= ver) return false; // deleted after this write — skip
   }
@@ -1171,7 +1194,7 @@ async function integrityPass(syncId: string, key: CryptoKey): Promise<void> {
         if (store === 'categories' && catAlias.has(id)) continue; // merged loser — never re-assert
         const recordVer = recordVersionEpoch(row);
         const pushVer = Math.max(recordVer, nowMs());
-        if (store !== 'categories') {
+        {
           const t = tombstoneCache.get(tombKey(store, id));
           if (t !== undefined && t >= pushVer) continue; // legitimately deleted elsewhere
         }
@@ -1253,16 +1276,10 @@ async function pullOnce(syncId: string): Promise<{ ok: boolean; error?: string }
         if (r.store === TOMB_STORE) {
           const tomb = parseTombPayload(r, payload);
           if (!tomb) continue; // integrity check failed — ignore
-          if (tomb.sid === 'categories') {
-            // 🔒 v2.14.0 CATEGORIES ARE IMMORTAL: category tombstones are not
-            // even cached. History: the adoption flow tombstoned 149+
-            // categories and devices executed them — wiping the owner's list
-            // device by device; worse, a cached tombstone hid the category's
-            // own data row from fresh devices (the "sometimes missing" bug).
-            // Legacy cloud tomb rows are purged at boot (hydrateTombCache);
-            // this branch is the defensive path for rows seen mid-session.
-            continue;
-          }
+          // v2.48.0: category tombstones now APPLY (Manage Categories deletes
+          // empty categories). The v2.14.0 immortal skip is retired — the
+          // adoption-era poison rows were wiped from the cloud by the boot
+          // purge long ago, and merge losers stay protected by the alias map.
           tombstoneCache.set(tombKey(tomb.sid, tomb.iid), ver);
           await applyLocalDelete(tomb.sid, tomb.iid);
           continue;
@@ -1456,33 +1473,20 @@ async function normalizeUserIds(): Promise<void> {
 
 async function hydrateTombCache(syncId: string): Promise<void> {
   const key = await requireKey();
-  // 🔒 v2.14.0: PURGE legacy category tombstones from the cloud FIRST.
-  // The duplicate-adoption era queued a pendingDelete for every merged
-  // category twin — 152 `t:categories:*` rows were observed in production.
-  // Any fresh device that pulled such a tombstone before the category's data
-  // row then SKIPPED that row ("deleted after write") and the category never
-  // appeared — "kokhono ashe kokhono ashe na". Categories have no delete
-  // path anymore, so these rows are pure poison: one boot wipes them all.
-  try {
-    await d1QuerySafe(
-      "DELETE FROM sync_data WHERE user_id=? AND store='_tomb' AND id LIKE 't:categories:%'",
-      [syncId]
-    );
-  } catch {
-    /* purge is best-effort; the per-row guards below still protect pulls */
-  }
+  // v2.48.0: the v2.14.0 boot purge of `t:categories:%` rows is RETIRED —
+  // category deletes are legitimate now (Manage Categories, empty-only).
+  // The adoption-era poison rows were wiped from the cloud by every device
+  // boot since v2.14.0, so nothing dangerous lingers.
   const rows = await d1QuerySafe<PullRow>(
     "SELECT store, id, payload, updated_at AS ver FROM sync_data WHERE user_id=? AND store='_tomb'",
     [syncId]
   );
   for (const r of rows) {
-    if (r.id.startsWith('t:categories:')) continue; // defensive: purge may have failed
     const ver = Number(r.ver);
     if (typeof r.payload !== 'string' || !r.payload.startsWith('v1.')) continue;
     const payload = await decryptRow(key, r.payload);
     if (!payload) continue;
     const tomb = parseTombPayload(r, payload);
-    if (tomb && tomb.sid === 'categories') continue; // belt & suspenders
     if (tomb) tombstoneCache.set(tombKey(tomb.sid, tomb.iid), ver);
   }
 }
