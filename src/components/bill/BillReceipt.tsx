@@ -45,11 +45,49 @@ export default function BillReceipt({ bill, settings, language, template }: Prop
 
 type InnerProps = Omit<Props, 'template'>;
 
+/**
+ * v2.52.0 audit — GST-mode-aware totals rows shared by ALL five receipt
+ * templates. Inclusive mode CARVES the tax out of the total (total =
+ * taxable + carved GST), but every template printed "SUBTOTAL − DISCOUNT +
+ * GST" above TOTAL — the arithmetic visibly failed on customer-facing
+ * receipts (a ₹118 inclusive bill showed GST ₹18 ADDED on top, TOTAL ₹100).
+ * Inclusive bills now print the taxable + CGST/SGST plate (same convention
+ * as the A4 invoice — discount row omitted, taxableValue already nets it);
+ * exclusive bills keep the classic plate.
+ */
+function gstTotalsFor(bill: Bill): {
+  inclusive: boolean;
+  gstOn: boolean;
+  showDiscount: boolean;
+  taxable?: number;
+  cgst: number;
+  sgst: number;
+  halfRate: string;
+  gstAmount: number;
+} {
+  const gstAmount = Number(bill.gstAmount) || 0;
+  const gstOn = !!bill.gstEnabled && gstAmount > 0;
+  const inclusive = gstOn && (bill.gstMode ?? 'exclusive') === 'inclusive';
+  const cgst = Number(bill.cgstAmount ?? Math.round(gstAmount * 50) / 100) || 0;
+  const sgst = Number(bill.sgstAmount ?? Math.round((gstAmount - cgst) * 100) / 100) || 0;
+  return {
+    inclusive,
+    gstOn,
+    showDiscount: (Number(bill.discountAmount) || 0) > 0 && !inclusive,
+    taxable: bill.taxableValue,
+    cgst,
+    sgst,
+    halfRate: ((Number(bill.gstRate) || 0) / 2).toFixed(2).replace(/\.00$/, ''),
+    gstAmount,
+  };
+}
+
 /* ================================================================ */
 /* 1) ROYAL GOLD — the original receipt (unchanged design)          */
 /* ================================================================ */
 
 function RoyalGoldReceipt({ bill, settings, language }: InnerProps) {
+  const gt = gstTotalsFor(bill);
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -142,11 +180,21 @@ function RoyalGoldReceipt({ bill, settings, language }: InnerProps) {
       {/* totals */}
       <div className="px-5 py-3 space-y-1.5">
         <GoldTotalRow label={t('subtotal', language)} value={`₹${formatMoney(bill.subtotal)}`} />
-        {bill.discountAmount > 0 && (
+        {gt.showDiscount && (
           <GoldTotalRow label={`${t('discount', language)}${bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : ''}`} value={`-₹${formatMoney(bill.discountAmount)}`} accent="text-green-400" />
         )}
-        {bill.gstEnabled && bill.gstAmount > 0 && (
-          <GoldTotalRow label={`${t('gst', language)} (${bill.gstRate}%)`} value={`₹${formatMoney(bill.gstAmount)}`} />
+        {gt.inclusive ? (
+          <>
+            {gt.taxable !== undefined && (
+              <GoldTotalRow label="TAXABLE" value={`₹${formatMoney(gt.taxable)}`} />
+            )}
+            <GoldTotalRow label={`CGST @${gt.halfRate}%`} value={`₹${formatMoney(gt.cgst)}`} />
+            <GoldTotalRow label={`SGST @${gt.halfRate}%`} value={`₹${formatMoney(gt.sgst)}`} />
+          </>
+        ) : (
+          gt.gstOn && (
+            <GoldTotalRow label={`${t('gst', language)} (${bill.gstRate}%)`} value={`₹${formatMoney(gt.gstAmount)}`} />
+          )
         )}
         <div className="bg-gradient-to-r from-[#EDD494] via-[#D4A853] to-[#A67C34] rounded-lg px-3 py-2.5 flex justify-between items-center mt-2 shadow-md">
           <span className="text-xs font-bold font-serif tracking-wide text-[#221a08]">{t('grandTotal', language)}</span>
@@ -203,6 +251,7 @@ function GoldTotalRow({ label, value, accent }: { label: string; value: string; 
 /* ================================================================ */
 
 function RoyalBlueReceipt({ bill, settings, language }: InnerProps) {
+  const gt = gstTotalsFor(bill);
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -272,11 +321,21 @@ function RoyalBlueReceipt({ bill, settings, language }: InnerProps) {
       {/* totals */}
       <div className="px-5 py-3.5 space-y-1">
         <BlueRow label={t('subtotal', language)} value={`₹${formatMoney(bill.subtotal)}`} />
-        {bill.discountAmount > 0 && (
+        {gt.showDiscount && (
           <BlueRow label={`${t('discount', language)}${bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : ''}`} value={`- ₹${formatMoney(bill.discountAmount)}`} accent="text-green-700" />
         )}
-        {bill.gstEnabled && bill.gstAmount > 0 && (
-          <BlueRow label={`${t('gst', language)} (${bill.gstRate}%)`} value={`₹${formatMoney(bill.gstAmount)}`} />
+        {gt.inclusive ? (
+          <>
+            {gt.taxable !== undefined && (
+              <BlueRow label="TAXABLE" value={`₹${formatMoney(gt.taxable)}`} />
+            )}
+            <BlueRow label={`CGST @${gt.halfRate}%`} value={`₹${formatMoney(gt.cgst)}`} />
+            <BlueRow label={`SGST @${gt.halfRate}%`} value={`₹${formatMoney(gt.sgst)}`} />
+          </>
+        ) : (
+          gt.gstOn && (
+            <BlueRow label={`${t('gst', language)} (${bill.gstRate}%)`} value={`₹${formatMoney(gt.gstAmount)}`} />
+          )
         )}
         <div className="bg-[#1E3A8A] rounded-md px-3.5 py-2.5 flex justify-between items-center mt-2">
           <span className="text-[11px] font-bold text-[#9DB4E4] tracking-wide uppercase">{t('grandTotal', language)}</span>
@@ -336,6 +395,7 @@ function BlueRow({ label, value, accent }: { label: string; value: string; accen
 /* ================================================================ */
 
 function ClassicWhiteReceipt({ bill, settings, language }: InnerProps) {
+  const gt = gstTotalsFor(bill);
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -402,11 +462,21 @@ function ClassicWhiteReceipt({ bill, settings, language }: InnerProps) {
             {/* totals */}
             <div className="mt-3 space-y-1 text-[11px] text-[#1c1c1c]">
               <ClassicalRow label={t('subtotal', language)} value={`₹${formatMoney(bill.subtotal)}`} />
-              {bill.discountAmount > 0 && (
+              {gt.showDiscount && (
                 <ClassicalRow label={`${t('discount', language)}${bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : ''}`} value={`- ₹${formatMoney(bill.discountAmount)}`} />
               )}
-              {bill.gstEnabled && bill.gstAmount > 0 && (
-                <ClassicalRow label={`${t('gst', language)} (${bill.gstRate}%)`} value={`₹${formatMoney(bill.gstAmount)}`} />
+              {gt.inclusive ? (
+                <>
+                  {gt.taxable !== undefined && (
+                    <ClassicalRow label="TAXABLE" value={`₹${formatMoney(gt.taxable)}`} />
+                  )}
+                  <ClassicalRow label={`CGST @${gt.halfRate}%`} value={`₹${formatMoney(gt.cgst)}`} />
+                  <ClassicalRow label={`SGST @${gt.halfRate}%`} value={`₹${formatMoney(gt.sgst)}`} />
+                </>
+              ) : (
+                gt.gstOn && (
+                  <ClassicalRow label={`${t('gst', language)} (${bill.gstRate}%)`} value={`₹${formatMoney(gt.gstAmount)}`} />
+                )
               )}
               <div className="flex justify-between items-center border-y-2 border-[#1c1c1c] py-2 mt-2">
                 <span className="text-xs font-bold tracking-[0.14em] uppercase">{t('grandTotal', language)}</span>
@@ -454,6 +524,7 @@ function ClassicalRow({ label, value, bold }: { label: string; value: string; bo
 /* ================================================================ */
 
 function ModernDarkReceipt({ bill, settings, language }: InnerProps) {
+  const gt = gstTotalsFor(bill);
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -519,11 +590,21 @@ function ModernDarkReceipt({ bill, settings, language }: InnerProps) {
         {/* totals */}
         <div className="mt-4 pt-3 border-t border-white/10 space-y-1.5 font-mono">
           <DarkRow label={t('subtotal', language)} value={`₹${formatMoney(bill.subtotal)}`} />
-          {bill.discountAmount > 0 && (
+          {gt.showDiscount && (
             <DarkRow label={`${t('discount', language)}${bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : ''}`} value={`-₹${formatMoney(bill.discountAmount)}`} accent="text-emerald-300" />
           )}
-          {bill.gstEnabled && bill.gstAmount > 0 && (
-            <DarkRow label={`${t('gst', language)} ${bill.gstRate}%`} value={`₹${formatMoney(bill.gstAmount)}`} />
+          {gt.inclusive ? (
+            <>
+              {gt.taxable !== undefined && (
+                <DarkRow label="TAXABLE" value={`₹${formatMoney(gt.taxable)}`} />
+              )}
+              <DarkRow label={`CGST @${gt.halfRate}%`} value={`₹${formatMoney(gt.cgst)}`} />
+              <DarkRow label={`SGST @${gt.halfRate}%`} value={`₹${formatMoney(gt.sgst)}`} />
+            </>
+          ) : (
+            gt.gstOn && (
+              <DarkRow label={`${t('gst', language)} ${bill.gstRate}%`} value={`₹${formatMoney(gt.gstAmount)}`} />
+            )
           )}
           <div className="flex justify-between items-baseline pt-2">
             <span className="font-mono text-[10px] text-white/50 uppercase tracking-[0.18em]">{t('grandTotal', language)}</span>
@@ -568,6 +649,7 @@ function ThermalReceipt({ bill, settings }: InnerProps) {
   // Mirror the ESC/POS twoCol layout: if "CUST: <name>" + mobile no longer fit
   // on one 32-column line, the real printer stacks the mobile right-aligned on
   // the next line — so the preview does exactly that instead of clipping.
+  const gt = gstTotalsFor(bill);
   const custLabel = `CUST: ${bill.customerName || '-'}`;
   const custMobile = bill.customerMobile || '';
   const custMobileFits = custMobile.length > 0 && custLabel.length + custMobile.length <= 32;
@@ -614,11 +696,23 @@ function ThermalReceipt({ bill, settings }: InnerProps) {
 
         {/* totals */}
         <div className="flex justify-between"><span>SUBTOTAL</span><span>{formatMoney(bill.subtotal)}</span></div>
-        {bill.discountAmount > 0 && (
-          <div className="flex justify-between"><span>DISCOUNT{bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : ''}</span><span>-{formatMoney(bill.discountAmount)}</span></div>
-        )}
-        {bill.gstEnabled && bill.gstAmount > 0 && (
-          <div className="flex justify-between"><span>GST {bill.gstRate}%</span><span>{formatMoney(bill.gstAmount)}</span></div>
+        {gt.inclusive ? (
+          <>
+            {gt.taxable !== undefined && (
+              <div className="flex justify-between"><span>TAXABLE</span><span>{formatMoney(gt.taxable)}</span></div>
+            )}
+            <div className="flex justify-between"><span>CGST @{gt.halfRate}%</span><span>{formatMoney(gt.cgst)}</span></div>
+            <div className="flex justify-between"><span>SGST @{gt.halfRate}%</span><span>{formatMoney(gt.sgst)}</span></div>
+          </>
+        ) : (
+          <>
+            {gt.showDiscount && (
+              <div className="flex justify-between"><span>DISCOUNT{bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : ''}</span><span>-{formatMoney(bill.discountAmount)}</span></div>
+            )}
+            {gt.gstOn && (
+              <div className="flex justify-between"><span>GST {bill.gstRate}%</span><span>{formatMoney(gt.gstAmount)}</span></div>
+            )}
+          </>
         )}
         <div className="flex justify-between text-[14px] font-bold mt-0.5"><span>TOTAL</span><span>Rs.{formatMoney(bill.total)}</span></div>
         {bill.paidAmount > 0 && <div className="flex justify-between"><span>PAID ({bill.paymentMethod.toUpperCase()})</span><span>{formatMoney(bill.paidAmount)}</span></div>}

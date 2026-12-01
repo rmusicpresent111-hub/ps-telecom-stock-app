@@ -88,6 +88,12 @@ export interface Transaction {
    *  Every revenue/profit surface must exclude these or a ₹10k stock typo
    *  books a ₹10k phantom loss. Additive optional — old rows decode untouched. */
   correction?: boolean;
+  /** v2.52.0 audit — the bill this sale line belongs to was DELETED (voided):
+   *  the goods left stock but the sale no longer exists. Before this stamp a
+   *  deleted bill's lines silently became "standalone sales" in the cash book
+   *  (full gross amount counted as collected cash) and re-entered every
+   *  revenue/profit surface. Additive optional — old rows decode untouched. */
+  billDeleted?: boolean;
 }
 
 export interface User {

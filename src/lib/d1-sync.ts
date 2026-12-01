@@ -298,6 +298,26 @@ function nowMs(): number {
   return Date.now() + clockOffsetMs;
 }
 
+/**
+ * v2.52.0 audit — server-domain "now" for OUTGOING version stamps.
+ * refreshClockOffset() measures the D1 server clock every cycle; when the
+ * device clock skews MORE than CLOCK_OFFSET_MAX_MS (battery pull, auto-time
+ * off) the correction used to be DISCARDED, so pushes went out stamped with
+ * raw device time: an ahead-clock device poisoned every other device's pull
+ * watermark (their subsequent pushes then failed the payload CASE guard —
+ * rows were ACKed but never stored, silent edit loss), and a behind-clock
+ * device's pushes were dropped the same way. The measured sample is still
+ * valid beyond the clamp: project it forward with elapsed local time instead
+ * of trusting the raw clock, and cap the projection at 7 days of drift.
+ */
+function serverNowMs(): number {
+  if (lastServerNow > 0 && clockOffsetUpdatedAt > 0) {
+    const projected = lastServerNow + (Date.now() - clockOffsetUpdatedAt);
+    if (Math.abs(projected - Date.now()) < 7 * 24 * 60 * 60 * 1000) return projected;
+  }
+  return nowMs();
+}
+
 function recordVersionEpoch(row: Record<string, unknown>): number {
   const raw = (row.updatedAt ?? row.createdAt ?? 0) as string | number | undefined;
   if (typeof raw === 'number') return raw;
@@ -545,6 +565,34 @@ function chunk<T>(arr: T[], size: number): T[][] {
   return out;
 }
 
+// v2.52.0 audit — size-aware push batching. Batches were split by ROW COUNT
+// only: 16 rows × up-to-450K payloads ≈ 7.2 MB of SQL against the proxy's
+// 1 MB SQL / 3 MB body caps → "SQL payload too large", the WHOLE cycle's
+// push failed, nothing was marked pushed, and since chunking is deterministic
+// the same poison batch was re-selected forever — one photo/QR-heavy account
+// permanently stalled the entire push. Statements are now capped by
+// cumulative encrypted bytes AND row count; a failed batch additionally
+// falls back to single-row statements so one pathological row can never
+// block its siblings.
+const MAX_STMT_CHARS = 800_000;
+function chunkBySize<T extends { blob: string }>(arr: T[], maxRows: number, maxChars: number): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
+  let chars = 0;
+  for (const it of arr) {
+    const len = it.blob.length + 80; // blob + SQL scaffolding ≈ 80 chars/row
+    if (cur.length >= maxRows || (cur.length > 0 && chars + len > maxChars)) {
+      out.push(cur);
+      cur = [];
+      chars = 0;
+    }
+    cur.push(it);
+    chars += len;
+  }
+  if (cur.length > 0) out.push(cur);
+  return out;
+}
+
 interface PushItem {
   store: SyncStore | typeof TOMB_STORE;
   id: string;
@@ -575,7 +623,7 @@ async function pushPendingDeletes(syncId: string): Promise<void> {
     const idx = k.indexOf(':');
     const storeName = k.slice(0, idx);
     const itemId = k.slice(idx + 1);
-    tombVerLast = Math.max(tombVerLast + 1, nowMs(), deletedAt);
+    tombVerLast = Math.max(tombVerLast + 1, serverNowMs(), deletedAt);
     items.push({
       store: TOMB_STORE,
       id: `t:${storeName}:${itemId}`,
@@ -629,7 +677,7 @@ function collectPushCandidates(
     // below every other device's pull watermark, so those rows NEVER arrived
     // ("kokhono ashe kokhono ashe na"). Selection stays record-based (only
     // re-edited rows are picked); only the published version is normalised.
-    const pushVer = Math.max(recordVer, nowMs());
+    const pushVer = Math.max(recordVer, serverNowMs());
     const sv = typeof row._sv === 'number' ? row._sv : 0;
     if (sv && sv >= pushVer) continue; // echo guard: row came from the cloud unchanged
     // resurrection guard: a newer tombstone for this id exists — drop locally instead.
@@ -650,14 +698,21 @@ function collectPushCandidates(
         continue;
       }
     }
+    const rowKey = (row.id ?? row.userId ?? DEFAULT_USER_ID) as string;
     const payload = stripForCloud(row);
-    payload.id = row.id;
+    // v2.52.0 audit — billingSettings is keyed by userId (single-row store,
+    // no `id` field): it used to push under the literal id "undefined" with
+    // a payload lacking `id`, and EVERY receiving device rejected it via the
+    // payload.id !== row-key integrity check — shop name, GST settings, bill
+    // prefix, thermal width, payment QR and signature NEVER reached other
+    // devices. Key it by its userId (the store's keyPath value).
+    payload.id = rowKey;
     payload.userId = (row.userId as string) ?? DEFAULT_USER_ID;
     if (JSON.stringify(payload).length > MAX_PAYLOAD_JSON) {
-      console.warn(`[d1-sync] ${store}/${row.id} payload exceeds ${MAX_PAYLOAD_JSON} chars — skipped (shrink its photos/QR)`);
+      console.warn(`[d1-sync] ${store}/${rowKey} payload exceeds ${MAX_PAYLOAD_JSON} chars — skipped (shrink its photos/QR)`);
       continue; // pathological row
     }
-    out.push({ store, id: String(row.id), payload, ver: pushVer, dirty: dirtyAtCollect });
+    out.push({ store, id: String(rowKey), payload, ver: pushVer, dirty: dirtyAtCollect });
   }
   return out;
 }
@@ -666,40 +721,63 @@ async function pushDataItems(
   syncId: string,
   items: PushItem[],
   key: CryptoKey
-): Promise<void> {
-  if (items.length === 0) return;
+): Promise<PushItem[]> {
+  if (items.length === 0) return [];
   // encrypt first (sequential — WebCrypto handles throughput fine)
-  const encrypted: { store: string; id: string; blob: string; ver: number }[] = [];
+  const encrypted: { store: string; id: string; blob: string; ver: number; ref: PushItem }[] = [];
   for (const it of items) {
     const blob = await encryptRow(key, it.payload);
-    encrypted.push({ store: it.store, id: it.id, blob, ver: it.ver });
+    encrypted.push({ store: it.store, id: it.id, blob, ver: it.ver, ref: it });
   }
-  const batches = chunk(encrypted, PUSH_ROWS_PER_STMT);
+  const batches = chunkBySize(encrypted, PUSH_ROWS_PER_STMT, MAX_STMT_CHARS);
   let idx = 0;
+  const pushed: PushItem[] = [];
+  const pushBatch = async (batch: typeof encrypted): Promise<void> => {
+    const placeholders = batch.map(() => '(?,?,?,?,?)').join(',');
+    const params: unknown[] = [];
+    for (const it of batch) {
+      params.push(syncId, it.store, it.id, it.blob, it.ver);
+    }
+    await d1QuerySafe(
+      `INSERT INTO sync_data (user_id, store, id, payload, updated_at) VALUES ${placeholders} ` +
+        `ON CONFLICT(user_id, store, id) DO UPDATE SET ` +
+        // v2.17.0 CONDITIONAL payload: a late push of a STALE row must never
+        // clobber the cloud's newer copy (the old unconditional
+        // "payload = excluded.payload" let an out-of-order device silently
+        // revert newer data). The version still advances (MAX guard) so the
+        // winning payload gets re-pulled by everyone and everything converges.
+        `payload = CASE WHEN excluded.updated_at > sync_data.updated_at THEN excluded.payload ELSE sync_data.payload END, ` +
+        `updated_at = MAX(sync_data.updated_at + 1, excluded.updated_at)`,
+      params
+    );
+  };
   const worker = async (): Promise<void> => {
     while (idx < batches.length) {
       const my = idx++;
       const batch = batches[my];
-      const placeholders = batch.map(() => '(?,?,?,?,?)').join(',');
-      const params: unknown[] = [];
-      for (const it of batch) {
-        params.push(syncId, it.store, it.id, it.blob, it.ver);
+      try {
+        await pushBatch(batch);
+        pushed.push(...batch.map(b => b.ref));
+      } catch (err) {
+        if (batch.length === 1) throw err;
+        // v2.52.0 audit — per-batch isolation: retry each row on its own so
+        // one oversized/pathological row can never keep its siblings (and
+        // every later batch in the cycle) unpushed forever. A row that fails
+        // even standalone is EXCLUDED from the pushed list — it keeps its
+        // _dirty stamp and re-pushes next cycle (never falsely acked).
+        for (const it of batch) {
+          try {
+            await pushBatch([it]);
+            pushed.push(it.ref);
+          } catch (rowErr) {
+            console.warn(`[d1-sync] ${it.store}/${it.id} failed even standalone — re-pushes next cycle: ${(rowErr as Error)?.message}`);
+          }
+        }
       }
-      await d1QuerySafe(
-        `INSERT INTO sync_data (user_id, store, id, payload, updated_at) VALUES ${placeholders} ` +
-          `ON CONFLICT(user_id, store, id) DO UPDATE SET ` +
-          // v2.17.0 CONDITIONAL payload: a late push of a STALE row must never
-          // clobber the cloud's newer copy (the old unconditional
-          // "payload = excluded.payload" let an out-of-order device silently
-          // revert newer data). The version still advances (MAX guard) so the
-          // winning payload gets re-pulled by everyone and everything converges.
-          `payload = CASE WHEN excluded.updated_at > sync_data.updated_at THEN excluded.payload ELSE sync_data.payload END, ` +
-          `updated_at = MAX(sync_data.updated_at + 1, excluded.updated_at)`,
-        params
-      );
     }
   };
   await Promise.all(Array.from({ length: Math.min(PUSH_CONCURRENCY, batches.length) }, worker));
+  return pushed;
 }
 
 /**
@@ -781,11 +859,7 @@ async function pushOnce(syncId: string): Promise<{ ok: boolean; error?: string }
       all.push(...collectPushCandidates(store, rows, pushWatermark));
     }
 
-    await pushDataItems(syncId, all, encKey);
-
-    // v2.35.0 audit: the server acknowledged these rows — clear _dirty + stamp
-    // _sv locally so the pull guard protects only genuinely un-pushed edits.
-    await markPushedRows(all);
+    await pushDataItems(syncId, all, encKey).then((pushed) => markPushedRows(pushed));
 
     pushWatermark = cycleStartDeviceMs;
     await saveWatermark(WM_PUSH, syncId, pushWatermark);
@@ -917,6 +991,11 @@ async function remapCategoryProducts(fromId: string, toId: string): Promise<numb
     n++;
   }
   await tx.done;
+  // v2.52.0 audit — the rewired rows sat dirty with NOTHING scheduled to push
+  // them (the poll/online/focus handlers are pull-only): they reached the
+  // cloud only when the user next edited something or restarted. Trigger the
+  // debounce push like a local edit would.
+  if (n > 0) schedulePush(DEFAULT_USER_ID);
   return n;
 }
 
@@ -1189,11 +1268,15 @@ async function integrityPass(syncId: string, key: CryptoKey): Promise<void> {
       // (2) local rows missing in the cloud -> re-assert immediately
       const extra: PushItem[] = [];
       for (const row of locals) {
-        const id = String(row.id);
+        // v2.52.0 audit — billingSettings has no `id` (keyPath userId): the
+        // old String(row.id) computed "undefined" and never matched the
+        // correctly-keyed cloud row, so the re-assert loop re-pushed a NEW
+        // "undefined" row every sweep. Use the same key rule as the push path.
+        const id = String(row.id ?? row.userId ?? DEFAULT_USER_ID);
         if (cloudIdSet.has(id)) continue;
         if (store === 'categories' && catAlias.has(id)) continue; // merged loser — never re-assert
         const recordVer = recordVersionEpoch(row);
-        const pushVer = Math.max(recordVer, nowMs());
+        const pushVer = Math.max(recordVer, serverNowMs());
         {
           const t = tombstoneCache.get(tombKey(store, id));
           if (t !== undefined && t >= pushVer) continue; // legitimately deleted elsewhere
@@ -1333,10 +1416,24 @@ async function pullOnce(syncId: string): Promise<{ ok: boolean; error?: string }
  */
 async function healPass(syncId: string): Promise<void> {
   if (!encKey) return;
+  // v2.52.0 audit — never run the heal sweep concurrently with an active
+  // push/pull cycle: the poll loop used to fire healPass even when pullOnce
+  // busy-returned, racing pushOnce for D1 writes and IndexedDB transactions
+  // (duplicate re-asserts of the same rows, interleaved watermark writes).
+  if (syncing) return;
   const key = encKey;
   const db = await getOfflineDB();
 
   try {
+    // v2.52.0 audit — one-time cleanup of legacy billingSettings cloud rows:
+    // they were pushed under the literal id "undefined" (the store has no id
+    // field) and could never pass any device's payload-integrity check, so
+    // they lingered forever doing nothing. The correctly-keyed row
+    // (id = userId) is pushed by the normal path.
+    await d1QuerySafe(
+      "DELETE FROM sync_data WHERE user_id=? AND store='billingSettings' AND id='undefined'",
+      [syncId]
+    );
     // (b) force-overwrite poisoned rows (failed decryption during pulls)
     if (poisonedRows.size > 0) {
       const targets = [...poisonedRows].slice(0, 200);
@@ -1360,7 +1457,7 @@ async function healPass(syncId: string): Promise<void> {
         // force: payload = ours, ver = poison+1 (monotonic) so pulls re-fetch it
         await d1QuerySafe(
           `UPDATE sync_data SET payload=?, updated_at=MAX(updated_at+1, ?) WHERE user_id=? AND store=? AND id=?`,
-          [blob, nowMs(), syncId, store, id]
+          [blob, serverNowMs(), syncId, store, id]
         );
       }
       for (const k of targets) poisonedRows.delete(k);
@@ -1381,7 +1478,9 @@ async function healPass(syncId: string): Promise<void> {
       let locals: Record<string, unknown>[];
       if (store === 'billingSettings') {
         const r = await db.get('billingSettings', DEFAULT_USER_ID);
-        locals = r ? [r as unknown as Record<string, unknown>] : [];
+        // v2.52.0 audit — key the settings row by its userId (keyPath), never
+        // String(undefined) — see the billingSettings note in collectPushCandidates.
+        locals = r ? [{ ...r, id: r.userId ?? DEFAULT_USER_ID } as unknown as Record<string, unknown>] : [];
       } else {
         locals = (await db.getAllFromIndex(store, 'by-userId', DEFAULT_USER_ID)) as unknown as Record<
           string,
@@ -1392,8 +1491,15 @@ async function healPass(syncId: string): Promise<void> {
       for (const row of locals) {
         const id = String(row.id);
         if (cloudIds.has(id)) continue;
-        // 🔒 v2.14.0: categories always re-assert — tombstones never block them
-        const t = store === 'categories' ? undefined : tombstoneCache.get(tombKey(store, id));
+        // v2.52.0 audit — CATEGORY RESURRECTION FIX: this sweep still carried
+        // the v2.14.0 "categories are immortal" exemption from the tombstone
+        // guard, but categories became deletable in v2.48.0. After device A
+        // deleted a category (tombstone pushed + cloud row deleted), device B
+        // saw it "missing in cloud", re-asserted it at a NEWER version than
+        // the tombstone, and the dead category resurrected on every device —
+        // including A — forever. It now obeys the tombstone cache like every
+        // other store (the integrity pass already did).
+        const t = tombstoneCache.get(tombKey(store, id));
         const ver = recordVersionEpoch(row);
         if (t !== undefined && t >= ver) continue; // legitimately deleted elsewhere
         const payload = stripForCloud(row);
@@ -1403,7 +1509,7 @@ async function healPass(syncId: string): Promise<void> {
           console.warn(`[d1-sync] ${store}/${id} payload exceeds ${MAX_PAYLOAD_JSON} chars — skipped (shrink its photos/QR)`);
           continue;
         }
-        missing.push({ store, id, payload, ver: Math.max(ver, nowMs()) });
+        missing.push({ store, id, payload, ver: Math.max(ver, serverNowMs()) });
         if (missing.length + pushed >= HEAL_MAX_MISSING) break;
       }
       if (missing.length > 0) {
@@ -1576,7 +1682,9 @@ export function startD1Sync(): void {
     if (!syncId || !encKey) return;
     void (async () => {
       const pulled = await pullOnce(syncId);
-      if (pulled.ok && Date.now() - lastHealAt > HEAL_INTERVAL_MS) {
+      // v2.52.0 audit — pullOnce busy-returns {ok:true,error:'busy'}; only run
+      // the heal sweep when a real cycle completed (healPass also re-checks).
+      if (pulled.ok && !pulled.error && Date.now() - lastHealAt > HEAL_INTERVAL_MS) {
         await healPass(syncId);
       }
     })();

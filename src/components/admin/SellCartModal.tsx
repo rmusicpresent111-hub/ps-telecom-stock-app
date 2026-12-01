@@ -930,10 +930,26 @@ export default function SellCartModal({
               <span className="font-bold text-[var(--psa-ink)] tabular-nums">{fmtMoney(cartSubtotal)}</span>
             </div>
             {gstOn && breakup && (
-              <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
-                <span>GST @ {billSettings?.gstRate || 0}%</span>
-                <span className="tabular-nums">{fmtMoney(breakup.gstAmount)}</span>
-              </div>
+              gstMode === 'inclusive' ? (
+                // v2.52.0 audit — inclusive plate on the checkout summary:
+                // the tax is carved OUT of the total, so show taxable + CGST/SGST
+                // instead of a misleading "+ GST" row above the grand total.
+                <>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                    <span>TAXABLE</span>
+                    <span className="tabular-nums">{fmtMoney(breakup.taxable)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                    <span>CGST + SGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                    <span className="tabular-nums">{fmtMoney(breakup.gstAmount)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                  <span>GST @ {billSettings?.gstRate || 0}%</span>
+                  <span className="tabular-nums">{fmtMoney(breakup.gstAmount)}</span>
+                </div>
+              )
             )}
             <div className="flex items-center justify-between border-t border-[var(--psa-border)] pt-2">
               <span className="text-sm font-bold text-[var(--psa-ink)]">{t('bills.grandTotal')}</span>

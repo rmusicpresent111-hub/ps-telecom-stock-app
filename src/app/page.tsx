@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, lazy, Suspense, useMemo } from 'react';
+import { useEffect, lazy, Suspense, useMemo, useSyncExternalStore } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Screen } from '@/lib/types';
@@ -87,6 +87,20 @@ export default function Home() {
   const theme = useAppStore(s => s.theme);
   const language = useAppStore(s => s.language);
 
+  // v2.52.0 audit — HYDRATION FIX: appStore persists `theme` and rehydrates
+  // synchronously from localStorage on the client, while SSR always renders
+  // the default. Rendering the theme class from the store during the first
+  // client render produced a React hydration mismatch whenever the user had
+  // picked light theme (server HTML: dark wrapper, client HTML: light
+  // wrapper). First paint now always uses the neutral wrapper; the theme
+  // class lands via the effect below (documentElement) and a post-hydration
+  // re-render applies the wrapper class safely.
+  const mounted = useSyncExternalStore(
+    () => () => {}, // never re-fires — we only need the server/client distinction
+    () => true, // client snapshot
+    () => false, // server snapshot
+  );
+
   // ✅ Navigation Stack + Back Handler (browser, Capacitor, in-app)
   const { showExitDialog, handleExitConfirm, handleExitCancel, handleBack } = useBackHandler();
 
@@ -125,7 +139,7 @@ export default function Home() {
   }), [language]);
 
   return (
-    <div className={`min-h-screen ${theme === 'light' ? 'light-theme' : ''}`}>
+    <div className={`min-h-screen ${mounted && theme === 'light' ? 'light-theme' : ''}`}>
       <Suspense fallback={<ScreenLoader />}>
         <AnimatePresence mode="wait">
           <motion.div

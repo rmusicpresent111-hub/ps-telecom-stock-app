@@ -92,7 +92,9 @@ function pad2(n: number): string {
 
 function billDate(date: string): string {
   // bill.date is YYYY-MM-DD (local) → DD-MM-YYYY
-  const [y, m, d] = date.split('-');
+  // v2.52.0 audit — slice(0,10) first: a legacy/cloud row carrying a full ISO
+  // timestamp in `date` printed as "01T10:30:00.000Z-12-2025".
+  const [y, m, d] = String(date || '').slice(0, 10).split('-');
   return d && m && y ? `${d}-${m}-${y}` : asciiLine(date);
 }
 
@@ -212,21 +214,46 @@ export function buildReceiptLines(bill: Bill, settings: BillingSettings | null):
     for (const l of wrapText(nameLine, cols)) L(l);
     L(twoCol(`  ${item.quantity} x ${money(item.unitPrice)}`, money(item.total), cols));
     if (item.serialNumbers && item.serialNumbers.length) {
-      L(`  SN: ${item.serialNumbers.join(',')}`);
+      // v2.52.0 audit — long IMEI lists overflowed the 32/48-column line and
+      // wrapped MID-NUMBER on paper; wrapText keeps each number whole.
+      for (const l of wrapText(`SN: ${item.serialNumbers.join(', ')}`, cols - 2)) L(`  ${l}`);
     }
   }
   L(dotted(cols));
 
   // ---- totals ----
+  // v2.52.0 audit — GST-MODE-AWARE totals plate. Inclusive mode carves the
+  // tax OUT of the total (total = taxable + carved GST), but the receipt
+  // printed "SUBTOTAL − DISCOUNT + GST = TOTAL": the arithmetic visibly
+  // failed on customer-facing paper (₹118 inclusive bill showed GST ₹18
+  // ADDED on top and TOTAL ₹100). Inclusive bills now print the taxable +
+  // CGST/SGST plate exactly like the A4 invoice (same convention: the
+  // discount row is omitted — taxableValue already nets it); exclusive
+  // bills keep the added-GST row.
+  const gstOn = bill.gstEnabled && bill.gstAmount > 0;
+  const gstInclusive = gstOn && (bill.gstMode ?? 'exclusive') === 'inclusive';
   L(twoCol('SUBTOTAL', money(bill.subtotal), cols));
-  if (bill.discountAmount > 0) {
-    const pct = bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : '';
-    L(twoCol(`DISCOUNT${pct}`, `-${money(bill.discountAmount)}`, cols));
-  }
-  if (bill.gstEnabled && bill.gstAmount > 0) {
-    L(twoCol(`GST ${bill.gstRate}%`, money(bill.gstAmount), cols));
+  if (gstInclusive) {
+    // inclusive plate: TAXABLE + CGST + SGST = TOTAL (discount already netted)
     if (bill.taxableValue !== undefined) {
       L(twoCol('TAXABLE', money(bill.taxableValue), cols));
+    }
+    const cgst = bill.cgstAmount ?? Math.round(bill.gstAmount * 50) / 100;
+    const sgst = bill.sgstAmount ?? Math.round((bill.gstAmount - cgst) * 100) / 100;
+    const halfRate = (Number(bill.gstRate) / 2).toFixed(2).replace(/\.00$/, '');
+    L(twoCol(`CGST @${halfRate}%`, money(cgst), cols));
+    L(twoCol(`SGST @${halfRate}%`, money(sgst), cols));
+  } else {
+    // exclusive plate: SUBTOTAL − DISCOUNT + GST = TOTAL
+    if (bill.discountAmount > 0) {
+      const pct = bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : '';
+      L(twoCol(`DISCOUNT${pct}`, `-${money(bill.discountAmount)}`, cols));
+    }
+    if (gstOn) {
+      L(twoCol(`GST ${bill.gstRate}%`, money(bill.gstAmount), cols));
+      if (bill.taxableValue !== undefined) {
+        L(twoCol('TAXABLE', money(bill.taxableValue), cols));
+      }
     }
   }
   add(twoCol('TOTAL', `Rs.${money(bill.total)}`, cols), true, true);

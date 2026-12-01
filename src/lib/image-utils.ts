@@ -72,11 +72,26 @@ export async function fileToResizedDataUrl(
 
   // Progressive JPEG downscale if still too heavy (budget compares BYTES,
   // not the base64 string length — base64 inflates size by ~33%).
+  // v2.52.0 audit: the loop used to encode EVERY image as image/jpeg —
+  // JPEG has no alpha channel, so a TRANSPARENT PNG (signature, QR) that
+  // entered this path composited its alpha onto BLACK and printed an
+  // unreadable black box on every bill. PNGs now stay PNG (shrinking the
+  // canvas instead of the quality); only after the canvas cannot shrink
+  // further does a PNG flatten onto a WHITE backing as a last resort.
   let quality = 0.85;
   let currentWidth = width;
-  while (approxBytes(out) > maxBytes && quality > 0.35) {
-    quality -= 0.15;
-    out = canvas.toDataURL('image/jpeg', quality);
+  // v2.52.0 audit — hard iteration cap: a PNG keeps its quality ladder empty,
+  // so the canvas must shrink monotonically; the cap guarantees termination
+  // even when a pathological PNG refuses to fit the budget.
+  let guard = 0;
+  while (approxBytes(out) > maxBytes && quality > 0.35 && guard < 12) {
+    guard++;
+    if (!keepPng) quality -= 0.15;
+    if (!keepPng) {
+      out = canvas.toDataURL('image/jpeg', quality);
+    } else {
+      out = canvas.toDataURL('image/png');
+    }
     if (approxBytes(out) > maxBytes && currentWidth > 200) {
       currentWidth = Math.round(currentWidth * 0.75);
       const tmp = document.createElement('canvas');
@@ -86,6 +101,22 @@ export async function fileToResizedDataUrl(
       canvas.width = tmp.width;
       canvas.height = tmp.height;
       canvas.getContext('2d')?.drawImage(tmp, 0, 0);
+    }
+  }
+
+  // Last resort for an oversized transparent PNG: flatten onto white and
+  // take the smallest JPEG — black-box artifact can never occur now, and
+  // white matches the paper/bill surface these slots render onto.
+  if (approxBytes(out) > maxBytes) {
+    const flat = document.createElement('canvas');
+    flat.width = canvas.width;
+    flat.height = canvas.height;
+    const fctx = flat.getContext('2d');
+    if (fctx) {
+      fctx.fillStyle = '#ffffff';
+      fctx.fillRect(0, 0, flat.width, flat.height);
+      fctx.drawImage(canvas, 0, 0);
+      out = flat.toDataURL('image/jpeg', 0.6);
     }
   }
 

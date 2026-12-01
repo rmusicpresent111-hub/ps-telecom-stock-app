@@ -165,10 +165,17 @@ export default function InvoiceScreen() {
       : { taxable: afterDiscount, gstAmount: 0, cgst: 0, sgst: 0, total: afterDiscount };
     const gstAmount = breakup.gstAmount;
     const total = breakup.total;
+    // v2.52.0 audit — inclusive preview plate: SUBTOTAL − DISCOUNT + GST never
+    // equalled the Grand Total on the create preview (GST is carved OUT in
+    // inclusive mode). Taxable/CGST/SGST rows mirror the printed receipt.
+    const gstInclusive = gstEnabled && normalizeGstMode(settings?.gstMode) === 'inclusive';
+    const taxable = breakup.taxable;
+    const cgst = breakup.cgst;
+    const sgst = breakup.sgst;
     let paid = paymentMethod === 'due' ? 0 : (paidAmount === '' ? total : Math.max(0, Number(paidAmount) || 0));
     paid = Math.min(paid, total);
     const due = Math.round((total - paid) * 100) / 100;
-    return { subtotal, discountAmount, gstEnabled, gstAmount, total, paid, due };
+    return { subtotal, discountAmount, gstEnabled, gstAmount, gstInclusive, taxable, cgst, sgst, total, paid, due };
   }, [pendingBillData, discountValue, discountType, settings, paymentMethod, paidAmount]);
 
   // ---- v2.31.0: receipt templates + Bluetooth thermal printing ----
@@ -489,11 +496,21 @@ export default function InvoiceScreen() {
           {/* Totals preview */}
           <div className="glass-card-strong p-5 space-y-2.5">
             <TotalRow label={t('subtotal', language)} value={`₹${formatMoney(totals.subtotal)}`} />
-            {totals.discountAmount > 0 && (
-              <TotalRow label={`${t('discount', language)}${discountType === 'percent' ? ` (${Math.min(Number(discountValue) || 0, 100)}%)` : ''}`} value={`-₹${formatMoney(totals.discountAmount)}`} accent="text-green-400" />
-            )}
-            {totals.gstEnabled && totals.gstAmount > 0 && (
-              <TotalRow label={`${t('gst', language)} (${settings?.gstRate}%)`} value={`₹${formatMoney(totals.gstAmount)}`} />
+            {totals.gstInclusive ? (
+              <>
+                <TotalRow label="TAXABLE" value={`₹${formatMoney(totals.taxable)}`} />
+                <TotalRow label={`CGST @${((settings?.gstRate ?? 0) / 2).toFixed(2).replace(/\.00$/, '')}%`} value={`₹${formatMoney(totals.cgst)}`} />
+                <TotalRow label={`SGST @${((settings?.gstRate ?? 0) / 2).toFixed(2).replace(/\.00$/, '')}%`} value={`₹${formatMoney(totals.sgst)}`} />
+              </>
+            ) : (
+              <>
+                {totals.discountAmount > 0 && (
+                  <TotalRow label={`${t('discount', language)}${discountType === 'percent' ? ` (${Math.min(Number(discountValue) || 0, 100)}%)` : ''}`} value={`-₹${formatMoney(totals.discountAmount)}`} accent="text-green-400" />
+                )}
+                {totals.gstEnabled && totals.gstAmount > 0 && (
+                  <TotalRow label={`${t('gst', language)} (${settings?.gstRate}%)`} value={`₹${formatMoney(totals.gstAmount)}`} />
+                )}
+              </>
             )}
             <div className="border-t border-white/10 pt-3 flex justify-between items-center">
               <span className="text-sm font-semibold">{t('grandTotal', language)}</span>

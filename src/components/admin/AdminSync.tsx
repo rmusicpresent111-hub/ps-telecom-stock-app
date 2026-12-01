@@ -77,28 +77,34 @@ export default function AdminSync() {
   };
 
   const exportProductsCsv = async () => {
-    const [{ getCategoriesOffline }, products] = await Promise.all([
-      import('@/lib/offline-service'),
-      getProductsOffline(DEFAULT_USER_ID),
-    ]);
-    const catList = await getCategoriesOffline(DEFAULT_USER_ID);
-    const catNames = new Map(catList.map((c) => [c.id, c.name]));
-    let csv = '\uFEFF';
-    csv += 'Name,Category,Quantity,Box,Purchase Price,Selling Price,Low Stock Alert,Value\n';
-    for (const p of products) {
-      csv += [
-        csvEscape(p.name),
-        csvEscape(catNames.get(p.categoryId) || ''),
-        Number(p.quantity) || 0,
-        csvEscape(p.boxNumber),
-        Number(p.purchasePrice) || 0,
-        Number(p.sellingPrice) || 0,
-        Number(p.lowStockThreshold) || 0,
-        ((Number(p.quantity) || 0) * (Number(p.purchasePrice) || 0)).toFixed(2),
-      ].join(',') + '\n';
+    try {
+      const [{ getCategoriesOffline }, products] = await Promise.all([
+        import('@/lib/offline-service'),
+        getProductsOffline(DEFAULT_USER_ID),
+      ]);
+      const catList = await getCategoriesOffline(DEFAULT_USER_ID);
+      const catNames = new Map(catList.map((c) => [c.id, c.name]));
+      let csv = '\uFEFF';
+      csv += 'Name,Category,Quantity,Box,Purchase Price,Selling Price,Low Stock Alert,Value\n';
+      for (const p of products) {
+        csv += [
+          csvEscape(p.name),
+          csvEscape(catNames.get(p.categoryId) || ''),
+          Number(p.quantity) || 0,
+          csvEscape(p.boxNumber),
+          Number(p.purchasePrice) || 0,
+          Number(p.sellingPrice) || 0,
+          Number(p.lowStockThreshold) || 0,
+          ((Number(p.quantity) || 0) * (Number(p.purchasePrice) || 0)).toFixed(2),
+        ].join(',') + '\n';
+      }
+      downloadBlob(csv, `ps-admin-products-${localDateStr()}.csv`, 'text/csv;charset=utf-8');
+      adminToast(t('sync.csvDone'));
+    } catch {
+      // v2.52.0 audit — unhandled rejection used to mean NO file, NO toast,
+      // nothing: the user believed the export happened.
+      adminToast(t('c.error'), 'err');
     }
-    downloadBlob(csv, `ps-admin-products-${localDateStr()}.csv`, 'text/csv;charset=utf-8');
-    adminToast(t('sync.csvDone'));
   };
 
   const exportBillsCsv = async () => {
@@ -134,13 +140,21 @@ export default function AdminSync() {
   };
 
   const exportJson = async () => {
-    const data = await exportBackupOffline(DEFAULT_USER_ID);
-    downloadBlob(
-      JSON.stringify(data, null, 2),
-      `ps-admin-backup-${localDateStr()}.json`,
-      'application/json'
-    );
-    adminToast(t('c.saved'));
+    try {
+      // v2.52.0 audit — the FULL BACKUP is the most valuable export of the
+      // three and the only one without try/catch: a quota failure or a
+      // mid-export IndexedDB hiccup threw an unhandled rejection — no file,
+      // no toast, and the user believed their data was backed up.
+      const data = await exportBackupOffline(DEFAULT_USER_ID);
+      downloadBlob(
+        JSON.stringify(data, null, 2),
+        `ps-admin-backup-${localDateStr()}.json`,
+        'application/json'
+      );
+      adminToast(t('c.saved'));
+    } catch {
+      adminToast(t('c.error'), 'err');
+    }
   };
 
   const stateBadge = () => {

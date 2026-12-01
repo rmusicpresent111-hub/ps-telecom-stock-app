@@ -183,7 +183,9 @@ export default function AdminExtraIncome() {
             lineColor="#FF9B35"
             formatBar={(v) => '+ ' + fmtMoney(Math.abs(v))}
             barSeriesName={() => t('ei.legendDay')}
-            legend={{ red: t('ei.legendDay'), line: t('exp.legendTotal') }}
+            // v2.52.0 audit — the legend dot was RED while the bars are GREEN
+            // (copy-paste from AdminExpenses, where bars really are red).
+            legend={{ green: t('ei.legendDay'), line: t('exp.legendTotal') }}
             testId="ei-growth-chart"
           />
         )}

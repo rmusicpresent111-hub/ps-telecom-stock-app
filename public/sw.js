@@ -18,7 +18,7 @@
 // string starts a fresh cache, and the activate handler below deletes the
 // previous one, so old hashed /_next/static chunks can no longer accumulate
 // forever in a single never-changing cache. Bump alongside app-version.ts.
-const CACHE = 'ps-telecom-v2.51.0';
+const CACHE = 'ps-telecom-v2.52.0';
 // Base path derived from the SW scope — works both at root (APK / server) and
 // under a sub-path (GitHub Pages mirror, e.g. /ps-telecom-stock-app/).
 const BASE = new URL(self.registration.scope).pathname;
@@ -56,8 +56,12 @@ self.addEventListener('fetch', (event) => {
         (hit) =>
           hit ||
           fetch(req).then((res) => {
-            const copy = res.clone();
-            caches.open(CACHE).then((cache) => cache.put(req, copy));
+            // v2.52.0 audit: only cache OK responses — a transient 404/5xx
+            // asset used to be pinned in the cache until the next release.
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE).then((cache) => cache.put(req, copy));
+            }
             return res;
           })
       )
@@ -70,9 +74,16 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(req, copy));
-          return res;
+          // v2.52.0 audit: a transient 500/502 HTML page used to be cached
+          // and then served FOREVER as the offline shell (caches.match hits
+          // first) — an offline open after a server hiccup showed the error
+          // page instead of the app. Only OK navigations replace the shell.
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((cache) => cache.put(req, copy));
+            return res;
+          }
+          return caches.match(req).then((hit) => hit || res);
         })
         .catch(() => caches.match(req).then((hit) => hit || caches.match(BASE)))
     );

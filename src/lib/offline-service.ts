@@ -149,8 +149,15 @@ export function isSaleType(type: string): boolean {
  * corrected 10→9 used to book a ₹10,000 phantom LOSS on the dashboard,
  * Profit tab, reports and the cash book).
  */
-export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction'>): boolean {
-  return isSaleType(t.type) && !t.correction;
+export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction' | 'billDeleted'>): boolean {
+  // v2.52.0 audit: a transaction whose BILL was deleted (voided) is no longer a
+  // sale either — before this guard the voided lines silently turned into
+  // "standalone sales" the moment the bill row disappeared: the cash book
+  // re-counted their full gross amount as collected cash (a ₹0-paid/due bill
+  // booked its ENTIRE total as cash-in) and every dashboard/profit/report
+  // surface re-counted them as revenue. Stock stays decremented on purpose —
+  // the goods did physically leave (re-add via Stock-In to correct).
+  return isSaleType(t.type) && !t.correction && !t.billDeleted;
 }
 
 /**
@@ -790,6 +797,19 @@ export async function createTransactionOffline(transactionData: {
     }
     soldSerials = requested;
   }
+  // v2.52.0 audit — SERIAL PARITY: a serialized (IMEI-tracked) product sold
+  // through this single-sale path used to be allowed with NO serials at all
+  // (the cart path at createCartBillOffline already demanded exactly
+  // min(qty, inStock)). Quantity decremented while the IMEIs stayed "in
+  // stock", so a phone could be sold twice via the serial-select flows.
+  // Mirror the cart rule: serialized OUT sale ⇒ must consume exactly
+  // min(qty, in-stock serials) units' serials.
+  if (isOut) {
+    const inStockSerials = normalizeSerialList(product.serialNumbers);
+    if (inStockSerials.length > 0 && soldSerials.length !== Math.min(quantity, inStockSerials.length)) {
+      throw new Error(`Select serial numbers for ${product.name}`);
+    }
+  }
 
   // ---- FIFO cost basis (oldest purchase lots first, then last price) ----
   // Read the product's transaction history INSIDE the same atomic tx so the
@@ -1005,7 +1025,10 @@ export async function getDashboardOffline(userId: string) {
     0
   ));
   const totalDue = round2(
-    localBills.reduce((sum, b) => sum + (b.dueAmount || 0), 0) + entryDue
+    // v2.52.0 audit — clamp per-bill dues at 0 like the entry side does: one
+    // corrupt/edited negative dueAmount used to silently DEFLATE the banner
+    // (a −₹5,000 row hid ₹5,000 of real receivables).
+    localBills.reduce((sum, b) => sum + Math.max(0, round2(Number(b.dueAmount) || 0)), 0) + entryDue
   );
   const dueBills =
     localBills.filter(b => (b.dueAmount || 0) > 0.009).length +
@@ -1544,13 +1567,28 @@ export async function recordDueEntryPaymentOffline(
   amount?: number,
   opts?: { scheduleItemId?: string; at?: string; method?: DuePaymentMethod; note?: string }
 ): Promise<{ dueEntry: DueEntry }> {
-  const row = await offlineDueEntries.getById(id);
-  if (!row || row.userId !== userId) throw new Error('Due entry not found');
+  const db = await getOfflineDB();
+  // v2.52.0 audit — get→compute→put ran outside any IndexedDB transaction:
+  // two rapid collections (second tab / pull racing the write) both read the
+  // same stale paidAmount and the second put overwrote the first — a real
+  // collection vanished from paidAmount AND the ledger. One readwrite tx
+  // serializes writers; see markBillPaidOffline for the same fix on bills.
+  const tx = db.transaction('dueEntries', 'readwrite');
+  const row = await tx.store.get(id);
+  if (!row || row.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Due entry not found');
+  }
 
   const total = round2(Number(row.amount) || 0);
   const paid = round2(Number(row.paidAmount) || 0);
   const outstanding = round2(total - paid);
-  if (outstanding <= DUE_EPS) throw new Error('This due is already fully settled');
+  if (outstanding <= DUE_EPS) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('This due is already fully settled');
+  }
 
   let schedule = (row.schedule || []).map(it => ({ ...it }));
 
@@ -1560,27 +1598,66 @@ export async function recordDueEntryPaymentOffline(
   let pay: number;
   if (opts?.scheduleItemId) {
     const target = schedule.find(it => it.id === opts.scheduleItemId);
-    if (!target) throw new Error('Installment not found');
+    if (!target) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('Installment not found');
+    }
     const itemRemaining = round2(target.amount - (Number(target.paidAmount) || 0));
-    if (itemRemaining <= DUE_EPS) throw new Error('This installment is already settled');
+    if (itemRemaining <= DUE_EPS) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('This installment is already settled');
+    }
     pay = amount === undefined ? itemRemaining : round2(Math.max(0, Number(amount) || 0));
   } else {
     pay = amount === undefined ? outstanding : round2(Math.max(0, Number(amount) || 0));
   }
   pay = Math.min(pay, outstanding);
-  if (pay <= DUE_EPS) throw new Error('Payment amount must be greater than 0');
+  if (pay <= DUE_EPS) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Payment amount must be greater than 0');
+  }
 
   let left = pay;
 
   if (opts?.scheduleItemId) {
     const item = schedule.find(it => it.id === opts.scheduleItemId);
-    if (!item) throw new Error('Installment not found');
+    if (!item) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('Installment not found');
+    }
     const itemRemaining = round2(item.amount - (Number(item.paidAmount) || 0));
-    if (itemRemaining <= DUE_EPS) throw new Error('This installment is already settled');
+    if (itemRemaining <= DUE_EPS) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('This installment is already settled');
+    }
     const take = Math.min(left, itemRemaining);
     item.paidAmount = round2((Number(item.paidAmount) || 0) + take);
     if (item.paidAmount >= item.amount - DUE_EPS) item.paidAt = new Date().toISOString();
     left = round2(left - take);
+    // v2.52.0 audit — a payment larger than THIS kisti's remainder used to be
+    // silently dropped here (paidAmount rose, the schedule didn't): the
+    // schedule showed less collected than the entry. Spill the leftover into
+    // the remaining unpaid installments (chronological), same as the
+    // no-scheduleItemId branch below.
+    if (left > DUE_EPS) {
+      const spill = [...schedule]
+        .filter(it => it.id !== item.id)
+        .sort((a, b) => (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99'));
+      for (const si of spill) {
+        if (left <= DUE_EPS) break;
+        const siRemaining = round2(si.amount - (Number(si.paidAmount) || 0));
+        if (siRemaining <= DUE_EPS) continue;
+        const siTake = Math.min(left, siRemaining);
+        si.paidAmount = round2((Number(si.paidAmount) || 0) + siTake);
+        if (si.paidAmount >= si.amount - DUE_EPS) si.paidAt = new Date().toISOString();
+        left = round2(left - siTake);
+      }
+    }
   } else {
     const sorted = [...schedule].sort((a, b) => (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99'));
     for (const item of sorted) {
@@ -1608,7 +1685,8 @@ export async function recordDueEntryPaymentOffline(
     _dirty: Date.now(),
   };
 
-  await offlineDueEntries.put(next);
+  tx.store.put(next);
+  await tx.done;
   notifyLocalDataChanged(userId);
   return { dueEntry: stripSync<DueEntry>(next) };
 }
@@ -2972,15 +3050,16 @@ export async function createCartBillOffline(data: {
     }
     const product = fresh;
     let remaining = normalizeSerialList(product.serialNumbers);
-    // v2.47.0 audit (perf): the FIFO history used to be re-read from IDB per
-    // cart line INSIDE the write tx — O(lines × all-user-txns) deserialization
-    // while holding a readwrite lock. Sell rows added during this tx don't
-    // create lots, so one read up front is exactly equivalent.
+    // v2.52.0 audit (correctness): the FIFO history is read once up front for
+    // perf, but SELL rows DO consume lots during the replay — giving every
+    // line of the same product the same pristine queue priced lines 2..n at
+    // lots line 1 already consumed (lots 10@₹100 + 10@₹200, cart 10+10 →
+    // both lines costed ₹100/unit, profit overstated). Each minted SELL row
+    // is now appended to the shared history before the next line's cost is
+    // computed, so the replay carries consumption across sibling lines.
     const fifoHistory = await transactionsStore.index('by-userId').getAll(data.userId);
     for (const e of lines) {
-      // FIFO cost basis needs the history INSIDE the same atomic tx.
-      const history = fifoHistory;
-      const fifoUnitCost = computeFifoUnitCost(product, history, e.quantity);
+      const fifoUnitCost = computeFifoUnitCost(product, fifoHistory, e.quantity);
       const lineTotal = round2(e.quantity * e.unitPrice);
 
       const row: OfflineDBSchema['transactions']['value'] = {
@@ -3004,6 +3083,9 @@ export async function createCartBillOffline(data: {
       };
       void transactionsStore.put(row);
       createdTxnIds.push(row.id);
+      // The new SELL row now exists for FIFO purposes — sibling lines of the
+      // same product must replay through its consumption.
+      fifoHistory.push(row);
 
       items.push({
         productId,
@@ -3115,11 +3197,13 @@ export async function getBillsOffline(userId: string, options?: { from?: string;
   if (options?.to) rows = rows.filter(b => b.date <= options.to!);
   if (options?.search) {
     const q = options.search.toLowerCase();
+    // v2.52.0 audit — guard the string reads: legacy/cloud-synced bills can
+    // lack customerName/customerMobile/billNumber and crash this filter.
     rows = rows.filter(b =>
-      b.customerName.toLowerCase().includes(q) ||
-      b.customerMobile.includes(q) ||
-      b.billNumber.toLowerCase().includes(q) ||
-      b.items.some(i => i.name.toLowerCase().includes(q))
+      String(b.customerName ?? '').toLowerCase().includes(q) ||
+      String(b.customerMobile ?? '').includes(q) ||
+      String(b.billNumber ?? '').toLowerCase().includes(q) ||
+      b.items.some(i => String(i?.name ?? '').toLowerCase().includes(q))
     );
   }
   return rows
@@ -3139,11 +3223,47 @@ export async function getBillByIdOffline(id: string, userId: string): Promise<Bi
 
 export async function deleteBillOffline(id: string, userId: string): Promise<{ success: boolean }> {
   const db = await getOfflineDB();
-  const row = await db.get('bills', id);
+  // v2.52.0 audit — ONE atomic transaction: read bill → delete bill → stamp
+  // its sale lines `billDeleted: true`. Before this fix deleting a bill left
+  // its SELL transactions untouched: the cash book's "transactions not
+  // documented by any bill" section (§2) re-counted them as standalone sales
+  // at FULL gross amount — a ₹0-paid/due bill instantly booked its entire
+  // total as collected cash, and every revenue/profit/report surface (all
+  // funnel through isRevenueSale) re-counted the voided sale forever.
+  const tx = db.transaction(['bills', 'transactions'], 'readwrite');
+  const row = await tx.objectStore('bills').get(id);
   // Fail loudly — a missing/foreign bill must never report success
   // (the caller toasts "Bill deleted" only when the row really went).
   if (!row || row.userId !== userId) throw new Error('Bill not found');
-  await db.delete('bills', id);
+
+  void tx.objectStore('bills').delete(id);
+
+  // Stamp every transaction the bill documented (documentedTxnIds is the
+  // authoritative link created at bill time; fall back to legacyCart sibling
+  // matching for rows created before bill linking existed).
+  const documented = new Set<string>([
+    ...((Array.isArray(row.transactionIds) ? row.transactionIds : []) as string[]),
+  ]);
+  if (documented.size === 0 && Array.isArray(row.items) && row.createdAt) {
+    // legacy cart fallback — same sibling rule the cash book uses
+    for (const t of await tx.objectStore('transactions').index('by-userId').getAll(userId)) {
+      if (t.createdAt === row.createdAt && isSaleType(t.type)) documented.add(t.id);
+    }
+  }
+  for (const txnId of documented) {
+    const t = await tx.objectStore('transactions').get(txnId);
+    if (!t || t.userId !== userId) continue;
+    if (t.billDeleted) continue;
+    void tx.objectStore('transactions').put({
+      ...t,
+      billDeleted: true,
+      updatedAt: new Date().toISOString(),
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    });
+  }
+
+  await tx.done;
   await recordPendingDelete('bills', id, userId);
   notifyLocalDataChanged(userId);
   return { success: true };
@@ -3162,16 +3282,36 @@ export async function markBillPaidOffline(
   opts?: { at?: string; method?: DuePaymentMethod; note?: string }
 ): Promise<{ bill: Bill }> {
   const db = await getOfflineDB();
-  const row = await db.get('bills', id);
-  if (!row || row.userId !== userId) throw new Error('Bill not found');
+  // v2.52.0 audit — the read→compute→write used to run OUTSIDE any IndexedDB
+  // transaction: two rapid partial payments (second tab, double tap before
+  // re-render, pull racing a push) both read the same stale `paidAmount` and
+  // the second put OVERWROTE the first — one real collection silently
+  // vanished from both paidAmount and the append-only ledger. get+put now
+  // share one readwrite tx, so writers serialize (same pattern as
+  // upsertCashEntryOffline / createCartBillOffline).
+  const tx = db.transaction('bills', 'readwrite');
+  const row = await tx.store.get(id);
+  if (!row || row.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Bill not found');
+  }
 
   const total = Number(row.total) || 0;
   const due = Number(row.dueAmount) || 0;
-  if (due <= 0) throw new Error('This bill has no due left');
+  if (due <= 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('This bill has no due left');
+  }
 
   let pay = amount === undefined ? due : round2(Math.max(0, Number(amount) || 0));
   pay = Math.min(pay, due);
-  if (pay <= 0) throw new Error('Payment amount must be greater than 0');
+  if (pay <= 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Payment amount must be greater than 0');
+  }
 
   const payAt = resolveDuePaymentAt(opts?.at);
 
@@ -3194,7 +3334,8 @@ export async function markBillPaidOffline(
     _dirty: Date.now(),
   } as OfflineDBSchema['bills']['value'];
 
-  await db.put('bills', next);
+  tx.store.put(next);
+  await tx.done;
   notifyLocalDataChanged(userId);
   return { bill: next as unknown as Bill };
 }

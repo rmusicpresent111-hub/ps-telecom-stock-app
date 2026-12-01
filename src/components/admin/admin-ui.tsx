@@ -279,6 +279,14 @@ export function Badge({ tone = 'slate', children }: { tone?: BadgeTone; children
 
 // ── modal ───────────────────────────────────────────────────────
 
+// v2.52.0 audit — TOPMOST-MODAL STACK. Every Modal used to register its own
+// window keydown listener, so with stacked dialogs (bill detail → record
+// payment / thermal print, due entry details → payment/delete confirm) ONE
+// Escape press closed BOTH the top dialog and the parent detail view. Only
+// the last-mounted (topmost) instance may react to Escape — the same
+// contract the app side enforces via src/lib/modal-back.ts.
+const adminModalStack: symbol[] = [];
+
 export function Modal({
   open,
   onClose,
@@ -296,11 +304,19 @@ export function Modal({
 }) {
   useEffect(() => {
     if (!open) return;
+    const key = Symbol('admin-modal');
+    adminModalStack.push(key);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      if (adminModalStack[adminModalStack.length - 1] !== key) return; // a dialog sits above us — it closes first
+      onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      const i = adminModalStack.indexOf(key);
+      if (i >= 0) adminModalStack.splice(i, 1);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   if (!open) return null;

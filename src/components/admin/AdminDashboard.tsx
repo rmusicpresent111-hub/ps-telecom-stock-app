@@ -228,7 +228,9 @@ export default function AdminDashboard({
       const d = new Date(`${date}T00:00:00`);
       const label = Number.isNaN(d.getTime())
         ? date
-        : d.toLocaleDateString('en-IN', range === 30 ? { day: '2-digit', month: 'short' } : { day: '2-digit', month: 'short' });
+        // v2.52.0 audit — both range branches were identical (dead ternary);
+        // every range now collapses to day+month, nothing else changed.
+        : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
       return { label, sales: v.sales, profit: v.profit };
     });
   }, [range, data, txns, prodCost]);

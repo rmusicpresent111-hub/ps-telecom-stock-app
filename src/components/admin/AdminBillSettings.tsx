@@ -226,6 +226,13 @@ export default function AdminBillSettings() {
   const [thermalTestOpen, setThermalTestOpen] = useState(false);
   const [latestBill, setLatestBill] = useState<Bill | null>(null);
   const [uploading, setUploading] = useState<'signatureDataUrl' | 'qrCodeDataUrl' | null>(null);
+  // v2.52.0 audit — number inputs used to write Number(value) straight into
+  // the form: clearing the field wrote 0 AND snapped the input to "0" (also
+  // mid-typing "12." / "1e" collapsed). The raw string is buffered here and
+  // the form still receives the live number for the badge/preview/save;
+  // clearing stays a clear until the user types something numeric.
+  const [gstRateDraft, setGstRateDraft] = useState<string | null>(null);
+  const [discDraft, setDiscDraft] = useState<string | null>(null);
 
   // Guards against the reload/refresh cycle clobbering live user edits and
   // in-flight image uploads (refs are read synchronously, even from async code).
@@ -321,6 +328,8 @@ export default function AdminBillSettings() {
         adminPin: (form.adminPin ?? '').replace(/\D/g, '').slice(0, 12) || '9732881732',
       });
       setDirty(false);
+      setGstRateDraft(null);
+      setDiscDraft(null);
       adminToast(t('bset.savedNote'));
     } catch (err) {
       adminToast((err as Error)?.message || t('c.error'), 'err');
@@ -465,8 +474,11 @@ export default function AdminBillSettings() {
                   type="number"
                   min="0"
                   max="100"
-                  value={form.gstRate}
-                  onChange={(e) => set('gstRate', Number(e.target.value))}
+                  value={gstRateDraft ?? String(form.gstRate ?? 0)}
+                  onChange={(e) => {
+                    setGstRateDraft(e.target.value);
+                    set('gstRate', Number(e.target.value) || 0);
+                  }}
                 />
               </Field>
             </div>
@@ -517,8 +529,11 @@ export default function AdminBillSettings() {
                 type="number"
                 min="0"
                 max="100"
-                value={form.defaultDiscountPercent}
-                onChange={(e) => set('defaultDiscountPercent', Number(e.target.value))}
+                value={discDraft ?? String(form.defaultDiscountPercent ?? 0)}
+                onChange={(e) => {
+                  setDiscDraft(e.target.value);
+                  set('defaultDiscountPercent', Number(e.target.value) || 0);
+                }}
               />
             </Field>
             <p className="text-[11px] text-[var(--psa-faint)] bg-[var(--psa-hover)] rounded-lg p-2.5 leading-snug">
