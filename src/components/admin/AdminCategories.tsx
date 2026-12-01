@@ -67,24 +67,55 @@ const PRESET_ICONS: { name: string; image: string }[] = [
 
 const EMOJIS = ['📦', '📱', '🖥️', '🛡️', '⌚', '🔋', '🔌', '🎧', '🔧', '💾', '🎮', '📷', '🔊', '📡', '💡', '❄️', '🏷️', '🖲️', '✨', '🎵', '📸', '📐', '🧰', '🖨️'];
 
-/** Renders the category's icon — preset photo path → img, else emoji, else letter tile. */
+/** Anything that must render as an <img>, never as text (v2.50.1 bug fix:
+ *  admin-created categories carry `data:image/svg+xml;...` avatars from the
+ *  products screen — those used to leak as giant encoded-text walls). */
+function isImageSrc(v: string): boolean {
+  return (
+    v.startsWith('/') ||
+    v.startsWith('data:image/') ||
+    v.startsWith('blob:') ||
+    /^https?:\/\//i.test(v)
+  );
+}
+
+/** Renders the category's icon — preset photo / data-URI / URL → img,
+ *  short emoji → glyph, anything else → letter tile. A non-emoji string can
+ *  never render as text again (overflow-hidden + length guard belt & braces). */
 function CategoryIcon({ image, name, size = 40 }: { image: string; name: string; size?: number }) {
-  const isPhoto = typeof image === 'string' && image.startsWith('/');
-  if (isPhoto) {
+  const [failed, setFailed] = useState(false);
+  const [seenImage, setSeenImage] = useState(image);
+  // React-recommended render-time state adjustment on prop change
+  // (resets the broken-image fallback when the category swaps its icon)
+  if (seenImage !== image) {
+    setSeenImage(image);
+    setFailed(false);
+  }
+
+  const raw = typeof image === 'string' ? image.trim() : '';
+  if (raw && isImageSrc(raw) && !failed) {
     return (
       <span
         className="shrink-0 rounded-xl overflow-hidden bg-[var(--psa-soft-slate)] flex items-center justify-center"
         style={{ width: size, height: size }}
         aria-hidden
       >
-        <img src={image} alt="" className="w-full h-full object-cover" loading="lazy" />
+        <img
+          src={raw}
+          alt=""
+          className="w-full h-full object-cover"
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
       </span>
     );
   }
-  const emoji = image && !isPhoto ? image : '';
+  // emoji glyphs only — real emojis are a handful of code points, so any
+  // longer string (broken/pasted data) falls back to the letter tile
+  const emoji = raw && !isImageSrc(raw) && raw.length <= 8 ? raw : '';
   return (
     <span
-      className="shrink-0 rounded-xl bg-[var(--psa-soft-orange)] flex items-center justify-center font-bold text-[#E8552C] uppercase"
+      className="shrink-0 rounded-xl overflow-hidden bg-[var(--psa-soft-orange)] flex items-center justify-center font-bold text-[#E8552C] uppercase"
       style={{ width: size, height: size, fontSize: emoji ? size * 0.55 : size * 0.42 }}
       aria-hidden
     >

@@ -136,7 +136,17 @@ const categoryItemVariants = {
 
 // Memoized category card component
 const CategoryCard = memo(function CategoryCard({ cat, defaultCat, onTap, index }: { cat: Category; defaultCat: typeof defaultCategories[0] | undefined; onTap: () => void; index: number }) {
-  const imgSrc = cat.image?.startsWith('/categories/') ? cat.image : (defaultCat?.image || '');
+  // v2.50.1 — data-URI/URL avatars (admin-created categories) render as an
+  // image, never as text; only a short glyph can fall through to the emoji span
+  const rawImage = typeof cat.image === 'string' ? cat.image.trim() : '';
+  const isImgSrc =
+    rawImage.startsWith('/categories/') ||
+    rawImage.startsWith('/') ||
+    rawImage.startsWith('data:image/') ||
+    rawImage.startsWith('blob:') ||
+    /^https?:\/\//i.test(rawImage);
+  const imgSrc = isImgSrc ? rawImage : (defaultCat?.image || '');
+  const emojiFallback = rawImage && !isImgSrc && rawImage.length <= 8 ? rawImage : '📦';
   return (
     <motion.div
       variants={categoryItemVariants}
@@ -155,7 +165,7 @@ const CategoryCard = memo(function CategoryCard({ cat, defaultCat, onTap, index 
               <div className="category-img-overlay" />
             </>
           ) : (
-            <span className="text-2xl category-emoji-bounce">{cat.image || '📦'}</span>
+            <span className="text-2xl category-emoji-bounce">{emojiFallback}</span>
           )}
         </div>
         <span className="text-[11px] font-medium text-white/90 truncate w-full text-center leading-tight">
