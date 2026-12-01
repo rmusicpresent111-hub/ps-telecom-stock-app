@@ -1,147 +1,317 @@
 /*
- * PS TELECOM Web Admin — NEUMORPHISM theme (v2.44.0).
+ * PS TELECOM Web Admin — MIDNIGHT NAVY design system (v2.51.0).
  *
- * Soft-UI design: every surface shares ONE background tone and depth comes
- * exclusively from paired light/dark shadows (light from the top-left, dark
- * to the bottom-right). Raised = cards/buttons, Inset = inputs/chips.
- * Scoped under .psadmin so the mobile app's theme variables NEVER interact
- * with the admin design system. Dark mode = .psadmin.admin-dark.
+ * Premium admin-console theme scoped under .psadmin so the mobile app's
+ * theme variables NEVER interact with the admin design system.
+ *
+ * Palette (owner reference): light canvas #F4F6FF + white cards, dark navy
+ * sidebar #061638, Electric Blue #258BFF / Primary Blue #1769FF, Purple
+ * #813CFF, Cyan #12C8D8, Orange #FF9B35, Success #10B981, Danger #F04458.
+ *
+ * The legacy `--psa-*` token NAMES are preserved 1:1 (every existing admin
+ * component keeps rendering untouched) while their VALUES now express the
+ * new design. Depth comes from layered soft shadows + gradients instead of
+ * neumorphism. Dark mode = .psadmin.admin-dark (Midnight Navy surfaces).
  */
 
 .psadmin {
-  /* light — soft cool-gray canvas; card IS the canvas (neumorphic key rule) */
-  --psa-canvas: #e4e9f4;
-  --psa-card: #e4e9f4;
-  --psa-ink: #2b3446;
-  --psa-sub: #3d4759;
-  --psa-muted: #64708a;
-  --psa-faint: #8e99b3;
-  --psa-border: #d7def0;
-  --psa-field-border: #ced8ec;
-  --psa-line: #d5ddef;
-  --psa-hover: #dde3f2;
-  --psa-hover2: #d6dded;
-  --psa-row-hover: #dee5f4;
+  /* light — cool bright canvas, pure-white floating cards */
+  --psa-canvas: #f4f6ff;
+  --psa-card: #ffffff;
+  --psa-ink: #101d3a;
+  --psa-sub: #2c3d63;
+  --psa-muted: #71809b;
+  --psa-faint: #97a2bc;
+  --psa-border: #e6ebf5;
+  --psa-field-border: #dbe3f3;
+  --psa-line: #eef1f9;
+  --psa-hover: #f0f4ff;
+  --psa-hover2: #e8eefe;
+  --psa-row-hover: #f4f7ff;
 
-  --psa-soft-orange: #ffe9dc;
-  --psa-soft-orange-h: #ffd8c2;
-  --psa-soft-green: #dcf3e4;
-  --psa-soft-red: #ffdede;
-  --psa-soft-amber: #fff0cf;
-  --psa-soft-slate: #d9e0ef;
-  --psa-amber-line: #f3dd9d;
-  --psa-amber-ink: #9a6d0b;
-  --psa-green-line: #b9e7c8;
-  --psa-green-ink: #1c6b3c;
+  /* soft accent tints (var names legacy, values re-themed) */
+  --psa-soft-orange: #e9f1ff;
+  --psa-soft-orange-h: #d8e7ff;
+  --psa-soft-green: #dff7ee;
+  --psa-soft-red: #ffe7ea;
+  --psa-soft-amber: #fff1e1;
+  --psa-soft-slate: #eef2fb;
+  --psa-amber-line: #ffd9ad;
+  --psa-amber-ink: #c56a10;
+  --psa-green-line: #b5ecd7;
+  --psa-green-ink: #0b8f6e;
 
-  /* neumorphic light source — top-left */
-  --psa-neu-dark: rgba(151, 165, 199, 0.55);
-  --psa-neu-light: rgba(255, 255, 255, 0.92);
-  --psa-neu-dark-sm: rgba(151, 165, 199, 0.42);
-  --psa-neu-light-sm: rgba(255, 255, 255, 0.8);
+  /* new tokens — brand accents + gradients */
+  --psa-primary: #1769ff;
+  --psa-primary-h: #1257d6;
+  --psa-electric: #258bff;
+  --psa-purple: #813cff;
+  --psa-cyan: #12c8d8;
+  --psa-vivid-orange: #ff9b35;
+  --psa-green: #10b981;
+  --psa-red: #f04458;
+  --psa-navy: #061638;
+  --psa-navy-2: #0b1f45;
+  --psa-grad-primary: linear-gradient(135deg, #1769ff 0%, #813cff 100%);
+  --psa-grad-electric: linear-gradient(135deg, #258bff 0%, #12c8d8 100%);
+  --psa-grad-hero: linear-gradient(118deg, #061638 0%, #0b2a63 42%, #1769ff 78%, #12c8d8 130%);
+  --psa-grad-side-active: linear-gradient(100deg, rgba(129, 60, 255, 0.95) 0%, rgba(23, 105, 255, 0.95) 100%);
+
+  /* soft layered shadows (light) */
+  --psa-neu-dark: rgba(23, 42, 84, 0.1);
+  --psa-neu-light: rgba(255, 255, 255, 0.85);
+  --psa-neu-dark-sm: rgba(23, 42, 84, 0.07);
+  --psa-neu-light-sm: rgba(255, 255, 255, 0.7);
+  --psa-shadow-card: 0 1px 2px rgba(16, 29, 58, 0.05), 0 10px 30px -12px rgba(23, 42, 84, 0.14);
+  --psa-shadow-pop: 0 24px 60px -18px rgba(6, 22, 56, 0.35), 0 4px 14px rgba(6, 22, 56, 0.1);
 
   color-scheme: light;
 }
 
 .psadmin.admin-dark {
-  /* dark — deep graphite console, same orange/green/red accents */
-  --psa-canvas: #1f2430;
-  --psa-card: #1f2430;
+  /* dark — Midnight Navy console */
+  --psa-canvas: #081226;
+  --psa-card: #0b1f45;
   --psa-ink: #e6ebf5;
-  --psa-sub: #c0c9dc;
-  --psa-muted: #8a95ad;
-  --psa-faint: #64708a;
-  --psa-border: #2b3344;
-  --psa-field-border: #303950;
-  --psa-line: #262d3d;
-  --psa-hover: #252c3b;
-  --psa-hover2: #2a3243;
-  --psa-row-hover: #252d3d;
+  --psa-sub: #c3cfe6;
+  --psa-muted: #71809b;
+  --psa-faint: #566485;
+  --psa-border: #1b2b52;
+  --psa-field-border: #22335c;
+  --psa-line: #16294f;
+  --psa-hover: #122a55;
+  --psa-hover2: #16305f;
+  --psa-row-hover: #112850;
 
-  --psa-soft-orange: #34241a;
-  --psa-soft-orange-h: #402c1f;
-  --psa-soft-green: #13291d;
-  --psa-soft-red: #2e1a1a;
-  --psa-soft-amber: #2d2310;
-  --psa-soft-slate: #262e42;
+  --psa-soft-orange: #12264e;
+  --psa-soft-orange-h: #17305f;
+  --psa-soft-green: #0e2a3f;
+  --psa-soft-red: #2b1720;
+  --psa-soft-amber: #2d2130;
+  --psa-soft-slate: #14274d;
   --psa-amber-line: #5c4514;
-  --psa-amber-ink: #fbbf24;
-  --psa-green-line: #1d4630;
-  --psa-green-ink: #4ade80;
+  --psa-amber-ink: #ffb45e;
+  --psa-green-line: #164a3b;
+  --psa-green-ink: #34d9a3;
 
-  --psa-neu-dark: rgba(9, 12, 19, 0.62);
-  --psa-neu-light: rgba(255, 255, 255, 0.055);
-  --psa-neu-dark-sm: rgba(9, 12, 19, 0.5);
-  --psa-neu-light-sm: rgba(255, 255, 255, 0.04);
+  --psa-navy-2: #0e254f;
+
+  --psa-neu-dark: rgba(3, 10, 24, 0.65);
+  --psa-neu-light: rgba(120, 160, 255, 0.06);
+  --psa-neu-dark-sm: rgba(3, 10, 24, 0.5);
+  --psa-neu-light-sm: rgba(120, 160, 255, 0.045);
+  --psa-shadow-card: 0 1px 2px rgba(3, 10, 24, 0.5), 0 12px 32px -14px rgba(3, 10, 24, 0.65);
+  --psa-shadow-pop: 0 24px 60px -18px rgba(3, 10, 24, 0.8), 0 4px 14px rgba(3, 10, 24, 0.5);
 
   color-scheme: dark;
 }
 
-/* ── neumorphic utilities ─────────────────────────────────────── */
+/* ── depth utilities (names legacy, look modern) ──────────────── */
 
-/* raised surface — cards, panels, floating chips */
+/* floating card */
 .psa-neu {
-  box-shadow:
-    5px 5px 12px var(--psa-neu-dark),
-    -5px -5px 12px var(--psa-neu-light);
+  box-shadow: var(--psa-shadow-card);
 }
 .psa-neu-sm {
-  box-shadow:
-    3px 3px 7px var(--psa-neu-dark-sm),
-    -3px -3px 7px var(--psa-neu-light-sm);
+  box-shadow: 0 1px 2px rgba(16, 29, 58, 0.04), 0 6px 16px -10px rgba(23, 42, 84, 0.14);
 }
-/* pressed surface — fields, wells, toggles */
+.psadmin.admin-dark .psa-neu-sm {
+  box-shadow: 0 1px 2px rgba(3, 10, 24, 0.45), 0 6px 16px -10px rgba(3, 10, 24, 0.6);
+}
+/* pressed/inset surface — chips, wells */
 .psa-neu-in {
-  box-shadow:
-    inset 3px 3px 7px var(--psa-neu-dark),
-    inset -3px -3px 7px var(--psa-neu-light);
+  box-shadow: inset 0 1px 3px rgba(16, 29, 58, 0.08);
+  background: var(--psa-hover);
+}
+.psadmin.admin-dark .psa-neu-in {
+  box-shadow: inset 0 1px 3px rgba(3, 10, 24, 0.5);
 }
 .psa-neu-in-sm {
-  box-shadow:
-    inset 2px 2px 5px var(--psa-neu-dark-sm),
-    inset -2px -2px 5px var(--psa-neu-light-sm);
+  box-shadow: inset 0 1px 2px rgba(16, 29, 58, 0.06);
+}
+.psadmin.admin-dark .psa-neu-in-sm {
+  box-shadow: inset 0 1px 2px rgba(3, 10, 24, 0.45);
 }
 
-/* raised button that physically presses down on :active */
+/* interactive button — lifts on hover, presses on click */
 .psa-btn-neu {
-  box-shadow:
-    3px 3px 7px var(--psa-neu-dark-sm),
-    -3px -3px 7px var(--psa-neu-light-sm);
+  box-shadow: 0 1px 2px rgba(16, 29, 58, 0.08), 0 4px 12px -6px rgba(23, 42, 84, 0.16);
+  transition: box-shadow 0.18s ease, transform 0.18s ease;
+}
+.psadmin.admin-dark .psa-btn-neu {
+  box-shadow: 0 1px 2px rgba(3, 10, 24, 0.5), 0 4px 12px -6px rgba(3, 10, 24, 0.55);
+}
+.psa-btn-neu:hover:not(:disabled) {
+  box-shadow: 0 2px 4px rgba(16, 29, 58, 0.08), 0 8px 20px -8px rgba(23, 105, 255, 0.35);
+  transform: translateY(-1px);
+}
+.psadmin.admin-dark .psa-btn-neu:hover:not(:disabled) {
+  box-shadow: 0 2px 4px rgba(3, 10, 24, 0.5), 0 8px 20px -8px rgba(37, 139, 255, 0.4);
 }
 .psa-btn-neu:active:not(:disabled) {
-  box-shadow:
-    inset 2px 2px 5px var(--psa-neu-dark-sm),
-    inset -2px -2px 5px var(--psa-neu-light-sm);
+  transform: translateY(0);
+  box-shadow: inset 0 1px 3px rgba(16, 29, 58, 0.12);
 }
 
-/* ── global neumorphic fields — EVERY input/select/textarea inside the
-      admin gets the inset "carved into the surface" look ─────────── */
+/* hover lift for interactive cards */
+.psa-lift {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.psa-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 4px 10px rgba(16, 29, 58, 0.06), 0 20px 44px -16px rgba(23, 105, 255, 0.28);
+}
+.psadmin.admin-dark .psa-lift:hover {
+  box-shadow: 0 4px 10px rgba(3, 10, 24, 0.5), 0 20px 44px -16px rgba(37, 139, 255, 0.35);
+}
+
+/* ── brand gradients + glow ───────────────────────────────────── */
+.psa-grad-primary {
+  background-image: var(--psa-grad-primary);
+}
+.psa-grad-electric {
+  background-image: var(--psa-grad-electric);
+}
+.psa-glow-blue {
+  box-shadow: 0 6px 18px -6px rgba(37, 139, 255, 0.55);
+}
+.psa-glow-purple {
+  box-shadow: 0 6px 18px -6px rgba(129, 60, 255, 0.55);
+}
+
+/* ── global fields — clean white/navy inputs with blue focus ring ── */
 .psadmin input:not([type='checkbox']):not([type='radio']):not([type='range']),
 .psadmin select,
 .psadmin textarea {
   background: var(--psa-card);
-  border-color: transparent;
-  box-shadow:
-    inset 2px 2px 5px var(--psa-neu-dark-sm),
-    inset -2px -2px 5px var(--psa-neu-light-sm);
-  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  border: 1px solid var(--psa-field-border);
+  box-shadow: 0 1px 2px rgba(16, 29, 58, 0.04);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .psadmin input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
 .psadmin select:focus,
 .psadmin textarea:focus {
-  border-color: #fa6e41;
+  border-color: #258bff;
   box-shadow:
-    inset 2px 2px 5px var(--psa-neu-dark-sm),
-    inset -2px -2px 5px var(--psa-neu-light-sm),
-    0 0 0 3px rgba(250, 110, 65, 0.18);
+    0 1px 2px rgba(16, 29, 58, 0.04),
+    0 0 0 3px rgba(37, 139, 255, 0.16);
+}
+.psadmin.admin-dark input[type='date']::-webkit-calendar-picker-indicator {
+  filter: invert(0.8);
 }
 
-/* Dark-mode tuning for elements that keep fixed accent colors */
+/* ── premium thin scrollbars (webkit + firefox) ────────────────── */
+.psadmin * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(37, 139, 255, 0.35) transparent;
+}
+.psadmin *::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.psadmin *::-webkit-scrollbar-track {
+  background: transparent;
+}
+.psadmin *::-webkit-scrollbar-thumb {
+  background: rgba(37, 139, 255, 0.3);
+  border-radius: 99px;
+}
+.psadmin *::-webkit-scrollbar-thumb:hover {
+  background: rgba(37, 139, 255, 0.5);
+}
+
+/* ── dark-mode fixed-accent helpers ───────────────────────────── */
 .psadmin.admin-dark .psa-shadow {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
-/* native date/calendar pickers keep their dark glyph on dark surfaces */
-.psadmin.admin-dark input[type='date']::-webkit-calendar-picker-indicator {
-  filter: invert(0.8);
+/* ── entrance animation utilities (framer-motion does the heavy
+      lifting; these cover plain-CSS surfaces) ─────────────────── */
+@keyframes psaFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.psa-fade-up {
+  animation: psaFadeUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .psa-fade-up,
+  .psa-lift,
+  .psa-btn-neu {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* ── sidebar (Midnight Navy rail) ─────────────────────────────── */
+.psa-sidebar {
+  background:
+    radial-gradient(120% 60% at 0% 0%, rgba(37, 139, 255, 0.14) 0%, rgba(6, 22, 56, 0) 55%),
+    radial-gradient(120% 60% at 100% 100%, rgba(129, 60, 255, 0.14) 0%, rgba(6, 22, 56, 0) 55%),
+    #061638;
+}
+.psa-side-item {
+  color: #9fb0d4;
+  transition: color 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+}
+.psa-side-item:hover {
+  color: #eaf1ff;
+  background: rgba(37, 139, 255, 0.12);
+}
+.psa-side-item[data-active='true'] {
+  color: #ffffff;
+  background-image: var(--psa-grad-side-active);
+  box-shadow: 0 6px 16px -6px rgba(23, 105, 255, 0.65);
+}
+.psa-side-group-label {
+  color: #52648f;
+}
+
+/* ── hero banner ──────────────────────────────────────────────── */
+.psa-hero {
+  background-image: var(--psa-grad-hero);
+  position: relative;
+  overflow: hidden;
+}
+.psa-hero::before {
+  content: '';
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  right: -80px;
+  top: -140px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(37, 139, 255, 0.5) 0%, rgba(18, 200, 216, 0.22) 45%, transparent 70%);
+  filter: blur(6px);
+  pointer-events: none;
+}
+.psa-hero::after {
+  content: '';
+  position: absolute;
+  width: 260px;
+  height: 260px;
+  right: 22%;
+  bottom: -160px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(129, 60, 255, 0.45) 0%, transparent 68%);
+  filter: blur(4px);
+  pointer-events: none;
+}
+.psa-hero-chip {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px);
+}
+
+/* ── top bar glass ────────────────────────────────────────────── */
+.psa-topbar {
+  background: color-mix(in srgb, var(--psa-card) 88%, transparent);
+  backdrop-filter: blur(12px);
 }

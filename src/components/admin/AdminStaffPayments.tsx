@@ -327,8 +327,8 @@ export default function AdminStaffPayments() {
                 onClick={() => setRange(r)}
                 className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                   range === r
-                    ? 'bg-[var(--psa-soft-orange)] border-[#FA6E41] text-[#E8552C]'
-                    : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#FA6E41]/50'
+                    ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                    : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
                 }`}
               >
                 {t(r === 'thisMonth' ? 'staff.thisMonth' : r === 'lastMonth' ? 'staff.lastMonth' : 'staff.allTime')}
@@ -377,7 +377,7 @@ export default function AdminStaffPayments() {
                       </Td>
                       <Td className="text-[var(--psa-muted)]">{p.staffPhone || '—'}</Td>
                       <Td className="text-[var(--psa-muted)] max-w-40 truncate">{p.note || '—'}</Td>
-                      <Td className="text-right tabular-nums font-semibold text-[#DC2626]">− {fmtMoney(p.amount)}</Td>
+                      <Td className="text-right tabular-nums font-semibold text-[#F04458]">− {fmtMoney(p.amount)}</Td>
                       <Td>
                         <div className="flex items-center justify-end gap-1">
                           <button
@@ -389,7 +389,7 @@ export default function AdminStaffPayments() {
                           </button>
                           <button
                             onClick={() => setDeleting(p)}
-                            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)]"
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)]"
                             title={t('c.delete')}
                           >
                             <Trash2 size={14} />
@@ -417,12 +417,12 @@ export default function AdminStaffPayments() {
                       {s.count} {t('staff.payments')}
                     </p>
                   </div>
-                  <span className="text-sm font-bold text-[#DC2626] tabular-nums shrink-0">{fmtMoney(s.total)}</span>
+                  <span className="text-sm font-bold text-[#F04458] tabular-nums shrink-0">{fmtMoney(s.total)}</span>
                 </div>
               ))}
               <div className="flex items-center justify-between gap-2 border-t border-[var(--psa-line)] pt-2.5 px-1">
                 <span className="text-xs font-bold text-[var(--psa-muted)]">{t('bills.grandTotal')}</span>
-                <span className="text-sm font-black text-[#DC2626] tabular-nums">{fmtMoney(total)}</span>
+                <span className="text-sm font-black text-[#F04458] tabular-nums">{fmtMoney(total)}</span>
               </div>
             </div>
           )}
@@ -491,8 +491,8 @@ export default function AdminStaffPayments() {
                   onClick={() => setForm({ ...form, kind: k })}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                     form.kind === k
-                      ? 'bg-[var(--psa-soft-orange)] border-[#FA6E41] text-[#E8552C]'
-                      : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#FA6E41]/50'
+                      ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                      : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
                   }`}
                 >
                   {KIND_LABELS[k][lang]}

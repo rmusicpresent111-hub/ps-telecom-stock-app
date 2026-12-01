@@ -54,7 +54,7 @@ export function PeriodToggle({
           aria-pressed={value === p}
           className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-colors ${
             value === p
-              ? 'bg-[#16A34A] text-white shadow-sm'
+              ? 'bg-[#10B981] text-white shadow-sm'
               : 'border border-[var(--psa-border)] text-[var(--psa-sub)] hover:bg-[var(--psa-hover)]'
           }`}
         >
@@ -178,7 +178,7 @@ export function DailyTallyChart({
               ]}
               labelFormatter={(date: string) => fmtDate(date)}
               contentStyle={tooltipStyle}
-              cursor={{ fill: dark ? 'rgba(142,154,171,0.08)' : 'rgba(250,110,65,0.06)' }}
+              cursor={{ fill: dark ? 'rgba(142,154,171,0.08)' : 'rgba(37,139,255,0.06)' }}
             />
             <Bar dataKey="bar" radius={[3, 3, 0, 0]} maxBarSize={26}>
               {data.map((p) => (
@@ -199,12 +199,12 @@ export function DailyTallyChart({
       <div className="flex flex-wrap items-center gap-4 mt-2 text-[11px] font-medium text-[var(--psa-muted)]">
         {legend.green && (
           <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="w-2.5 h-2.5 rounded-sm bg-[#16A34A]" /> {legend.green}
+            <span aria-hidden className="w-2.5 h-2.5 rounded-sm bg-[#10B981]" /> {legend.green}
           </span>
         )}
         {legend.red && (
           <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="w-2.5 h-2.5 rounded-sm bg-[#DC2626]" /> {legend.red}
+            <span aria-hidden className="w-2.5 h-2.5 rounded-sm bg-[#F04458]" /> {legend.red}
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">

@@ -1,33 +1,33 @@
 'use client';
 
 /**
- * Admin UI kit — PS TELECOM Web Admin (Neumorphic, v2.44.0).
+ * Admin UI kit — PS TELECOM Web Admin (Midnight Navy design system, v2.51.0).
  *
  * A deliberately SEPARATE design system from the mobile app:
- *  - soft-UI surfaces: card = canvas, depth via paired light/dark shadows
- *    (raised cards/buttons · inset inputs — see admin.css .psa-neu*)
- *  - Vyapar orange (#FA6E41) primary, green = money-in, red = money-out
+ *  - light #F4F6FF canvas + floating white cards (dark mode = Midnight Navy)
+ *  - Electric/Primary Blue primary with Purple→Blue gradient actions,
+ *    Cyan/Orange/Purple chart accents, green = money-in, red = money-out
  *  - business tables, dialogs and toasts (no shadcn theme coupling —
  *    the app's dark/gold theme variables must never leak into the admin)
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
 
-// ── design tokens ───────────────────────────────────────────────
+// ── design tokens ─────────────────────────────────────
 export const ADMIN_COLORS = {
-  orange: '#FA6E41',
-  orangeDark: '#E8552C',
-  orangeSoft: '#FFF1EB',
-  green: '#16A34A',
-  greenSoft: '#F0FDF4',
-  red: '#DC2626',
-  redSoft: '#FEF2F2',
-  amber: '#D97706',
-  amberSoft: '#FFFBEB',
-  ink: '#1F2937',
-  muted: '#6B7280',
-  border: '#E8EAED',
-  canvas: '#F4F6F8',
+  primary: '#1769FF',
+  electric: '#258BFF',
+  purple: '#813CFF',
+  cyan: '#12C8D8',
+  orange: '#FF9B35',
+  green: '#10B981',
+  red: '#F04458',
+  navy: '#061638',
+  navy2: '#0B1F45',
+  ink: '#101D3A',
+  muted: '#71809B',
+  border: '#E6EBF5',
+  canvas: '#F4F6FF',
 } as const;
 
 export function fmtMoney(n: number | undefined | null): string {
@@ -69,7 +69,7 @@ export function AdminCard({
 }) {
   return (
     <div
-      className={`bg-[var(--psa-card)] rounded-2xl psa-neu ${className}`}
+      className={`bg-[var(--psa-card)] border border-[var(--psa-border)] rounded-2xl psa-neu ${className}`}
     >
       {(title || action) && (
         <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-4 pb-1">
@@ -83,20 +83,21 @@ export function AdminCard({
 }
 
 const STAT_TONES = {
-  orange: { bg: 'var(--psa-soft-orange)', fg: '#E8552C' },
-  green: { bg: 'var(--psa-soft-green)', fg: '#16A34A' },
-  red: { bg: 'var(--psa-soft-red)', fg: '#DC2626' },
-  amber: { bg: 'var(--psa-soft-amber)', fg: '#D97706' },
+  orange: { bg: 'var(--psa-soft-amber)', fg: '#FF9B35' },
+  green: { bg: 'var(--psa-soft-green)', fg: '#10B981' },
+  red: { bg: 'var(--psa-soft-red)', fg: '#F04458' },
+  amber: { bg: '#F0E9FF', fg: '#813CFF' },
   slate: { bg: 'var(--psa-soft-slate)', fg: 'var(--psa-sub)' },
+  blue: { bg: 'var(--psa-soft-orange)', fg: '#1769FF' },
 } as const;
 
-type StatTone = keyof typeof STAT_TONES;
+export type StatTone = keyof typeof STAT_TONES;
 
 export function StatCard({
   icon,
   label,
   value,
-  tone = 'orange',
+  tone = 'blue',
   sub,
   onClick,
 }: {
@@ -112,11 +113,11 @@ export function StatCard({
     <button
       type="button"
       onClick={onClick}
-      className={`text-left bg-[var(--psa-card)] rounded-2xl psa-neu p-4 flex items-start gap-3 transition-all ${onClick ? 'hover:shadow-[5px_5px_14px_var(--psa-neu-dark),-5px_-5px_14px_var(--psa-neu-light)] cursor-pointer active:psa-neu-in' : 'cursor-default'}`}
+      className={`text-left bg-[var(--psa-card)] border border-[var(--psa-border)] rounded-2xl psa-neu p-4 flex items-start gap-3 transition-all psa-lift ${onClick ? 'cursor-pointer active:scale-[0.98]' : 'cursor-default'}`}
     >
       <span
         aria-hidden
-        className="shrink-0 w-10 h-10 rounded-full flex items-center justify-center psa-neu-in-sm"
+        className="shrink-0 w-10 h-10 rounded-xl flex items-center justify-center"
         style={{ background: t.bg, color: t.fg }}
       >
         {icon}
@@ -149,12 +150,12 @@ export function PageHeader({ title, sub, action }: { title: string; sub?: string
 type BtnVariant = 'primary' | 'soft' | 'outline' | 'danger' | 'ghost' | 'green';
 
 const BTN_STYLES: Record<BtnVariant, string> = {
-  primary: 'bg-[#FA6E41] hover:bg-[#E8552C] text-white shadow-[3px_3px_8px_var(--psa-neu-dark-sm),-3px_-3px_8px_var(--psa-neu-light-sm)] disabled:bg-[#FA6E41]/50',
-  soft: 'bg-[var(--psa-soft-orange)] hover:bg-[var(--psa-soft-orange-h)] text-[#E8552C] psa-btn-neu',
-  outline: 'border-0 bg-[var(--psa-card)] psa-btn-neu text-[var(--psa-sub)]',
-  danger: 'bg-[#DC2626] hover:bg-[#B91C1C] text-white shadow-[3px_3px_8px_var(--psa-neu-dark-sm),-3px_-3px_8px_var(--psa-neu-light-sm)]',
+  primary: 'psa-grad-primary text-white psa-glow-blue hover:brightness-110 disabled:opacity-50',
+  soft: 'bg-[var(--psa-soft-orange)] hover:bg-[var(--psa-soft-orange-h)] text-[#1769FF] psa-btn-neu',
+  outline: 'border border-[var(--psa-field-border)] bg-[var(--psa-card)] psa-btn-neu text-[var(--psa-sub)] hover:text-[#1769FF] hover:border-[#258BFF]/40',
+  danger: 'bg-[#F04458] hover:bg-[#D63850] text-white shadow-[0_6px_16px_-6px_rgba(240,68,88,0.55)]',
   ghost: 'text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[var(--psa-ink)]',
-  green: 'bg-[#16A34A] hover:bg-[#15803D] text-white shadow-[3px_3px_8px_var(--psa-neu-dark-sm),-3px_-3px_8px_var(--psa-neu-light-sm)]',
+  green: 'bg-[#10B981] hover:bg-[#0B8F6E] text-white shadow-[0_6px_16px_-6px_rgba(16,185,129,0.55)]',
 };
 
 export function Btn({
@@ -184,7 +185,7 @@ export function Btn({
 // ── form controls ───────────────────────────────────────────────
 
 const FIELD_BASE =
-  'w-full h-10 rounded-lg border border-transparent bg-[var(--psa-card)] px-3 text-sm text-[var(--psa-ink)] placeholder:text-[var(--psa-faint)] outline-none focus:border-[#FA6E41] transition-shadow';
+  'w-full h-10 rounded-lg border border-[var(--psa-field-border)] bg-[var(--psa-card)] px-3 text-sm text-[var(--psa-ink)] placeholder:text-[var(--psa-faint)] outline-none focus:border-[#258BFF] focus:shadow-[0_0_0_3px_rgba(37,139,255,0.16)] transition-shadow';
 
 export function TextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
   const { className = '', ...rest } = props;
@@ -232,7 +233,7 @@ export function Toggle({
     >
       <span
         className={`w-10 h-[22px] rounded-full p-0.5 transition-colors shrink-0 psa-neu-in-sm ${
-          checked ? 'bg-[#16A34A]' : 'bg-[var(--psa-soft-slate)]'
+          checked ? 'bg-[#10B981]' : 'bg-[var(--psa-soft-slate)]'
         }`}
       >
         <span
@@ -261,11 +262,11 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 type BadgeTone = 'green' | 'red' | 'amber' | 'slate' | 'orange';
 
 const BADGE_STYLES: Record<BadgeTone, string> = {
-  green: 'bg-[var(--psa-soft-green)] text-[#16A34A]',
-  red: 'bg-[var(--psa-soft-red)] text-[#DC2626]',
-  amber: 'bg-[var(--psa-soft-amber)] text-[#D97706]',
+  green: 'bg-[var(--psa-soft-green)] text-[#10B981]',
+  red: 'bg-[var(--psa-soft-red)] text-[#F04458]',
+  amber: 'bg-[var(--psa-soft-amber)] text-[#FF9B35]',
   slate: 'bg-[var(--psa-soft-slate)] text-[var(--psa-sub)]',
-  orange: 'bg-[var(--psa-soft-orange)] text-[#E8552C]',
+  orange: 'bg-[var(--psa-soft-orange)] text-[#1769FF]',
 };
 
 export function Badge({ tone = 'slate', children }: { tone?: BadgeTone; children: ReactNode }) {
@@ -307,7 +308,7 @@ export function Modal({
     <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-[#0F172A]/45 backdrop-blur-[2px]" onClick={onClose} />
       <div
-        className={`relative bg-[var(--psa-card)] w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-md'} rounded-t-2xl sm:rounded-2xl shadow-[0_24px_60px_rgba(9,12,19,0.35),0_0_0_1px_var(--psa-border)] max-h-[92vh] flex flex-col`}
+        className={`relative bg-[var(--psa-card)] w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-md'} rounded-t-2xl sm:rounded-2xl psa-shadow-pop max-h-[92vh] flex flex-col border border-[var(--psa-border)]`}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--psa-border)] shrink-0">
           <h3 className="text-base font-bold text-[var(--psa-ink)]">{title}</h3>
@@ -333,7 +334,7 @@ export function Modal({
 export function Spinner({ className = '' }: { className?: string }) {
   return (
     <span
-      className={`inline-block w-5 h-5 rounded-full border-2 border-[#FA6E41]/25 border-t-[#FA6E41] animate-spin ${className}`}
+      className={`inline-block w-5 h-5 rounded-full border-2 border-[#258BFF]/25 border-t-[#258BFF] animate-spin ${className}`}
       role="status"
       aria-label="loading"
     />
@@ -343,7 +344,7 @@ export function Spinner({ className = '' }: { className?: string }) {
 export function EmptyState({ icon, title, body }: { icon: ReactNode; title: string; body?: string }) {
   return (
     <div className="py-10 text-center">
-      <div className="mx-auto w-12 h-12 rounded-full bg-[var(--psa-soft-orange)] text-[#FA6E41] flex items-center justify-center mb-3 psa-neu-in-sm">
+      <div className="mx-auto w-12 h-12 rounded-2xl bg-[var(--psa-soft-orange)] text-[#1769FF] flex items-center justify-center mb-3">
         {icon}
       </div>
       <p className="text-sm font-semibold text-[var(--psa-sub)]">{title}</p>
@@ -385,14 +386,14 @@ export function AdminToaster() {
         <div
           key={t.id}
           role="status"
-          className="flex items-center gap-2.5 bg-[var(--psa-card)] psa-neu rounded-xl px-4 py-2.5 text-sm font-medium text-[var(--psa-ink)]"
+          className="flex items-center gap-2.5 bg-[var(--psa-card)] border border-[var(--psa-border)] psa-neu rounded-xl px-4 py-2.5 text-sm font-medium text-[var(--psa-ink)] psa-fade-up"
         >
           <span
             aria-hidden
             className="w-2 h-2 rounded-full shrink-0"
             style={{
               background:
-                t.tone === 'ok' ? ADMIN_COLORS.green : t.tone === 'err' ? ADMIN_COLORS.red : ADMIN_COLORS.orange,
+                t.tone === 'ok' ? ADMIN_COLORS.green : t.tone === 'err' ? ADMIN_COLORS.red : ADMIN_COLORS.electric,
             }}
           />
           {t.msg}

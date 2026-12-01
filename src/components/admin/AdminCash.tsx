@@ -174,7 +174,7 @@ export default function AdminCash() {
   return (
     <div className="space-y-4">
       {/* hero — cash in hand */}
-      <div className="relative overflow-hidden rounded-xl border border-[var(--psa-border)] bg-gradient-to-r from-[#16A34A] to-[#0E7A3D] text-white p-5 sm:p-6 shadow-[0_8px_24px_rgba(22,163,74,0.25)]">
+      <div className="relative overflow-hidden rounded-xl border border-[var(--psa-border)] bg-gradient-to-r from-[#10B981] to-[#0E7A3D] text-white p-5 sm:p-6 shadow-[0_8px_24px_rgba(22,163,74,0.25)]">
         <div className="absolute -right-6 -top-8 opacity-15" aria-hidden>
           <Banknote size={150} strokeWidth={1.2} />
         </div>
@@ -224,7 +224,7 @@ export default function AdminCash() {
       <AdminCard
         title={
           <span className="inline-flex items-center gap-2">
-            <LineChartIcon size={16} className="text-[#16A34A]" /> {t('cash.growth')}
+            <LineChartIcon size={16} className="text-[#10B981]" /> {t('cash.growth')}
           </span>
         }
         action={
@@ -243,7 +243,7 @@ export default function AdminCash() {
                 aria-pressed={period === p}
                 className={`h-8 px-2.5 rounded-lg text-xs font-bold transition-colors ${
                   period === p
-                    ? 'bg-[#16A34A] text-white shadow-sm'
+                    ? 'bg-[#10B981] text-white shadow-sm'
                     : 'border border-[var(--psa-border)] text-[var(--psa-sub)] hover:bg-[var(--psa-hover)]'
                 }`}
               >
@@ -286,20 +286,20 @@ export default function AdminCash() {
                     ]}
                     labelFormatter={(date: string) => fmtDate(date)}
                     contentStyle={tooltipStyle}
-                    cursor={{ fill: dark ? 'rgba(142,154,171,0.08)' : 'rgba(250,110,65,0.06)' }}
+                    cursor={{ fill: dark ? 'rgba(142,154,171,0.08)' : 'rgba(37,139,255,0.06)' }}
                   />
                   <Bar dataKey="net" radius={[3, 3, 0, 0]} maxBarSize={26}>
                     {chartData.map((p) => (
-                      <Cell key={p.date} fill={p.net >= 0 ? '#16A34A' : '#DC2626'} />
+                      <Cell key={p.date} fill={p.net >= 0 ? '#10B981' : '#F04458'} />
                     ))}
                   </Bar>
                   <Line
                     type="monotone"
                     dataKey="endBalance"
-                    stroke="#D97706"
+                    stroke="#FF9B35"
                     strokeWidth={2}
                     dot={false}
-                    activeDot={{ r: 3.5, fill: '#D97706' }}
+                    activeDot={{ r: 3.5, fill: '#FF9B35' }}
                   />
                 </ComposedChart>
               </ResponsiveContainer>
@@ -307,13 +307,13 @@ export default function AdminCash() {
             {/* legend */}
             <div className="flex flex-wrap items-center gap-4 mt-2 text-[11px] font-medium text-[var(--psa-muted)]">
               <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden className="w-2.5 h-2.5 rounded-sm bg-[#16A34A]" /> {t('cash.legendNet')} ↑
+                <span aria-hidden className="w-2.5 h-2.5 rounded-sm bg-[#10B981]" /> {t('cash.legendNet')} ↑
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden className="w-2.5 h-2.5 rounded-sm bg-[#DC2626]" /> {t('cash.legendNet')} ↓
+                <span aria-hidden className="w-2.5 h-2.5 rounded-sm bg-[#F04458]" /> {t('cash.legendNet')} ↓
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden className="w-4 h-0.5 rounded bg-[#D97706]" /> {t('cash.legendBal')}
+                <span aria-hidden className="w-4 h-0.5 rounded bg-[#FF9B35]" /> {t('cash.legendBal')}
               </span>
             </div>
           </>
@@ -339,7 +339,7 @@ export default function AdminCash() {
                 onClick={() => setTab(v)}
                 className={`h-8 px-3 rounded-lg text-xs font-bold transition-colors ${
                   tab === v
-                    ? 'bg-[#FA6E41] text-white shadow-sm'
+                    ? 'bg-[#258BFF] text-white shadow-sm'
                     : 'border border-[var(--psa-border)] text-[var(--psa-sub)] hover:bg-[var(--psa-hover)]'
                 }`}
               >
@@ -362,7 +362,7 @@ export default function AdminCash() {
                     <span
                       aria-hidden
                       className={`shrink-0 w-9 h-9 rounded-lg flex items-center justify-center ${
-                        r.p.net >= 0 ? 'bg-[var(--psa-soft-green)] text-[#16A34A]' : 'bg-[var(--psa-soft-red)] text-[#DC2626]'
+                        r.p.net >= 0 ? 'bg-[var(--psa-soft-green)] text-[#10B981]' : 'bg-[var(--psa-soft-red)] text-[#F04458]'
                       }`}
                     >
                       {r.p.net >= 0 ? <ArrowDownLeft size={17} /> : <ArrowUpRight size={17} />}
@@ -370,13 +370,13 @@ export default function AdminCash() {
                     <div className="min-w-0 grow">
                       <p className="text-sm font-semibold text-[var(--psa-ink)]">{fmtDate(r.p.date)}</p>
                       <p className="text-[11px] text-[var(--psa-faint)] tabular-nums">
-                        <span className="text-[#16A34A] font-semibold">{t('cash.dayIn')} {fmtMoney(r.p.cashIn)}</span>
+                        <span className="text-[#10B981] font-semibold">{t('cash.dayIn')} {fmtMoney(r.p.cashIn)}</span>
                         {' · '}
-                        <span className="text-[#DC2626] font-semibold">{t('cash.dayOut')} {fmtMoney(r.p.cashOut)}</span>
+                        <span className="text-[#F04458] font-semibold">{t('cash.dayOut')} {fmtMoney(r.p.cashOut)}</span>
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className={`text-sm font-bold tabular-nums ${r.p.net >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+                      <p className={`text-sm font-bold tabular-nums ${r.p.net >= 0 ? 'text-[#10B981]' : 'text-[#F04458]'}`}>
                         {r.p.net >= 0 ? '+' : '−'} {fmtMoney(Math.abs(r.p.net))}
                       </p>
                       <Badge tone="amber">
@@ -422,7 +422,7 @@ export default function AdminCash() {
                       <span
                         aria-hidden
                         className="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center"
-                        style={{ background: k.iconBg, color: inflow ? '#16A34A' : e.kind === 'expense' ? '#DC2626' : '#E8552C' }}
+                        style={{ background: k.iconBg, color: inflow ? '#10B981' : e.kind === 'expense' ? '#F04458' : '#1769FF' }}
                       >
                         <Icon size={17} />
                       </span>
@@ -436,17 +436,17 @@ export default function AdminCash() {
                         <p className="text-[11px] text-[var(--psa-faint)] truncate">
                           {fmtDate(e.date)}
                           {e.kind === 'sale' && e.profit > 0 && (
-                            <span className="text-[#16A34A] font-semibold"> · {t('cash.profit')} {fmtMoney(e.profit)}</span>
+                            <span className="text-[#10B981] font-semibold"> · {t('cash.profit')} {fmtMoney(e.profit)}</span>
                           )}
                           {e.kind === 'sale' && e.due > 0 && (
-                            <span className="text-[#DC2626] font-semibold"> · {t('cash.due')} {fmtMoney(e.due)}</span>
+                            <span className="text-[#F04458] font-semibold"> · {t('cash.due')} {fmtMoney(e.due)}</span>
                           )}
                           {e.kind === 'expense' && e.sub && <span> · {e.sub}</span>}
                           {e.kind === 'invest' && e.sub && <span> · {e.sub}</span>}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className={`text-sm font-bold tabular-nums ${inflow ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+                        <p className={`text-sm font-bold tabular-nums ${inflow ? 'text-[#10B981]' : 'text-[#F04458]'}`}>
                           {inflow ? '+' : '−'} {fmtMoney(inflow ? e.cashIn : e.cashOut)}
                         </p>
                         <Badge tone={inflow ? 'green' : 'red'}>{inflow ? 'IN' : 'OUT'}</Badge>

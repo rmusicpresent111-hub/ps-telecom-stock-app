@@ -115,7 +115,7 @@ function CategoryIcon({ image, name, size = 40 }: { image: string; name: string;
   const emoji = raw && !isImageSrc(raw) && raw.length <= 8 ? raw : '';
   return (
     <span
-      className="shrink-0 rounded-xl overflow-hidden bg-[var(--psa-soft-orange)] flex items-center justify-center font-bold text-[#E8552C] uppercase"
+      className="shrink-0 rounded-xl overflow-hidden bg-[var(--psa-soft-orange)] flex items-center justify-center font-bold text-[#1769FF] uppercase"
       style={{ width: size, height: size, fontSize: emoji ? size * 0.55 : size * 0.42 }}
       aria-hidden
     >
@@ -297,14 +297,14 @@ export default function AdminCategories() {
         <button
           type="button"
           onClick={() => setMode('image')}
-          className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-colors ${mode === 'image' ? 'bg-[var(--psa-soft-orange)] text-[#E8552C]' : 'text-[var(--psa-muted)] bg-[var(--psa-soft-slate)]'}`}
+          className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-colors ${mode === 'image' ? 'bg-[var(--psa-soft-orange)] text-[#1769FF]' : 'text-[var(--psa-muted)] bg-[var(--psa-soft-slate)]'}`}
         >
           🖼️ {t('catmg.photoIcon')}
         </button>
         <button
           type="button"
           onClick={() => setMode('emoji')}
-          className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-colors ${mode === 'emoji' ? 'bg-[var(--psa-soft-orange)] text-[#E8552C]' : 'text-[var(--psa-muted)] bg-[var(--psa-soft-slate)]'}`}
+          className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-colors ${mode === 'emoji' ? 'bg-[var(--psa-soft-orange)] text-[#1769FF]' : 'text-[var(--psa-muted)] bg-[var(--psa-soft-slate)]'}`}
         >
           😀 {t('catmg.emojiIcon')}
         </button>
@@ -320,7 +320,7 @@ export default function AdminCategories() {
               key={p.image}
               type="button"
               onClick={() => setPicked(p.image)}
-              className={`flex flex-col items-center gap-1 p-1.5 rounded-xl transition-colors ${picked === p.image ? 'bg-[var(--psa-soft-orange)] ring-1 ring-[#E8552C]' : 'bg-[var(--psa-soft-slate)] hover:bg-[var(--psa-hover)]'}`}
+              className={`flex flex-col items-center gap-1 p-1.5 rounded-xl transition-colors ${picked === p.image ? 'bg-[var(--psa-soft-orange)] ring-1 ring-[#1769FF]' : 'bg-[var(--psa-soft-slate)] hover:bg-[var(--psa-hover)]'}`}
               title={p.name}
             >
               <span className="w-9 h-9 rounded-lg overflow-hidden block" aria-hidden>
@@ -337,7 +337,7 @@ export default function AdminCategories() {
               key={`${em}-${i}`}
               type="button"
               onClick={() => setPicked(em)}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg transition-colors ${picked === em ? 'bg-[var(--psa-soft-orange)] ring-1 ring-[#E8552C]' : 'bg-[var(--psa-soft-slate)] hover:bg-[var(--psa-hover)]'}`}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg transition-colors ${picked === em ? 'bg-[var(--psa-soft-orange)] ring-1 ring-[#1769FF]' : 'bg-[var(--psa-soft-slate)] hover:bg-[var(--psa-hover)]'}`}
             >
               {em}
             </button>
@@ -362,7 +362,7 @@ export default function AdminCategories() {
       <AdminCard
         title={
           <span className="flex items-center gap-2">
-            <Shapes size={16} className="text-[#E8552C]" />
+            <Shapes size={16} className="text-[#1769FF]" />
             {t('catmg.listTitle')}
           </span>
         }
@@ -412,7 +412,7 @@ export default function AdminCategories() {
                       onClick={() => openIcon(c)}
                       title={t('catmg.changeIcon')}
                       aria-label={`${t('catmg.changeIcon')} — ${c.name}`}
-                      className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#E8552C] transition-colors"
+                      className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#1769FF] transition-colors"
                     >
                       <ImagePlus size={16} />
                     </button>
@@ -421,7 +421,7 @@ export default function AdminCategories() {
                       onClick={() => openRename(c)}
                       title={t('catmg.rename')}
                       aria-label={`${t('catmg.rename')} — ${c.name}`}
-                      className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#E8552C] transition-colors"
+                      className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#1769FF] transition-colors"
                     >
                       <Pencil size={16} />
                     </button>
@@ -430,7 +430,7 @@ export default function AdminCategories() {
                       onClick={() => setDeleting(c)}
                       title={t('catmg.remove')}
                       aria-label={`${t('catmg.remove')} — ${c.name}`}
-                      className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#DC2626] transition-colors"
+                      className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#F04458] transition-colors"
                     >
                       <Trash2 size={16} />
                     </button>
@@ -521,7 +521,7 @@ export default function AdminCategories() {
               <span className="text-sm font-semibold text-[var(--psa-ink)]">{deleting.name}</span>
             </div>
             {(countMap.get(deleting.id) || 0) > 0 ? (
-              <p className="text-sm text-[#DC2626] font-medium">
+              <p className="text-sm text-[#F04458] font-medium">
                 {taf('catmg.blocked', lang, { n: countMap.get(deleting.id) || 0 })}
               </p>
             ) : (

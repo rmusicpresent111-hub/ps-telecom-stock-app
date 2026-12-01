@@ -163,7 +163,7 @@ export default function AdminSync() {
 
       {staticHost && (
         <div className="mb-4 flex items-start gap-3 bg-[var(--psa-soft-amber)] border border-[var(--psa-amber-line)] rounded-xl p-4">
-          <ShieldCheck size={18} className="text-[#D97706] shrink-0 mt-0.5" />
+          <ShieldCheck size={18} className="text-[#FF9B35] shrink-0 mt-0.5" />
           <p className="text-sm text-[var(--psa-amber-ink)]">{t('sync.errStatic')}</p>
         </div>
       )}
@@ -173,7 +173,7 @@ export default function AdminSync() {
         <AdminCard
           title={
             <span className="flex items-center gap-2">
-              <ShieldCheck size={16} className="text-[#16A34A]" />
+              <ShieldCheck size={16} className="text-[#10B981]" />
               {t('sync.status')}
             </span>
           }
@@ -182,10 +182,10 @@ export default function AdminSync() {
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3 bg-[var(--psa-soft-green)] border border-[var(--psa-green-line)] rounded-xl p-4">
                 <div className="flex items-center gap-3 min-w-0">
-                  <CloudCheck size={26} className="text-[#16A34A] shrink-0" />
+                  <CloudCheck size={26} className="text-[#10B981] shrink-0" />
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-[var(--psa-green-ink)]">{account.syncId}</p>
-                    <p className="text-[11px] text-[#15803D]/80">
+                    <p className="text-[11px] text-[#0B8F6E]/80">
                       {t('sync.lastSync')}: {status.lastSyncAt ? `${relative(status.lastSyncAt)} ${t('c.of')} ${fmtDateTime(new Date(status.lastSyncAt).toISOString())}` : t('sync.never')}
                     </p>
                   </div>
@@ -204,7 +204,7 @@ export default function AdminSync() {
               {/* v2.19.0: no connect form — the engine auto-connects from env */}
               <div className="flex items-center justify-between gap-3 bg-[var(--psa-soft-red)] border border-[var(--psa-red-line,var(--psa-field-border))] rounded-xl p-4">
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#DC2626]">{t('sync.off')}</p>
+                  <p className="text-sm font-bold text-[#F04458]">{t('sync.off')}</p>
                   <p className="text-[11px] text-[var(--psa-sub)] mt-0.5">{t('sync.sameDb')}</p>
                 </div>
                 {stateBadge()}
@@ -223,7 +223,7 @@ export default function AdminSync() {
         <AdminCard
           title={
             <span className="flex items-center gap-2">
-              <FileSpreadsheet size={16} className="text-[#E8552C]" />
+              <FileSpreadsheet size={16} className="text-[#1769FF]" />
               {t('sync.exportCsv')}
             </span>
           }
@@ -234,7 +234,7 @@ export default function AdminSync() {
                 <p className="text-[11px] text-[var(--psa-faint)] font-semibold uppercase">{t('sync.shop')}</p>
                 <p className="text-base font-bold text-[var(--psa-ink)]">{shopName || 'PS TELECOM'}</p>
               </div>
-              <div className="w-10 h-10 rounded-lg bg-[#FA6E41] text-white flex items-center justify-center font-bold text-lg">
+              <div className="w-10 h-10 rounded-lg bg-[#258BFF] text-white flex items-center justify-center font-bold text-lg">
                 {(shopName || 'PS').charAt(0)}
               </div>
             </div>

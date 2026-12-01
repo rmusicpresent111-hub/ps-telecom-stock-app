@@ -102,7 +102,7 @@ function categoryImageFor(name: string): string {
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">` +
     `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">` +
-    `<stop offset="0" stop-color="#FA6E41"/><stop offset="1" stop-color="#E8552C"/></linearGradient></defs>` +
+    `<stop offset="0" stop-color="#258BFF"/><stop offset="1" stop-color="#1769FF"/></linearGradient></defs>` +
     `<rect width="120" height="120" rx="24" fill="url(#g)"/>` +
     `<text x="60" y="80" font-family="sans-serif" font-size="54" font-weight="700" fill="#ffffff" text-anchor="middle">${letter}</text></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
@@ -167,7 +167,7 @@ function CategoryCombobox({
                 setQ('');
               }}
               className={`w-full text-left px-3.5 py-2 text-sm hover:bg-[var(--psa-hover)] transition-colors flex items-center justify-between gap-2 ${
-                c.id === value ? 'text-[#E8552C] font-semibold' : 'text-[var(--psa-ink)]'
+                c.id === value ? 'text-[#1769FF] font-semibold' : 'text-[var(--psa-ink)]'
               }`}
             >
               <span className="truncate">{c.name}</span>
@@ -183,7 +183,7 @@ function CategoryCombobox({
                 setOpen(false);
                 setQ('');
               }}
-              className="w-full text-left px-3.5 py-2.5 text-sm font-semibold text-[#E8552C] hover:bg-[var(--psa-soft-orange)] transition-colors flex items-center gap-2 border-t border-[var(--psa-line)]"
+              className="w-full text-left px-3.5 py-2.5 text-sm font-semibold text-[#1769FF] hover:bg-[var(--psa-soft-orange)] transition-colors flex items-center gap-2 border-t border-[var(--psa-line)]"
             >
               <Plus size={14} /> {createLabel} “{q.trim()}”
             </button>
@@ -587,7 +587,7 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                         <button
                           onClick={() => onQuickSell?.(p)}
                           title={t('shell.sellThis')}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#E8552C] hover:bg-[var(--psa-soft-orange)]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#1769FF] hover:bg-[var(--psa-soft-orange)]"
                         >
                           <ShoppingCart size={15} />
                         </button>
@@ -600,7 +600,7 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                             setStockInSerials('');
                           }}
                           title={t('prod.stockIn')}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#16A34A] hover:bg-[var(--psa-soft-green)]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#10B981] hover:bg-[var(--psa-soft-green)]"
                         >
                           <ArrowDownToLine size={15} />
                         </button>
@@ -613,7 +613,7 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                             setStockInSerials('');
                           }}
                           title={t('prod.stockOut')}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)]"
                         >
                           <ArrowUpFromLine size={15} />
                         </button>
@@ -627,7 +627,7 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                         <button
                           onClick={() => setDeleting(p)}
                           title={t('c.delete')}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)]"
                         >
                           <Trash2 size={14} />
                         </button>
@@ -753,7 +753,7 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                       type="button"
                       onClick={() => setForm((f) => ({ ...f, serialNumbers: f.serialNumbers.filter((_, j) => j !== i) }))}
                       title={t('c.delete')}
-                      className="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)]"
+                      className="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)]"
                     >
                       <X size={14} />
                     </button>
@@ -828,9 +828,9 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
         onClose={() => setStockModal(null)}
         title={
           stockModal?.type === 'STOCK_IN' ? (
-            <span className="text-[#16A34A]">↓ {t('prod.stockIn')} — {stockModal?.product.name}</span>
+            <span className="text-[#10B981]">↓ {t('prod.stockIn')} — {stockModal?.product.name}</span>
           ) : (
-            <span className="text-[#DC2626]">↑ {t('prod.stockOut')} — {stockModal?.product.name}</span>
+            <span className="text-[#F04458]">↑ {t('prod.stockOut')} — {stockModal?.product.name}</span>
           )
         }
         footer={
@@ -891,7 +891,7 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                       }`}
                     >
                       <span className="font-mono text-[13px] text-[var(--psa-ink)] truncate">{sn}</span>
-                      {picked && <Check size={14} className="text-[#E8552C] shrink-0" />}
+                      {picked && <Check size={14} className="text-[#1769FF] shrink-0" />}
                     </button>
                   );
                 })}

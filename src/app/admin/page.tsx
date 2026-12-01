@@ -15,7 +15,7 @@ import { Spinner } from '@/components/admin/admin-ui';
 const AdminShell = dynamic(() => import('@/components/admin/AdminShell'), {
   ssr: false,
   loading: () => (
-    <div className="min-h-screen bg-[#F4F6F8] flex items-center justify-center">
+    <div className="min-h-screen bg-[#F4F6FF] flex items-center justify-center">
       <Spinner />
     </div>
   ),

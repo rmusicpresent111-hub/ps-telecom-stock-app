@@ -256,10 +256,10 @@ export default function AdminBills() {
                       {b.customerMobile && <div className="text-[11px] text-[var(--psa-faint)]">{b.customerMobile}</div>}
                     </Td>
                     <Td className="text-right tabular-nums font-semibold">{fmtMoney(b.total)}</Td>
-                    <Td className="text-right tabular-nums text-[#16A34A]">{fmtMoney(b.paidAmount)}</Td>
+                    <Td className="text-right tabular-nums text-[#10B981]">{fmtMoney(b.paidAmount)}</Td>
                     <Td className="text-right tabular-nums">
                       {(b.dueAmount || 0) > 0.009 ? (
-                        <span className="text-[#DC2626] font-semibold">{fmtMoney(b.dueAmount)}</span>
+                        <span className="text-[#F04458] font-semibold">{fmtMoney(b.dueAmount)}</span>
                       ) : (
                         <span className="text-[var(--psa-faint)]">—</span>
                       )}
@@ -278,7 +278,7 @@ export default function AdminBills() {
                           <button
                             onClick={() => setPayModal({ bill: b, partial: false, amount: '' })}
                             title={t('bills.markPaid')}
-                            className="h-8 px-2.5 rounded-lg flex items-center gap-1 text-xs font-semibold text-[#16A34A] hover:bg-[var(--psa-soft-green)]"
+                            className="h-8 px-2.5 rounded-lg flex items-center gap-1 text-xs font-semibold text-[#10B981] hover:bg-[var(--psa-soft-green)]"
                           >
                             <BadgeIndianRupee size={13} /> {t('bills.markPaid')}
                           </button>
@@ -286,7 +286,7 @@ export default function AdminBills() {
                         <button
                           onClick={() => setDeleting(b)}
                           title={t('c.delete')}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)]"
                         >
                           <Trash2 size={14} />
                         </button>

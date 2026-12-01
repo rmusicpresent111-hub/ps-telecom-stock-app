@@ -214,7 +214,7 @@ export default function AdminExpenses() {
       <AdminCard
         title={
           <span className="inline-flex items-center gap-2">
-            <LineChartIcon size={16} className="text-[#DC2626]" /> {t('exp.growth')}
+            <LineChartIcon size={16} className="text-[#F04458]" /> {t('exp.growth')}
           </span>
         }
         action={<PeriodToggle value={period} onChange={setPeriod} labels={{ d7: t('cash.growth7'), d30: t('cash.growth30'), all: t('cash.growthAll') }} />}
@@ -226,8 +226,8 @@ export default function AdminExpenses() {
           <DailyTallyChart
             data={chartData}
             period={period}
-            barFill={() => '#DC2626'}
-            lineColor="#D97706"
+            barFill={() => '#F04458'}
+            lineColor="#FF9B35"
             formatBar={(v) => '− ' + fmtMoney(Math.abs(v))}
             barSeriesName={() => t('exp.legendDay')}
             legend={{ red: t('exp.legendDay'), line: t('exp.legendTotal') }}
@@ -258,7 +258,7 @@ export default function AdminExpenses() {
                 onClick={() => setTab(v)}
                 className={`h-9 rounded-lg text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
                   tab === v
-                    ? 'bg-[#FA6E41] text-white shadow-sm'
+                    ? 'bg-[#258BFF] text-white shadow-sm'
                     : 'text-[var(--psa-sub)] hover:bg-[var(--psa-hover2)]'
                 }`}
               >
@@ -279,7 +279,7 @@ export default function AdminExpenses() {
                   <div key={r.p.date} className="flex items-center gap-3 py-2.5">
                     <span
                       aria-hidden
-                      className="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center bg-[var(--psa-soft-red)] text-[#DC2626]"
+                      className="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center bg-[var(--psa-soft-red)] text-[#F04458]"
                     >
                       <TrendingDown size={17} />
                     </span>
@@ -292,7 +292,7 @@ export default function AdminExpenses() {
                       )}
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-sm font-bold tabular-nums text-[#DC2626]">− {fmtMoney(r.p.net)}</p>
+                      <p className="text-sm font-bold tabular-nums text-[#F04458]">− {fmtMoney(r.p.net)}</p>
                       <Badge tone="amber">
                         {t('exp.dayEndTotal')} {fmtMoney(r.p.endBalance)}
                       </Badge>
@@ -344,7 +344,7 @@ export default function AdminExpenses() {
                       <Badge tone="orange">{e.category || '—'}</Badge>
                     </Td>
                     <Td className="text-[var(--psa-sub)] max-w-60 truncate">{e.description || '—'}</Td>
-                    <Td className="text-right tabular-nums font-semibold text-[#DC2626]">− {fmtMoney(e.amount)}</Td>
+                    <Td className="text-right tabular-nums font-semibold text-[#F04458]">− {fmtMoney(e.amount)}</Td>
                     <Td>
                       <div className="flex items-center justify-end gap-1">
                         <button
@@ -356,7 +356,7 @@ export default function AdminExpenses() {
                         </button>
                         <button
                           onClick={() => setDeleting(e)}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)]"
                           title={t('c.delete')}
                         >
                           <Trash2 size={14} />
@@ -410,8 +410,8 @@ export default function AdminExpenses() {
                   onClick={() => setForm({ ...form, category: k })}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                     form.category === k
-                      ? 'bg-[var(--psa-soft-orange)] border-[#FA6E41] text-[#E8552C]'
-                      : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#FA6E41]/50'
+                      ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                      : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
                   }`}
                 >
                   {catLabel(k, lang)}

@@ -103,7 +103,7 @@ const PLAN_MAX_KISTI = 60;
 /** Row input style for the plan modal (raw inputs — TextInput's w-full base
  *  would force every row onto two lines inside the flex row). */
 const PLAN_ROW_INPUT =
-  'h-9 min-w-0 rounded-lg border border-transparent bg-[var(--psa-card)] px-2 text-xs text-[var(--psa-ink)] outline-none focus:border-[#FA6E41] transition-shadow';
+  'h-9 min-w-0 rounded-lg border border-transparent bg-[var(--psa-card)] px-2 text-xs text-[var(--psa-ink)] outline-none focus:border-[#258BFF] transition-shadow';
 
 /** One editable installment row inside the plan modal. */
 interface PlanRowState {
@@ -698,7 +698,7 @@ export default function AdminDueBook() {
         <div className="rounded-lg border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-2.5 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="text-xs font-bold text-[var(--psa-ink)] inline-flex items-center gap-1.5">
-              <CalendarClock size={13} className="text-[#FA6E41]" /> {t('due.plan.title')}
+              <CalendarClock size={13} className="text-[#258BFF]" /> {t('due.plan.title')}
             </p>
             <p className="text-[10px] text-[var(--psa-faint)] mt-0.5">{t('due.plan.addHint')}</p>
           </div>
@@ -718,7 +718,7 @@ export default function AdminDueBook() {
       <div className="rounded-lg border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-bold text-[var(--psa-ink)] inline-flex items-center gap-1.5">
-            <CalendarClock size={13} className="text-[#FA6E41]" /> {t('due.plan.title')}
+            <CalendarClock size={13} className="text-[#258BFF]" /> {t('due.plan.title')}
           </p>
           <div className="flex items-center gap-1">
             {overdueCount > 0 && <Badge tone="red">{tf('due.plan.overdueChip', { n: overdueCount })}</Badge>}
@@ -732,7 +732,7 @@ export default function AdminDueBook() {
         </div>
 
         <div className="mt-2 h-1.5 rounded-full bg-[var(--psa-hover)] overflow-hidden">
-          <div className="h-full rounded-full bg-[#16A34A] transition-all" style={{ width: `${pct}%` }} />
+          <div className="h-full rounded-full bg-[#10B981] transition-all" style={{ width: `${pct}%` }} />
         </div>
         <p className="text-[10px] text-[var(--psa-faint)] mt-1 tabular-nums">
           {tf('due.plan.progress', { paid: paidCount, total: plan.items.length })}
@@ -767,9 +767,9 @@ export default function AdminDueBook() {
                     aria-hidden
                     className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
                       paid
-                        ? 'bg-[var(--psa-soft-green)] text-[#16A34A]'
+                        ? 'bg-[var(--psa-soft-green)] text-[#10B981]'
                         : overdue
-                          ? 'bg-[#DC2626] text-white'
+                          ? 'bg-[#F04458] text-white'
                           : 'bg-[var(--psa-soft-slate)] text-[var(--psa-sub)]'
                     }`}
                   >
@@ -781,11 +781,11 @@ export default function AdminDueBook() {
                       <span className="text-[var(--psa-faint)] font-normal"> · {fmtDate(slot.dueDate)}</span>
                     </p>
                     {paid && slot.paidAt && (
-                      <p className="text-[10px] text-[#16A34A] tabular-nums">
+                      <p className="text-[10px] text-[#10B981] tabular-nums">
                         {t('due.plan.slotPaid')} · {fmtDateTime(slot.paidAt)}
                       </p>
                     )}
-                    {overdue && <p className="text-[10px] text-[#DC2626] font-semibold">{t('dentry.filterPending')}</p>}
+                    {overdue && <p className="text-[10px] text-[#F04458] font-semibold">{t('dentry.filterPending')}</p>}
                   </div>
                   {paid ? (
                     <Badge tone="green">{t('dentry.statusPaid')}</Badge>
@@ -802,7 +802,7 @@ export default function AdminDueBook() {
           </div>
         )}
 
-        {settled && <p className="text-[10px] text-[#16A34A] font-semibold mt-1.5">{t('due.plan.doneAll')}</p>}
+        {settled && <p className="text-[10px] text-[#10B981] font-semibold mt-1.5">{t('due.plan.doneAll')}</p>}
       </div>
     );
   };
@@ -835,7 +835,7 @@ export default function AdminDueBook() {
       <AdminCard
         title={
           <span className="inline-flex items-center gap-2">
-            <LineChartIcon size={16} className="text-[#DC2626]" /> {t('due.growth')}
+            <LineChartIcon size={16} className="text-[#F04458]" /> {t('due.growth')}
           </span>
         }
         action={<PeriodToggle value={period} onChange={setPeriod} labels={{ d7: t('cash.growth7'), d30: t('cash.growth30'), all: t('cash.growthAll') }} />}
@@ -847,8 +847,8 @@ export default function AdminDueBook() {
           <DailyTallyChart
             data={chartData}
             period={period}
-            barFill={(p) => (p.bar >= 0 ? '#DC2626' : '#16A34A')}
-            lineColor="#D97706"
+            barFill={(p) => (p.bar >= 0 ? '#F04458' : '#10B981')}
+            lineColor="#FF9B35"
             formatBar={(v) => (v >= 0 ? '+ ' : '− ') + fmtMoney(Math.abs(v))}
             barSeriesName={(p) => (p.bar >= 0 ? t('due.dayNew') : t('due.dayGot'))}
             legend={{ red: t('due.legendMade'), green: t('due.legendGot'), line: t('due.legendOut') }}
@@ -880,7 +880,7 @@ export default function AdminDueBook() {
                 }}
                 className={`h-8 px-3 rounded-lg text-xs font-bold transition-colors ${
                   tab === v
-                    ? 'bg-[#FA6E41] text-white shadow-sm'
+                    ? 'bg-[#258BFF] text-white shadow-sm'
                     : 'border border-[var(--psa-border)] text-[var(--psa-sub)] hover:bg-[var(--psa-hover)]'
                 }`}
               >
@@ -909,7 +909,7 @@ export default function AdminDueBook() {
                     <span
                       aria-hidden
                       className={`shrink-0 w-9 h-9 rounded-lg flex items-center justify-center ${
-                        r.p.net >= 0 ? 'bg-[var(--psa-soft-red)] text-[#DC2626]' : 'bg-[var(--psa-soft-green)] text-[#16A34A]'
+                        r.p.net >= 0 ? 'bg-[var(--psa-soft-red)] text-[#F04458]' : 'bg-[var(--psa-soft-green)] text-[#10B981]'
                       }`}
                     >
                       {r.p.net >= 0 ? <ArrowUpRight size={17} /> : <ArrowDownLeft size={17} />}
@@ -918,16 +918,16 @@ export default function AdminDueBook() {
                       <p className="text-sm font-semibold text-[var(--psa-ink)]">{fmtDate(r.p.date)}</p>
                       <p className="text-[11px] tabular-nums">
                         {r.p.dueMade > 0 && (
-                          <span className="text-[#DC2626] font-semibold">{t('due.dayNew')} {fmtMoney(r.p.dueMade)}</span>
+                          <span className="text-[#F04458] font-semibold">{t('due.dayNew')} {fmtMoney(r.p.dueMade)}</span>
                         )}
                         {r.p.dueMade > 0 && r.p.collected > 0 && ' · '}
                         {r.p.collected > 0 && (
-                          <span className="text-[#16A34A] font-semibold">{t('due.dayGot')} {fmtMoney(r.p.collected)}</span>
+                          <span className="text-[#10B981] font-semibold">{t('due.dayGot')} {fmtMoney(r.p.collected)}</span>
                         )}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className={`text-sm font-bold tabular-nums ${r.p.net >= 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'}`}>
+                      <p className={`text-sm font-bold tabular-nums ${r.p.net >= 0 ? 'text-[#F04458]' : 'text-[#10B981]'}`}>
                         {r.p.net >= 0 ? '+' : '−'} {fmtMoney(Math.abs(r.p.net))}
                       </p>
                       <Badge tone="amber">
@@ -965,7 +965,7 @@ export default function AdminDueBook() {
               <div key={plan.id} className="rounded-lg border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[var(--psa-ink)] inline-flex items-center gap-1.5">
-                    <CalendarClock size={13} className="text-[#16A34A]" /> {t('due.plan.title')}
+                    <CalendarClock size={13} className="text-[#10B981]" /> {t('due.plan.title')}
                     <span className="text-[var(--psa-faint)] font-normal">· {plan.customerName || plan.customerMobile || plan.customerKey}</span>
                   </p>
                   <div className="flex items-center gap-1">
@@ -995,7 +995,7 @@ export default function AdminDueBook() {
                 <div className="rounded-lg border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[var(--psa-ink)] inline-flex items-center gap-1.5">
-                      <CalendarClock size={13} className="text-[#16A34A]" /> {t('due.plan.title')}
+                      <CalendarClock size={13} className="text-[#10B981]" /> {t('due.plan.title')}
                       <span className="text-[var(--psa-faint)] font-normal">· {plan.customerName || plan.customerMobile || plan.customerKey}</span>
                     </p>
                     <div className="flex items-center gap-1">
@@ -1019,7 +1019,7 @@ export default function AdminDueBook() {
                   className="w-full flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 hover:bg-[var(--psa-row-hover)] transition-colors text-left"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-9 h-9 rounded-full bg-[var(--psa-soft-red)] text-[#DC2626] flex items-center justify-center shrink-0 text-sm font-bold">
+                    <span className="w-9 h-9 rounded-full bg-[var(--psa-soft-red)] text-[#F04458] flex items-center justify-center shrink-0 text-sm font-bold">
                       {g.name.charAt(0).toUpperCase()}
                     </span>
                     <div className="min-w-0">
@@ -1031,11 +1031,11 @@ export default function AdminDueBook() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {lastPayments.get(g.key) && (
-                      <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-semibold text-[#16A34A] bg-[var(--psa-soft-green)] rounded-full px-2 py-0.5 tabular-nums">
+                      <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-semibold text-[#10B981] bg-[var(--psa-soft-green)] rounded-full px-2 py-0.5 tabular-nums">
                         {t('due.payLast')} {fmtMoney(lastPayments.get(g.key)!.amount)} · {fmtDate(dayOfIso(lastPayments.get(g.key)!.at))}
                       </span>
                     )}
-                    <span className="text-sm font-bold text-[#DC2626] tabular-nums">{fmtMoney(g.totalDue)}</span>
+                    <span className="text-sm font-bold text-[#F04458] tabular-nums">{fmtMoney(g.totalDue)}</span>
                     <ChevronDown
                       size={16}
                       className={`text-[var(--psa-faint)] transition-transform ${expanded === g.key ? 'rotate-180' : ''}`}
@@ -1079,7 +1079,7 @@ export default function AdminDueBook() {
                               {item.payments.length > 0 ? ` · ${tf('due.payCount', { n: item.payments.length })}` : ''}
                             </p>
                             {lastPay && (
-                              <p className="text-[10px] text-[#16A34A] font-semibold tabular-nums mt-0.5">
+                              <p className="text-[10px] text-[#10B981] font-semibold tabular-nums mt-0.5">
                                 {t('due.payLast')}: {fmtMoney(lastPay.amount)} · {fmtDateTime(lastPay.at)}
                               </p>
                             )}
@@ -1108,7 +1108,7 @@ export default function AdminDueBook() {
                         {/* collection progress */}
                         <div className="mt-2">
                           <div className="h-1.5 rounded-full bg-[var(--psa-card)] overflow-hidden">
-                            <div className="h-full rounded-full bg-[#16A34A] transition-all" style={{ width: `${pct}%` }} />
+                            <div className="h-full rounded-full bg-[#10B981] transition-all" style={{ width: `${pct}%` }} />
                           </div>
                           <p className="text-[10px] text-[var(--psa-faint)] mt-1 tabular-nums">{pct}% {t('dentry.collectedOf')}</p>
                         </div>
@@ -1132,7 +1132,7 @@ export default function AdminDueBook() {
                                   const M = PAY_METHOD_META[p.method] || PAY_METHOD_META.cash;
                                   return (
                                     <div key={p.id} className="flex items-center gap-2.5 py-1.5">
-                                      <span className="w-6 h-6 rounded-full bg-[var(--psa-soft-green)] text-[#16A34A] flex items-center justify-center shrink-0">
+                                      <span className="w-6 h-6 rounded-full bg-[var(--psa-soft-green)] text-[#10B981] flex items-center justify-center shrink-0">
                                         <M.icon size={12} />
                                       </span>
                                       <div className="min-w-0 grow">
@@ -1230,7 +1230,7 @@ export default function AdminDueBook() {
                     onClick={() => setPayModal({ ...payModal, amount: String(c) })}
                     className={`h-7 px-2.5 rounded-full text-[11px] font-bold tabular-nums transition-colors border ${
                       round2Number(payModal.amount) === Math.round(c * 100) / 100
-                        ? 'bg-[#FA6E41] text-white border-transparent'
+                        ? 'bg-[#258BFF] text-white border-transparent'
                         : 'border-[var(--psa-border)] text-[var(--psa-sub)] hover:bg-[var(--psa-hover)]'
                     }`}
                   >
@@ -1272,7 +1272,7 @@ export default function AdminDueBook() {
                         aria-pressed={active}
                         className={`h-9 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors border ${
                           active
-                            ? 'bg-[#FA6E41] text-white border-transparent shadow-sm'
+                            ? 'bg-[#258BFF] text-white border-transparent shadow-sm'
                             : 'border-[var(--psa-border)] text-[var(--psa-sub)] hover:bg-[var(--psa-hover)]'
                         }`}
                       >
@@ -1307,7 +1307,7 @@ export default function AdminDueBook() {
         onClose={() => setPlanModal(null)}
         title={
           <span className="inline-flex items-center gap-2">
-            <CalendarClock size={16} className="text-[#FA6E41]" />
+            <CalendarClock size={16} className="text-[#258BFF]" />
             {t('due.plan.title')}
             {planModal?.name ? ` · ${planModal.name}` : ''}
           </span>
@@ -1366,7 +1366,7 @@ export default function AdminDueBook() {
                         onClick={() => regenPlan({ freq: f })}
                         className={`h-9 rounded-lg text-xs font-bold transition-colors border ${
                           active
-                            ? 'bg-[#FA6E41] text-white border-transparent shadow-sm'
+                            ? 'bg-[#258BFF] text-white border-transparent shadow-sm'
                             : 'border-[var(--psa-border)] text-[var(--psa-sub)] hover:bg-[var(--psa-hover)]'
                         }`}
                       >
@@ -1387,7 +1387,7 @@ export default function AdminDueBook() {
                       <span
                         aria-hidden
                         className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
-                          r.paidAt ? 'bg-[var(--psa-soft-green)] text-[#16A34A]' : 'bg-[var(--psa-soft-slate)] text-[var(--psa-sub)]'
+                          r.paidAt ? 'bg-[var(--psa-soft-green)] text-[#10B981]' : 'bg-[var(--psa-soft-slate)] text-[var(--psa-sub)]'
                         }`}
                       >
                         {i + 1}
@@ -1411,7 +1411,7 @@ export default function AdminDueBook() {
                         type="button"
                         aria-label={t('c.delete')}
                         onClick={() => delPlanRow(r.key)}
-                        className="w-7 h-9 shrink-0 rounded-lg text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#DC2626] flex items-center justify-center"
+                        className="w-7 h-9 shrink-0 rounded-lg text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#F04458] flex items-center justify-center"
                       >
                         <Trash2 size={13} />
                       </button>
@@ -1431,7 +1431,7 @@ export default function AdminDueBook() {
               <p
                 className={`text-xs rounded-lg p-3 tabular-nums ${
                   over > EPS
-                    ? 'text-[#DC2626] font-semibold bg-[var(--psa-soft-red)]'
+                    ? 'text-[#F04458] font-semibold bg-[var(--psa-soft-red)]'
                     : 'text-[var(--psa-muted)] bg-[var(--psa-soft-green)]'
                 }`}
               >
@@ -1458,7 +1458,7 @@ export default function AdminDueBook() {
       >
         {planDeleting && (
           <p className="text-sm text-[var(--psa-sub)] flex items-start gap-2">
-            <CircleAlert size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
+            <CircleAlert size={16} className="text-[#F04458] shrink-0 mt-0.5" />
             {t('due.plan.deleteConfirm')}
           </p>
         )}

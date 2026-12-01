@@ -233,7 +233,7 @@ export default function AdminParties() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('parties.search')}
-            className="w-full h-10 pl-9 pr-3 rounded-lg border border-[var(--psa-field-border)] bg-[var(--psa-field)] text-sm text-[var(--psa-ink)] outline-none focus:border-[#FA6E41]"
+            className="w-full h-10 pl-9 pr-3 rounded-lg border border-[var(--psa-field-border)] bg-[var(--psa-field)] text-sm text-[var(--psa-ink)] outline-none focus:border-[#258BFF]"
           />
         </div>
       </AdminCard>
@@ -252,7 +252,7 @@ export default function AdminParties() {
               key={p.key}
               type="button"
               onClick={() => setOpenPartyKey(p.key)}
-              className="text-left rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] p-4 hover:border-[#FA6E41]/60 hover:shadow-sm transition-all"
+              className="text-left rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] p-4 hover:border-[#258BFF]/60 hover:shadow-sm transition-all"
             >
               <div className="flex items-start justify-between gap-2 mb-2">
                 <div className="min-w-0">
@@ -323,11 +323,11 @@ export default function AdminParties() {
               </div>
               <div className="rounded-lg bg-[var(--psa-hover)] p-2.5 text-center">
                 <p className="text-[10px] font-semibold text-[var(--psa-faint)] uppercase tracking-wide">{t('parties.totalSpent')}</p>
-                <p className="text-base font-black text-[#16A34A]">{fmtMoney(openParty.totalSpent)}</p>
+                <p className="text-base font-black text-[#10B981]">{fmtMoney(openParty.totalSpent)}</p>
               </div>
               <div className="rounded-lg bg-[var(--psa-hover)] p-2.5 text-center">
                 <p className="text-[10px] font-semibold text-[var(--psa-faint)] uppercase tracking-wide">{t('parties.totalDue')}</p>
-                <p className={`text-base font-black ${openParty.totalDue > 0 ? 'text-[#DC2626]' : 'text-[#16A34A]'}`}>
+                <p className={`text-base font-black ${openParty.totalDue > 0 ? 'text-[#F04458]' : 'text-[#10B981]'}`}>
                   {fmtMoney(openParty.totalDue)}
                 </p>
               </div>
@@ -362,9 +362,9 @@ export default function AdminParties() {
                     <div className="text-right shrink-0">
                       <p className="text-xs font-black text-[var(--psa-ink)] tabular-nums">{fmtMoney(bill.total || 0)}</p>
                       {(bill.dueAmount || 0) > 0 ? (
-                        <p className="text-[10px] font-semibold text-[#DC2626]">{t('parties.dueBadge')}: {fmtMoney(bill.dueAmount)}</p>
+                        <p className="text-[10px] font-semibold text-[#F04458]">{t('parties.dueBadge')}: {fmtMoney(bill.dueAmount)}</p>
                       ) : (
-                        <p className="text-[10px] font-semibold text-[#16A34A]">{t('parties.paidBadge')}</p>
+                        <p className="text-[10px] font-semibold text-[#10B981]">{t('parties.paidBadge')}</p>
                       )}
                     </div>
                   </div>

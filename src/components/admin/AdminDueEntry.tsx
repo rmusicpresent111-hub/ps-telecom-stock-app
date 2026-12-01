@@ -113,7 +113,7 @@ function PhotoSlot({
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer bg-[var(--psa-soft-orange)] text-[#E8552C] hover:bg-[var(--psa-soft-orange-h)] transition-colors"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer bg-[var(--psa-soft-orange)] text-[#1769FF] hover:bg-[var(--psa-soft-orange-h)] transition-colors"
             >
               <Upload size={13} /> {value ? t('bset.change') : t('bset.upload')}
             </button>
@@ -496,7 +496,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
         </div>
 
         {loading ? (
-          <div className="p-10 text-center"><span className="inline-block w-6 h-6 rounded-full border-2 border-[#FA6E41]/25 border-t-[#FA6E41] animate-spin" role="status" /></div>
+          <div className="p-10 text-center"><span className="inline-block w-6 h-6 rounded-full border-2 border-[#258BFF]/25 border-t-[#258BFF] animate-spin" role="status" /></div>
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={<Users size={22} />}
@@ -521,7 +521,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
                          
                         <img src={e.customerPhotoDataUrl} alt={e.customerName} className="w-full h-full object-cover" />
                       ) : (
-                        <span className="text-sm font-bold text-[#E8552C]">{e.customerName.charAt(0).toUpperCase()}</span>
+                        <span className="text-sm font-bold text-[#1769FF]">{e.customerName.charAt(0).toUpperCase()}</span>
                       )}
                     </span>
                     <span className="min-w-0 grow">
@@ -534,7 +534,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
                       </span>
                       <span className="flex items-center gap-2 mt-1">
                         <span className="h-1.5 w-24 sm:w-32 rounded-full bg-[var(--psa-hover)] overflow-hidden">
-                          <span className="block h-full rounded-full bg-[#16A34A]" style={{ width: `${pct}%` }} />
+                          <span className="block h-full rounded-full bg-[#10B981]" style={{ width: `${pct}%` }} />
                         </span>
                         <span className="text-[10px] text-[var(--psa-faint)] tabular-nums">{pct}%</span>
                       </span>
@@ -542,7 +542,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
                   </button>
                   <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                     <div className="text-right">
-                      <p className="text-sm font-bold text-[#DC2626] tabular-nums">{fmtMoney(outstanding)}</p>
+                      <p className="text-sm font-bold text-[#F04458] tabular-nums">{fmtMoney(outstanding)}</p>
                       <p className="text-[10px] text-[var(--psa-faint)] tabular-nums">
                         {next ? `${t('dentry.nextDue')}: ${fmtDate(next.dueDate)}` : t('dentry.noSchedule')}
                       </p>
@@ -555,7 +555,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
                     <Btn size="sm" variant="ghost" onClick={() => openEdit(e)} aria-label={t('c.edit')}>
                       <Pencil size={15} />
                     </Btn>
-                    <Btn size="sm" variant="ghost" onClick={() => setDeleting(e)} aria-label={t('c.delete')} className="hover:!text-[#DC2626]">
+                    <Btn size="sm" variant="ghost" onClick={() => setDeleting(e)} aria-label={t('c.delete')} className="hover:!text-[#F04458]">
                       <Trash2 size={15} />
                     </Btn>
                   </div>
@@ -611,7 +611,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
           <div className="rounded-xl border border-[var(--psa-border)] p-3.5">
             <div className="flex items-center justify-between gap-2 mb-1">
               <span className="text-xs font-semibold text-[var(--psa-sub)]">{t('dentry.schedule')}</span>
-              <span className={`text-[11px] font-semibold tabular-nums ${scheduleDiff < 0 ? 'text-[#DC2626]' : 'text-[var(--psa-muted)]'}`}>
+              <span className={`text-[11px] font-semibold tabular-nums ${scheduleDiff < 0 ? 'text-[#F04458]' : 'text-[var(--psa-muted)]'}`}>
                 {scheduleDiff > 0.009
                   ? taf('dentry.unassigned', lang, { amount: fmtMoney(scheduleDiff) })
                   : scheduleDiff < -0.009
@@ -645,7 +645,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
                   <button
                     type="button"
                     onClick={() => setForm(p => p && { ...p, schedule: p.schedule.filter(x => x.key !== r.key) })}
-                    className="w-8 h-9 shrink-0 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-soft-red)] hover:text-[#DC2626] transition-colors"
+                    className="w-8 h-9 shrink-0 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-soft-red)] hover:text-[#F04458] transition-colors"
                     aria-label={t('c.delete')}
                   >
                     <Trash2 size={14} />
@@ -699,7 +699,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
           <div className="space-y-3.5">
             <p className="text-sm text-[var(--psa-sub)]">
               {payModal.entry.customerName} · {payModal.entry.productName} —{' '}
-              <b className="text-[#DC2626]">{fmtMoney(dueEntryOutstanding(payModal.entry))}</b>
+              <b className="text-[#F04458]">{fmtMoney(dueEntryOutstanding(payModal.entry))}</b>
             </p>
             {!payModal.partial ? (
               <p className="text-xs text-[var(--psa-muted)] bg-[var(--psa-soft-green)] rounded-lg p-3">
@@ -792,22 +792,22 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
                 <div className="rounded-lg bg-[var(--psa-soft-red)] p-2.5">
                   <p className="text-[10px] font-semibold text-[var(--psa-muted)]">{t('dentry.outstanding')}</p>
                   {/* v2.35.0 audit: value was swapped with the TOTAL card below */}
-                  <p className="text-sm font-bold text-[#DC2626] tabular-nums">{fmtMoney(outstanding)}</p>
+                  <p className="text-sm font-bold text-[#F04458] tabular-nums">{fmtMoney(outstanding)}</p>
                 </div>
                 <div className="rounded-lg bg-[var(--psa-soft-green)] p-2.5">
                   <p className="text-[10px] font-semibold text-[var(--psa-muted)]">{t('dentry.collectedOf')}</p>
-                  <p className="text-sm font-bold text-[#16A34A] tabular-nums">{fmtMoney(detail.paidAmount || 0)}</p>
+                  <p className="text-sm font-bold text-[#10B981] tabular-nums">{fmtMoney(detail.paidAmount || 0)}</p>
                 </div>
                 <div className="rounded-lg bg-[var(--psa-soft-amber)] p-2.5">
                   <p className="text-[10px] font-semibold text-[var(--psa-muted)]">{t('bills.total')}</p>
                   {/* v2.35.0 audit: value was swapped with the OUTSTANDING card above */}
-                  <p className="text-sm font-bold text-[#D97706] tabular-nums">{fmtMoney(detail.amount)}</p>
+                  <p className="text-sm font-bold text-[#FF9B35] tabular-nums">{fmtMoney(detail.amount)}</p>
                 </div>
               </div>
 
               <div>
                 <div className="h-2 rounded-full bg-[var(--psa-hover)] overflow-hidden">
-                  <div className="h-full rounded-full bg-[#16A34A] transition-all" style={{ width: `${pct}%` }} />
+                  <div className="h-full rounded-full bg-[#10B981] transition-all" style={{ width: `${pct}%` }} />
                 </div>
                 <p className="text-[11px] text-[var(--psa-faint)] mt-1 tabular-nums">{pct}% {t('dentry.collectedOf')}</p>
               </div>
@@ -827,7 +827,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
                       const part = !done && (it.paidAmount || 0) > EPS;
                       return (
                         <div key={it.id} className={`flex items-center gap-2 rounded-lg px-3 py-2 border ${done ? 'bg-[var(--psa-soft-green)] border-transparent' : isItemOverdue(it) ? 'bg-[var(--psa-soft-red)] border-transparent' : 'bg-[var(--psa-hover)] border-[var(--psa-border)]'}`}>
-                          <span className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${done ? 'bg-[#16A34A] text-white' : 'border border-[var(--psa-border)] text-[var(--psa-faint)]'}`}>
+                          <span className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${done ? 'bg-[#10B981] text-white' : 'border border-[var(--psa-border)] text-[var(--psa-faint)]'}`}>
                             {done && <Check size={12} />}
                           </span>
                           <div className="min-w-0 grow">
@@ -876,7 +876,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
       >
         {deleting && (
           <p className="text-sm text-[var(--psa-sub)] flex items-start gap-2">
-            <CircleAlert size={16} className="text-[#DC2626] shrink-0 mt-0.5" />
+            <CircleAlert size={16} className="text-[#F04458] shrink-0 mt-0.5" />
             {t('dentry.deleteConfirm')}
           </p>
         )}

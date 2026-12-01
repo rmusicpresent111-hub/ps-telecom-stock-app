@@ -153,7 +153,7 @@ export default function AdminExtraIncome() {
           </Btn>
         }
       />
-      <p className="text-[12px] font-semibold text-[#16A34A] -mt-1.5 mb-3 inline-flex items-center gap-1.5">
+      <p className="text-[12px] font-semibold text-[#10B981] -mt-1.5 mb-3 inline-flex items-center gap-1.5">
         <TrendingUp size={14} /> {t('ei.subtitle')}
       </p>
 
@@ -167,7 +167,7 @@ export default function AdminExtraIncome() {
       <AdminCard
         title={
           <span className="inline-flex items-center gap-2">
-            <LineChartIcon size={16} className="text-[#16A34A]" /> {t('ei.growth')}
+            <LineChartIcon size={16} className="text-[#10B981]" /> {t('ei.growth')}
           </span>
         }
         action={<PeriodToggle value={period} onChange={setPeriod} labels={{ d7: t('cash.growth7'), d30: t('cash.growth30'), all: t('cash.growthAll') }} />}
@@ -179,8 +179,8 @@ export default function AdminExtraIncome() {
           <DailyTallyChart
             data={chartData}
             period={period}
-            barFill={() => '#16A34A'}
-            lineColor="#D97706"
+            barFill={() => '#10B981'}
+            lineColor="#FF9B35"
             formatBar={(v) => '+ ' + fmtMoney(Math.abs(v))}
             barSeriesName={() => t('ei.legendDay')}
             legend={{ red: t('ei.legendDay'), line: t('exp.legendTotal') }}
@@ -210,7 +210,7 @@ export default function AdminExtraIncome() {
                 onClick={() => setTab(v)}
                 className={`h-9 rounded-lg text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
                   tab === v
-                    ? 'bg-[#16A34A] text-white shadow-sm'
+                    ? 'bg-[#10B981] text-white shadow-sm'
                     : 'text-[var(--psa-sub)] hover:bg-[var(--psa-hover2)]'
                 }`}
               >
@@ -231,7 +231,7 @@ export default function AdminExtraIncome() {
                   <div key={r.p.date} className="flex items-center gap-3 py-2.5">
                     <span
                       aria-hidden
-                      className="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center bg-[var(--psa-soft-green)] text-[#16A34A]"
+                      className="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center bg-[var(--psa-soft-green)] text-[#10B981]"
                     >
                       <TrendingUp size={17} />
                     </span>
@@ -242,7 +242,7 @@ export default function AdminExtraIncome() {
                       )}
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-sm font-bold tabular-nums text-[#16A34A]">+ {fmtMoney(r.p.net)}</p>
+                      <p className="text-sm font-bold tabular-nums text-[#10B981]">+ {fmtMoney(r.p.net)}</p>
                       <Badge tone="amber">
                         {t('exp.dayEndTotal')} {fmtMoney(r.p.endBalance)}
                       </Badge>
@@ -294,12 +294,12 @@ export default function AdminExtraIncome() {
                       <Badge tone="green">{e.sourceName || '—'}</Badge>
                     </Td>
                     <Td className="text-[var(--psa-sub)] max-w-60 truncate">{e.note || '—'}</Td>
-                    <Td className="text-right tabular-nums font-semibold text-[#16A34A]">+ {fmtMoney(e.amount)}</Td>
+                    <Td className="text-right tabular-nums font-semibold text-[#10B981]">+ {fmtMoney(e.amount)}</Td>
                     <Td>
                       <div className="flex items-center justify-end">
                         <button
                           onClick={() => setDeleting(e)}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)]"
                           title={t('c.delete')}
                         >
                           <Trash2 size={14} />
@@ -380,7 +380,7 @@ export default function AdminExtraIncome() {
           {t('ei.deleteAsk')}
         </p>
         <p className="text-sm text-[var(--psa-ink)] mt-2">
-          {fmtDate(deleting?.date)} — <b>{deleting?.sourceName}</b> — <b className="text-[#16A34A]">+ {fmtMoney(deleting?.amount || 0)}</b>
+          {fmtDate(deleting?.date)} — <b>{deleting?.sourceName}</b> — <b className="text-[#10B981]">+ {fmtMoney(deleting?.amount || 0)}</b>
         </p>
       </Modal>
     </div>

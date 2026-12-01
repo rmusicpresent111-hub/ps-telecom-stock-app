@@ -150,12 +150,12 @@ export default function AdminInvest() {
                     <Td>
                       <Badge tone="orange">{i.purpose || '—'}</Badge>
                     </Td>
-                    <Td className="text-right tabular-nums font-semibold text-[#16A34A]">+ {fmtMoney(i.amount)}</Td>
+                    <Td className="text-right tabular-nums font-semibold text-[#10B981]">+ {fmtMoney(i.amount)}</Td>
                     <Td>
                       <div className="flex items-center justify-end gap-1">
                         <button
                           onClick={() => setDeleting(i)}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)]"
                           title={t('c.delete')}
                         >
                           <Trash2 size={14} />

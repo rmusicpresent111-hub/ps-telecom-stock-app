@@ -843,8 +843,8 @@ export default function AdminReports() {
             onClick={() => setTab(key)}
             className={`inline-flex shrink-0 items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
               tab === key
-                ? 'bg-[var(--psa-soft-orange)] border-[#FA6E41] text-[#E8552C]'
-                : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#FA6E41]/50'
+                ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
             }`}
           >
             <Icon size={14} /> {t(labelKey)}
@@ -866,8 +866,8 @@ export default function AdminReports() {
                       onClick={() => setPeriod(p)}
                       className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                         period === p
-                          ? 'bg-[var(--psa-soft-orange)] border-[#FA6E41] text-[#E8552C]'
-                          : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#FA6E41]/50'
+                          ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                          : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
                       }`}
                     >
                       {t(p === 'today' ? 'rep.today' : p === 'week' ? 'rep.week' : p === 'month' ? 'rep.month' : 'rep.custom')}
@@ -959,7 +959,7 @@ export default function AdminReports() {
                       </div>
                       <div className="h-2 rounded-full bg-[var(--psa-soft-slate)] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-[#FA6E41]"
+                          className="h-full rounded-full bg-[#258BFF]"
                           style={{ width: `${Math.max(4, (p.revenue / salesStats.maxRevenue) * 100)}%` }}
                         />
                       </div>
@@ -1003,7 +1003,7 @@ export default function AdminReports() {
                       <Td className="text-right tabular-nums">{r.products}</Td>
                       <Td className="text-right tabular-nums">{r.stockQty}</Td>
                       <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(r.buyValue)}</Td>
-                      <Td className="text-right tabular-nums font-semibold text-[#16A34A]">{fmtMoney(r.saleValue)}</Td>
+                      <Td className="text-right tabular-nums font-semibold text-[#10B981]">{fmtMoney(r.saleValue)}</Td>
                     </tr>
                   ))}
                 </tbody>
@@ -1039,7 +1039,7 @@ export default function AdminReports() {
                       <Td className="font-semibold text-[var(--psa-sub)]">{r.name}</Td>
                       <Td className="text-right tabular-nums">{r.stockQty}</Td>
                       <Td className="text-right tabular-nums text-[var(--psa-muted)]">{r.inQty}</Td>
-                      <Td className="text-right tabular-nums font-semibold text-[#E8552C]">{r.soldQty}</Td>
+                      <Td className="text-right tabular-nums font-semibold text-[#1769FF]">{r.soldQty}</Td>
                     </tr>
                   ))}
                 </tbody>
@@ -1082,10 +1082,10 @@ export default function AdminReports() {
                           <Td className="text-right tabular-nums">{r.soldQty}</Td>
                           <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(r.revenue)}</Td>
                           <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(r.cost)}</Td>
-                          <Td className={`text-right tabular-nums font-semibold ${r.profit >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+                          <Td className={`text-right tabular-nums font-semibold ${r.profit >= 0 ? 'text-[#10B981]' : 'text-[#F04458]'}`}>
                             {fmtMoney(r.profit)}
                           </Td>
-                          <Td className={`text-right tabular-nums ${margin >= 0 ? 'text-[var(--psa-muted)]' : 'text-[#DC2626]'}`}>
+                          <Td className={`text-right tabular-nums ${margin >= 0 ? 'text-[var(--psa-muted)]' : 'text-[#F04458]'}`}>
                             {margin.toFixed(1)}%
                           </Td>
                         </tr>
@@ -1185,7 +1185,7 @@ export default function AdminReports() {
                             <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
                             <Td className="font-semibold text-[var(--psa-sub)]">{r.name}</Td>
                             <Td className="text-right tabular-nums">{r.products}</Td>
-                            <Td className={`text-right tabular-nums font-bold ${r.out > 0 ? 'text-[#DC2626]' : 'text-[var(--psa-faint)]'}`}>
+                            <Td className={`text-right tabular-nums font-bold ${r.out > 0 ? 'text-[#F04458]' : 'text-[var(--psa-faint)]'}`}>
                               {r.out}
                             </Td>
                             <Td className={`text-right tabular-nums font-bold ${r.low > 0 ? 'text-[#B45309]' : 'text-[var(--psa-faint)]'}`}>
@@ -1202,7 +1202,7 @@ export default function AdminReports() {
                                   e.stopPropagation(); // a row click expands — the PDF button must not
                                   downloadCategoryPdf(r.name);
                                 }}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--psa-border)] bg-[var(--psa-card)] text-[var(--psa-sub)] transition-colors hover:border-[#FA6E41]/60 hover:bg-[var(--psa-hover)] hover:text-[#E8552C] disabled:pointer-events-none disabled:opacity-50"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--psa-border)] bg-[var(--psa-card)] text-[var(--psa-sub)] transition-colors hover:border-[#258BFF]/60 hover:bg-[var(--psa-hover)] hover:text-[#1769FF] disabled:pointer-events-none disabled:opacity-50"
                               >
                                 {catPdfBusy === r.name ? <Loader2 size={14} className="animate-spin" /> : <FileDown size={14} />}
                               </button>
@@ -1230,7 +1230,7 @@ export default function AdminReports() {
                                         return (
                                           <tr key={p.id} className="border-b border-[var(--psa-line)] last:border-0">
                                             <td className="px-3 py-2 text-sm font-medium text-[var(--psa-sub)]">{p.name}</td>
-                                            <td className={`px-3 py-2 text-sm text-right tabular-nums font-bold ${o ? 'text-[#DC2626]' : 'text-[#B45309]'}`}>
+                                            <td className={`px-3 py-2 text-sm text-right tabular-nums font-bold ${o ? 'text-[#F04458]' : 'text-[#B45309]'}`}>
                                               {p.quantity || 0}
                                             </td>
                                             <td className="px-3 py-2 text-sm text-right tabular-nums text-[var(--psa-muted)]">
@@ -1257,7 +1257,7 @@ export default function AdminReports() {
                       <Td />
                       <Td className="font-bold text-[var(--psa-sub)]">{t('bills.grandTotal')}</Td>
                       <Td className="text-right tabular-nums font-bold">{products.length}</Td>
-                      <Td className="text-right tabular-nums font-bold text-[#DC2626]">{lowTotals.out}</Td>
+                      <Td className="text-right tabular-nums font-bold text-[#F04458]">{lowTotals.out}</Td>
                       <Td className="text-right tabular-nums font-bold text-[#B45309]">{lowTotals.low}</Td>
                       <Td className="text-right tabular-nums font-bold">{lowTotals.restock}</Td>
                       <Td />
@@ -1305,7 +1305,7 @@ export default function AdminReports() {
                           <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
                           <Td className="font-semibold text-[var(--psa-sub)]">{p.name}</Td>
                           <Td className="text-[var(--psa-muted)]">{prodCat.get(p.id) || '—'}</Td>
-                          <Td className={`text-right tabular-nums font-bold ${out ? 'text-[#DC2626]' : 'text-[#B45309]'}`}>
+                          <Td className={`text-right tabular-nums font-bold ${out ? 'text-[#F04458]' : 'text-[#B45309]'}`}>
                             {p.quantity || 0}
                           </Td>
                           <Td className="text-right tabular-nums text-[var(--psa-muted)]">{p.lowStockThreshold ?? 0}</Td>
@@ -1395,7 +1395,7 @@ export default function AdminReports() {
                           <span className="text-[var(--psa-muted)] tabular-nums shrink-0">{fmtMoney(v)}</span>
                         </div>
                         <div className="h-2 rounded-full bg-[var(--psa-soft-slate)] overflow-hidden">
-                          <div className="h-full rounded-full bg-[#DC2626]" style={{ width: `${Math.max(4, (v / max) * 100)}%` }} />
+                          <div className="h-full rounded-full bg-[#F04458]" style={{ width: `${Math.max(4, (v / max) * 100)}%` }} />
                         </div>
                       </div>
                     ))}
@@ -1427,7 +1427,7 @@ export default function AdminReports() {
                             <Badge tone="orange">{e.category || '—'}</Badge>
                           </Td>
                           <Td className="text-[var(--psa-sub)] max-w-60 truncate">{e.description || '—'}</Td>
-                          <Td className="text-right tabular-nums font-semibold text-[#DC2626]">− {fmtMoney(e.amount)}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#F04458]">− {fmtMoney(e.amount)}</Td>
                         </tr>
                       ))}
                     </tbody>
@@ -1474,7 +1474,7 @@ export default function AdminReports() {
                           <Badge tone="slate">{t(`staff.kind.${p.kind}`)}</Badge>
                         </Td>
                         <Td className="text-[var(--psa-muted)] max-w-60 truncate">{p.note || '—'}</Td>
-                        <Td className="text-right tabular-nums font-semibold text-[#DC2626]">− {fmtMoney(p.amount)}</Td>
+                        <Td className="text-right tabular-nums font-semibold text-[#F04458]">− {fmtMoney(p.amount)}</Td>
                       </tr>
                     ))}
                   </tbody>

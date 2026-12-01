@@ -448,7 +448,7 @@ export default function SellCartModal({
     <button
       type="button"
       onClick={() => setStep('cart')}
-      className="w-full flex items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-[#FA6E41] to-[#E8552C] px-4 py-3 text-left text-white shadow-[0_4px_12px_rgba(250,110,65,0.35)] transition-transform hover:scale-[1.01] active:scale-[0.99]"
+      className="w-full flex items-center justify-between gap-3 rounded-xl bg-gradient-to-r from-[#258BFF] to-[#1769FF] px-4 py-3 text-left text-white shadow-[0_4px_12px_rgba(37,139,255,0.35)] transition-transform hover:scale-[1.01] active:scale-[0.99]"
     >
       <span className="flex items-center gap-2.5 min-w-0">
         <ShoppingCart size={18} className="shrink-0" />
@@ -470,7 +470,7 @@ export default function SellCartModal({
         open={open}
         onClose={close}
         title={
-          <span className="flex items-center gap-2 text-[#16A34A]">
+          <span className="flex items-center gap-2 text-[#10B981]">
             <CheckCircle2 size={18} /> {t('qsell.done')}
           </span>
         }
@@ -490,12 +490,12 @@ export default function SellCartModal({
       >
         <div className="text-center py-2">
           <div className="mx-auto w-14 h-14 rounded-full bg-[var(--psa-soft-green)] flex items-center justify-center mb-3">
-            <CheckCircle2 size={28} className="text-[#16A34A]" />
+            <CheckCircle2 size={28} className="text-[#10B981]" />
           </div>
           <p className="text-lg font-bold text-[var(--psa-ink)]">
             {b.items.length} {t('cart.items')}
           </p>
-          <p className="text-2xl font-black text-[#E8552C] tabular-nums mt-1">{fmtMoney(b.total)}</p>
+          <p className="text-2xl font-black text-[#1769FF] tabular-nums mt-1">{fmtMoney(b.total)}</p>
           <div className="flex items-center justify-center gap-2 mt-2 flex-wrap">
             <Badge tone="slate">
               {t('bills.billNo')}: {b.billNumber}
@@ -510,7 +510,7 @@ export default function SellCartModal({
                 <span className="min-w-0">
                   <span className="block text-[13px] font-semibold text-[var(--psa-ink)] truncate">{it.name}</span>
                   {it.categoryName && (
-                    <span className="block text-[10px] font-semibold text-[#E8552C]">
+                    <span className="block text-[10px] font-semibold text-[#1769FF]">
                       <FolderOpen size={9} className="inline -mt-0.5 mr-1" />
                       {it.categoryName}
                     </span>
@@ -542,7 +542,7 @@ export default function SellCartModal({
         onClose={close}
         title={
           <span className="flex items-center gap-2">
-            <ShoppingCart size={17} className="text-[#FA6E41]" /> {t('qsell.saleDetails')}
+            <ShoppingCart size={17} className="text-[#258BFF]" /> {t('qsell.saleDetails')}
           </span>
         }
         footer={
@@ -571,7 +571,7 @@ export default function SellCartModal({
               <p className="text-sm font-bold text-[var(--psa-ink)] truncate">{editProduct.name}</p>
               <p className="text-[11px] text-[var(--psa-muted)]">
                 {editProduct.categoryId && catNameOf(editProduct.categoryId) && (
-                  <span className="font-semibold text-[#E8552C] mr-2">{catNameOf(editProduct.categoryId)}</span>
+                  <span className="font-semibold text-[#1769FF] mr-2">{catNameOf(editProduct.categoryId)}</span>
                 )}
                 {t('qsell.stockLeft')}: <b className="text-[var(--psa-ink)]">{editProduct.quantity}</b>
               </p>
@@ -637,7 +637,7 @@ export default function SellCartModal({
                       }`}
                     >
                       <span className="font-mono text-[13px] text-[var(--psa-ink)] truncate">{sn}</span>
-                      {picked ? <Check size={14} className="text-[#E8552C] shrink-0" /> : takenElsewhere ? <Hash size={12} className="text-[var(--psa-faint)] shrink-0" /> : null}
+                      {picked ? <Check size={14} className="text-[#1769FF] shrink-0" /> : takenElsewhere ? <Hash size={12} className="text-[var(--psa-faint)] shrink-0" /> : null}
                     </button>
                   );
                 })}
@@ -650,7 +650,7 @@ export default function SellCartModal({
             <span className="text-sm font-semibold text-[var(--psa-muted)]">
               {editQtyNum} × {fmtMoney(editRateNum)}
             </span>
-            <span className="text-xl font-black text-[#E8552C] tabular-nums">{fmtMoney(editTotal)}</span>
+            <span className="text-xl font-black text-[#1769FF] tabular-nums">{fmtMoney(editTotal)}</span>
           </div>
         </div>
       </Modal>
@@ -667,7 +667,7 @@ export default function SellCartModal({
         onClose={close}
         title={
           <span className="flex items-center gap-2">
-            <ShoppingCart size={17} className="text-[#FA6E41]" /> {t('cart.title')}
+            <ShoppingCart size={17} className="text-[#258BFF]" /> {t('cart.title')}
             <Badge tone="orange">{cart.length}</Badge>
           </span>
         }
@@ -712,7 +712,7 @@ export default function SellCartModal({
                     <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
                       {l.categoryName && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-[var(--psa-hover)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--psa-muted)]">
-                          <FolderOpen size={9} className="text-[#E8552C]" /> {l.categoryName}
+                          <FolderOpen size={9} className="text-[#1769FF]" /> {l.categoryName}
                         </span>
                       )}
                       <span className="text-[11px] text-[var(--psa-muted)] tabular-nums">
@@ -723,7 +723,7 @@ export default function SellCartModal({
                       <div className="mt-1 flex items-center gap-1 flex-wrap">
                         {l.serials.map((sn) => (
                           <span key={sn} className="inline-flex items-center gap-1 rounded-md bg-[var(--psa-hover)] border border-[var(--psa-border)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--psa-ink)]">
-                            <Hash size={9} className="text-[#E8552C]" /> {sn}
+                            <Hash size={9} className="text-[#1769FF]" /> {sn}
                           </span>
                         ))}
                       </div>
@@ -737,7 +737,7 @@ export default function SellCartModal({
                         onClick={() => openForLine(idx)}
                         title={t('cart.edit')}
                         aria-label={t('cart.edit')}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#E8552C] transition-colors"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--psa-muted)] hover:bg-[var(--psa-hover2)] hover:text-[#1769FF] transition-colors"
                       >
                         <Pencil size={13} />
                       </button>
@@ -746,7 +746,7 @@ export default function SellCartModal({
                         onClick={() => removeLine(idx)}
                         title={t('cart.remove')}
                         aria-label={t('cart.remove')}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#DC2626] hover:bg-[var(--psa-soft-red)] transition-colors"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-[#F04458] hover:bg-[var(--psa-soft-red)] transition-colors"
                       >
                         <Trash2 size={13} />
                       </button>
@@ -776,13 +776,13 @@ export default function SellCartModal({
               )}
               <div className="flex items-center justify-between border-t border-[var(--psa-border)] pt-2">
                 <span className="text-sm font-bold text-[var(--psa-ink)]">{t('bills.grandTotal')}</span>
-                <span className="text-xl font-black text-[#E8552C] tabular-nums">{fmtMoney(grand)}</span>
+                <span className="text-xl font-black text-[#1769FF] tabular-nums">{fmtMoney(grand)}</span>
               </div>
             </div>
 
             {/* the cart is NOT a sale yet — stock & history move only on Complete Sale */}
             <p className="flex items-start gap-1.5 rounded-lg bg-[var(--psa-hover)] px-3 py-2 text-[11px] leading-snug text-[var(--psa-muted)]">
-              <AlertTriangle size={12} className="mt-0.5 shrink-0 text-[#E8552C]" />
+              <AlertTriangle size={12} className="mt-0.5 shrink-0 text-[#1769FF]" />
               {t('cart.pendingNote')}
             </p>
 
@@ -790,7 +790,7 @@ export default function SellCartModal({
               <button
                 type="button"
                 onClick={() => setConfirmClear(true)}
-                className="w-full flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold text-[#DC2626] hover:bg-[var(--psa-soft-red)] transition-colors"
+                className="w-full flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold text-[#F04458] hover:bg-[var(--psa-soft-red)] transition-colors"
               >
                 <Trash2 size={12} /> {t('cart.clear')}
               </button>
@@ -811,7 +811,7 @@ export default function SellCartModal({
         onClose={close}
         title={
           <span className="flex items-center gap-2">
-            <ShoppingCart size={17} className="text-[#FA6E41]" /> {t('cart.checkout')}
+            <ShoppingCart size={17} className="text-[#258BFF]" /> {t('cart.checkout')}
           </span>
         }
         footer={
@@ -834,12 +834,12 @@ export default function SellCartModal({
             className="w-full flex items-center justify-between gap-3 rounded-xl bg-[var(--psa-soft-orange)] px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--psa-hover)]"
           >
             <span className="flex items-center gap-2 min-w-0">
-              <ShoppingCart size={14} className="text-[#E8552C] shrink-0" />
+              <ShoppingCart size={14} className="text-[#1769FF] shrink-0" />
               <span className="text-sm font-semibold text-[var(--psa-ink)] truncate">
                 {cart.length} {t('cart.items')} · {cartQty} pcs
               </span>
             </span>
-            <span className="text-base font-black text-[#E8552C] tabular-nums shrink-0">{fmtMoney(grand)}</span>
+            <span className="text-base font-black text-[#1769FF] tabular-nums shrink-0">{fmtMoney(grand)}</span>
           </button>
 
           <div className="grid grid-cols-2 gap-3">
@@ -854,8 +854,8 @@ export default function SellCartModal({
           {/* v2.37.0 — the Due Book, visible WHILE billing: matches the typed
               mobile (exact digits) or name and lists every open due */}
           {pastDues.length > 0 && (
-            <div className="rounded-xl border border-[#DC2626]/25 bg-[var(--psa-soft-red)] px-3.5 py-3 space-y-1.5" data-testid="cart-past-due">
-              <p className="flex items-center justify-between gap-2 text-xs font-bold text-[#DC2626]">
+            <div className="rounded-xl border border-[#F04458]/25 bg-[var(--psa-soft-red)] px-3.5 py-3 space-y-1.5" data-testid="cart-past-due">
+              <p className="flex items-center justify-between gap-2 text-xs font-bold text-[#F04458]">
                 <span className="truncate">{t('cart.pastDue')}</span>
                 <span className="tabular-nums shrink-0">{fmtMoney(pastDueTotal)}</span>
               </p>
@@ -893,8 +893,8 @@ export default function SellCartModal({
                   }}
                   className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                     method === m
-                      ? 'bg-[var(--psa-soft-orange)] border-[#FA6E41] text-[#E8552C]'
-                      : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#FA6E41]/50'
+                      ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                      : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
                   }`}
                 >
                   {m === 'cash' ? t('c.cash') : m === 'card' ? t('c.card') : m === 'upi' ? 'UPI' : t('c.due')}
@@ -937,12 +937,12 @@ export default function SellCartModal({
             )}
             <div className="flex items-center justify-between border-t border-[var(--psa-border)] pt-2">
               <span className="text-sm font-bold text-[var(--psa-ink)]">{t('bills.grandTotal')}</span>
-              <span className="text-xl font-black text-[#E8552C] tabular-nums">{fmtMoney(grand)}</span>
+              <span className="text-xl font-black text-[#1769FF] tabular-nums">{fmtMoney(grand)}</span>
             </div>
             {duePreview > 0 && (
               <div className="flex items-center justify-between pt-0.5" data-testid="cart-due-remain">
-                <span className="text-[12px] font-semibold text-[#DC2626]">{t('cart.dueRemain')}</span>
-                <span className="text-sm font-bold text-[#DC2626] tabular-nums">{fmtMoney(duePreview)}</span>
+                <span className="text-[12px] font-semibold text-[#F04458]">{t('cart.dueRemain')}</span>
+                <span className="text-sm font-bold text-[#F04458] tabular-nums">{fmtMoney(duePreview)}</span>
               </div>
             )}
             {gstOn && breakup && cartSubtotal > 0 && (
@@ -963,7 +963,7 @@ export default function SellCartModal({
 
           {/* the cart is NOT a sale yet — stock & history move only on Complete Sale */}
           <p className="flex items-start gap-1.5 rounded-lg bg-[var(--psa-hover)] px-3 py-2 text-[11px] leading-snug text-[var(--psa-muted)]">
-            <AlertTriangle size={12} className="mt-0.5 shrink-0 text-[#E8552C]" />
+            <AlertTriangle size={12} className="mt-0.5 shrink-0 text-[#1769FF]" />
             {t('cart.pendingNote')}
           </p>
         </div>
@@ -980,7 +980,7 @@ export default function SellCartModal({
       onClose={close}
       title={
         <span className="flex items-center gap-2">
-          <ShoppingCart size={17} className="text-[#FA6E41]" /> {t('shell.newSale')}
+          <ShoppingCart size={17} className="text-[#258BFF]" /> {t('shell.newSale')}
         </span>
       }
       footer={cartBar || <Btn variant="outline" onClick={close}>{t('c.close')}</Btn>}
@@ -1018,7 +1018,7 @@ export default function SellCartModal({
                 >
                   <span className="min-w-0 flex items-center gap-2.5">
                     <span className="shrink-0 w-8 h-8 rounded-lg bg-[var(--psa-soft-orange)] flex items-center justify-center">
-                      <FolderOpen size={15} className="text-[#E8552C]" />
+                      <FolderOpen size={15} className="text-[#1769FF]" />
                     </span>
                     <span className="block text-sm font-semibold text-[var(--psa-ink)] truncate">{c.name}</span>
                   </span>
@@ -1039,10 +1039,10 @@ export default function SellCartModal({
             }}
             className="w-full flex items-center gap-2 rounded-xl bg-[var(--psa-soft-orange)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--psa-hover)]"
           >
-            <ArrowLeft size={14} className="text-[#E8552C] shrink-0" />
-            <FolderOpen size={14} className="text-[#E8552C] shrink-0" />
+            <ArrowLeft size={14} className="text-[#1769FF] shrink-0" />
+            <FolderOpen size={14} className="text-[#1769FF] shrink-0" />
             <span className="text-sm font-semibold text-[var(--psa-ink)] truncate flex-1">{activeCat.name}</span>
-            <span className="text-[11px] font-semibold text-[#E8552C] shrink-0">{t('qsell.changeCategory')}</span>
+            <span className="text-[11px] font-semibold text-[#1769FF] shrink-0">{t('qsell.changeCategory')}</span>
           </button>
 
           <Field label={t('qsell.pickProduct')}>
@@ -1076,7 +1076,7 @@ export default function SellCartModal({
                       <span className="block text-sm font-semibold text-[var(--psa-ink)] truncate">{p.name}</span>
                       <span className="block text-[11px] text-[var(--psa-faint)]">
                         {out ? (
-                          <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
+                          <span className="inline-flex items-center gap-1 text-[#F04458] font-semibold">
                             <AlertTriangle size={11} /> {t('qsell.outOfStock')}
                           </span>
                         ) : (
@@ -1084,12 +1084,12 @@ export default function SellCartModal({
                         )}
                       </span>
                       {pSerials.length > 0 && !out && (
-                        <span className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#E8552C]">
+                        <span className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#1769FF]">
                           <Hash size={11} /> S/N: {pSerials.length}
                         </span>
                       )}
                       {inCart && (
-                        <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-[var(--psa-soft-green)] px-1.5 py-0.5 text-[10px] font-bold text-[#16A34A]">
+                        <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-[var(--psa-soft-green)] px-1.5 py-0.5 text-[10px] font-bold text-[#10B981]">
                           <ShoppingCart size={9} /> {t('cart.inCart')} {inCart.quantity} · {t('cart.remaining')} {Math.max(0, p.quantity - inCart.quantity)}
                         </span>
                       )}

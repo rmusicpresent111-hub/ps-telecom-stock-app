@@ -165,7 +165,7 @@ function ImageSlot({
           )}
           {busy && (
             <span className="absolute inset-0 bg-white/70 flex items-center justify-center">
-              <Loader2 size={18} className="animate-spin text-[#FA6E41]" />
+              <Loader2 size={18} className="animate-spin text-[#258BFF]" />
             </span>
           )}
         </div>
@@ -177,7 +177,7 @@ function ImageSlot({
                 onPick();
                 inputRef.current?.click();
               }}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer bg-[var(--psa-soft-orange)] text-[#E8552C] hover:bg-[var(--psa-soft-orange-h)] transition-colors"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer bg-[var(--psa-soft-orange)] text-[#1769FF] hover:bg-[var(--psa-soft-orange-h)] transition-colors"
             >
               <Upload size={13} /> {value ? t('bset.change') : t('bset.upload')}
             </button>
@@ -400,7 +400,7 @@ export default function AdminBillSettings() {
         <AdminCard
           title={
             <span className="flex items-center gap-2">
-              <Store size={16} className="text-[#FA6E41]" /> {t('bset.shopInfo')}
+              <Store size={16} className="text-[#258BFF]" /> {t('bset.shopInfo')}
             </span>
           }
         >
@@ -437,7 +437,7 @@ export default function AdminBillSettings() {
         <AdminCard
           title={
             <span className="flex items-center gap-2">
-              <Percent size={16} className="text-[#FA6E41]" /> {t('bset.taxSection')}
+              <Percent size={16} className="text-[#258BFF]" /> {t('bset.taxSection')}
             </span>
           }
         >
@@ -481,8 +481,8 @@ export default function AdminBillSettings() {
                         onClick={() => set('gstMode', m)}
                         className={`px-3 py-2.5 rounded-lg text-xs font-semibold border transition-colors text-left ${
                           normalizeGstMode(form.gstMode) === m
-                            ? 'bg-[var(--psa-soft-orange)] border-[#FA6E41] text-[#E8552C]'
-                            : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#FA6E41]/50'
+                            ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                            : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
                         }`}
                       >
                         {m === 'inclusive' ? t('bset.gstInclusive') : t('bset.gstExclusive')}
@@ -531,7 +531,7 @@ export default function AdminBillSettings() {
         <AdminCard
           title={
             <span className="flex items-center gap-2">
-              <ReceiptText size={16} className="text-[#FA6E41]" /> {t('bset.billPrint')}
+              <ReceiptText size={16} className="text-[#258BFF]" /> {t('bset.billPrint')}
             </span>
           }
         >
@@ -562,7 +562,7 @@ export default function AdminBillSettings() {
         <AdminCard
           title={
             <span className="flex items-center gap-2">
-              <Landmark size={16} className="text-[#FA6E41]" /> {t('bset.bank')}
+              <Landmark size={16} className="text-[#258BFF]" /> {t('bset.bank')}
             </span>
           }
         >
@@ -606,7 +606,7 @@ export default function AdminBillSettings() {
         <AdminCard
           title={
             <span className="flex items-center gap-2">
-              <PenLine size={16} className="text-[#FA6E41]" /> {t('bset.signature')}
+              <PenLine size={16} className="text-[#258BFF]" /> {t('bset.signature')}
             </span>
           }
         >
@@ -644,7 +644,7 @@ export default function AdminBillSettings() {
         <AdminCard
           title={
             <span className="flex items-center gap-2">
-              <ScrollText size={16} className="text-[#FA6E41]" /> {t('bset.terms')}
+              <ScrollText size={16} className="text-[#258BFF]" /> {t('bset.terms')}
             </span>
           }
           className="lg:col-span-2"
