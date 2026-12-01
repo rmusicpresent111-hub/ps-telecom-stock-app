@@ -20,6 +20,11 @@ import {
   ShoppingCart,
   PiggyBank,
   Banknote,
+  ArrowLeftRight,
+  ChevronDown,
+  Package,
+  Sparkles,
+  Wrench,
 } from 'lucide-react';
 import {
   ComposedChart,
@@ -335,12 +340,28 @@ export default function AdminDashboard({
  * (dayOfIso — never a UTC slice). The today row therefore always equals the
  * card value on the same tick.
  */
+/** One profit source line of a day (v2.50.0 drill-down). */
+type ProfitSourceItem = {
+  kind: 'sale' | 'service' | 'extra';
+  /** Product name / service purpose / extra-income source. */
+  name: string;
+  /** Units sold (kind === 'sale'). */
+  qty?: number;
+  /** Service direction (kind === 'service'). */
+  income?: boolean;
+  cat?: 'repairing' | 'withdraw-deposit';
+  /** Signed rupee contribution — items sum EXACTLY to the day total. */
+  amount: number;
+};
+
 type ProfitDayRow = {
   date: string;
   saleProfit: number;
   serviceNet: number;
   extra: number;
   total: number;
+  /** v2.50.0 — every profit source of this day. */
+  items: ProfitSourceItem[];
 };
 
 function dayOfIsoLocal(iso: string): string {
@@ -359,12 +380,15 @@ function ProfitDayModal({
 }) {
   const [rows, setRows] = useState<ProfitDayRow[] | null>(null);
   const [failed, setFailed] = useState(false);
+  // v2.50.0 — the date whose profit sources are expanded
+  const [expandedDay, setExpandedDay] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     let alive = true;
     setRows(null);
     setFailed(false);
+    setExpandedDay(null);
     (async () => {
       const svc = await import('@/lib/offline-service');
       const [txns, products, svcTxns, extra] = await Promise.all([
@@ -380,7 +404,7 @@ function ProfitDayModal({
       const rowFor = (day: string): ProfitDayRow => {
         let r = dayMap.get(day);
         if (!r) {
-          r = { date: day, saleProfit: 0, serviceNet: 0, extra: 0, total: 0 };
+          r = { date: day, saleProfit: 0, serviceNet: 0, extra: 0, total: 0, items: [] };
           dayMap.set(day, r);
         }
         return r;
@@ -392,15 +416,39 @@ function ProfitDayModal({
         const cost =
           (tx.quantity || 0) *
           (tx.product?.purchasePrice ?? prodMap.get(tx.productId)?.purchasePrice ?? 0);
-        rowFor(day).saleProfit += (tx.totalAmount || 0) - cost;
+        // v2.50.0 — every sale is also listed as its own drill-down source;
+        // the SAME cost formula feeds both the bucket and the item, so the
+        // source list sums EXACTLY to the day row the user tapped.
+        const profit = (tx.totalAmount || 0) - cost;
+        const row = rowFor(day);
+        row.saleProfit += profit;
+        row.items.push({
+          kind: 'sale',
+          name: prodMap.get(tx.productId)?.name ?? tx.product?.name ?? 'Unknown',
+          qty: tx.quantity || 0,
+          amount: profit,
+        });
       }
       for (const s of svcTxns as ServiceTransaction[]) {
         const day = dayOfIsoLocal(s.date || '');
-        rowFor(day).serviceNet += s.transactionType === 'income' ? (s.amount || 0) : -(s.amount || 0);
+        const income = s.transactionType === 'income';
+        const amount = s.amount || 0;
+        const row = rowFor(day);
+        row.serviceNet += income ? amount : -amount;
+        row.items.push({
+          kind: 'service',
+          name: s.purpose || (s.categoryType === 'repairing' ? 'Repairing' : 'Withdraw/Deposit'),
+          income,
+          cat: s.categoryType,
+          amount: income ? amount : -amount,
+        });
       }
       for (const e of extra as ExtraIncome[]) {
         if (!e || typeof e.date !== 'string') continue;
-        rowFor(dayOfIsoLocal(e.date)).extra += Number(e.amount) || 0;
+        const amount = Number(e.amount) || 0;
+        const row = rowFor(dayOfIsoLocal(e.date));
+        row.extra += amount;
+        row.items.push({ kind: 'extra', name: e.sourceName || e.note || 'Extra Income', amount });
       }
 
       const out = Array.from(dayMap.values()).map((r) => ({
@@ -470,32 +518,103 @@ function ProfitDayModal({
             </div>
           </div>
 
-          {/* day rows */}
+          {/* day rows — v2.50.0: tap any date's profit to expand EVERY source
+              of that day (each sale with qty+profit, each service income /
+              expense with purpose, each extra income with its source). */}
           <div className="divide-y divide-[var(--psa-line)] max-h-96 overflow-y-auto">
-            {rows.map((r) => (
-              <div
-                key={r.date}
-                className={`flex items-center justify-between py-2.5 gap-3 ${r.date === today ? 'bg-[var(--psa-soft-orange)]/40 -mx-2 px-2 rounded-lg' : ''}`}
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[var(--psa-ink)] flex items-center gap-1.5">
-                    {fmtDay(r.date)}
-                    {r.date === today && (
-                      <Badge tone="orange">{t('dash.todayChip')}</Badge>
-                    )}
-                  </p>
-                  <p className="text-[11px] text-[var(--psa-faint)] truncate">
-                    {t('dash.profitSale')}: {fmtMoney(r.saleProfit)} · {t('dash.profitService')}: {fmtMoney(r.serviceNet)} ·{' '}
-                    {t('dash.profitExtra')}: {fmtMoney(r.extra)}
-                  </p>
-                </div>
-                <p
-                  className={`text-sm font-bold tabular-nums shrink-0 ${r.total >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}
+            {rows.map((r) => {
+              const expanded = expandedDay === r.date;
+              return (
+                <div
+                  key={r.date}
+                  className={r.date === today ? 'bg-[var(--psa-soft-orange)]/40 -mx-2 px-2 rounded-lg' : ''}
                 >
-                  {fmtMoney(r.total)}
-                </p>
-              </div>
-            ))}
+                  <button
+                    type="button"
+                    onClick={() => setExpandedDay(expanded ? null : r.date)}
+                    aria-expanded={expanded}
+                    className="w-full flex items-center justify-between py-2.5 gap-3 text-left cursor-pointer rounded-lg hover:bg-[var(--psa-hover2)] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[var(--psa-ink)] flex items-center gap-1.5 flex-wrap">
+                        {fmtDay(r.date)}
+                        {r.date === today && (
+                          <Badge tone="orange">{t('dash.todayChip')}</Badge>
+                        )}
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--psa-soft-slate)] text-[var(--psa-muted)]">
+                          {r.items.length} {t('dash.profitSources')}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-[var(--psa-faint)] truncate">
+                        {t('dash.profitSale')}: {fmtMoney(r.saleProfit)} · {t('dash.profitService')}: {fmtMoney(r.serviceNet)} ·{' '}
+                        {t('dash.profitExtra')}: {fmtMoney(r.extra)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <p
+                        className={`text-sm font-bold tabular-nums ${r.total >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}
+                      >
+                        {fmtMoney(r.total)}
+                      </p>
+                      <ChevronDown
+                        size={15}
+                        className={`text-[var(--psa-muted)] transition-transform ${expanded ? 'rotate-180' : ''}`}
+                      />
+                    </div>
+                  </button>
+
+                  {/* expanded — EVERY profit source of this day */}
+                  {expanded && (
+                    <div className="px-3 pb-3 pt-2 mb-2 space-y-2 rounded-xl bg-[var(--psa-soft-slate)]/50">
+                      {r.items.map((item, i) => (
+                        <div key={`${r.date}-src-${i}`} className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-7 h-7 rounded-lg psa-neu-in-sm bg-[var(--psa-card)] flex items-center justify-center shrink-0">
+                              {item.kind === 'sale' ? (
+                                <Package size={13} className="text-[#16A34A]" />
+                              ) : item.kind === 'service' ? (
+                                item.cat === 'repairing' ? (
+                                  <Wrench size={13} className={item.income ? 'text-[#16A34A]' : 'text-[#D97706]'} />
+                                ) : (
+                                  <ArrowLeftRight size={13} className={item.income ? 'text-[#16A34A]' : 'text-[#D97706]'} />
+                                )
+                              ) : (
+                                <Sparkles size={13} className="text-[#FA6E41]" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-[var(--psa-ink)] truncate">
+                                {item.kind === 'sale' && (item.qty ?? 0) > 1 ? `${item.name} ×${item.qty}` : item.name}
+                              </p>
+                              <p className="text-[10px] text-[var(--psa-faint)]">
+                                {item.kind === 'sale'
+                                  ? t('dash.profitSrcSale')
+                                  : item.kind === 'service'
+                                    ? (item.income ? t('dash.profitSrcSvcIn') : t('dash.profitSrcSvcOut'))
+                                    : t('dash.profitSrcExtra')}
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`text-xs font-bold tabular-nums shrink-0 ${item.amount >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}
+                          >
+                            {item.amount >= 0 ? '+' : '-'}
+                            {fmtMoney(Math.abs(item.amount))}
+                          </span>
+                        </div>
+                      ))}
+                      {/* day total — equals the tapped profit above */}
+                      <div className="flex items-center justify-between pt-2 border-t border-[var(--psa-line)]">
+                        <span className="text-xs font-semibold text-[var(--psa-sub)]">{t('dash.profitDayTotal')}</span>
+                        <span className={`text-xs font-bold tabular-nums ${r.total >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+                          {fmtMoney(r.total)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           {/* grand total */}

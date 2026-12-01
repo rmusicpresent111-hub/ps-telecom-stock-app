@@ -70,6 +70,13 @@ const D: Record<string, Entry> = {
   'dash.profitGrandTotal': { bn: 'সব দিনের মোট লাভ', en: 'All-time total', hi: 'सभी दिन का कुल' },
   'dash.todayChip': { bn: 'আজ', en: 'Today', hi: 'आज' },
   'dash.items': { bn: 'টি বাকি', en: 'dues', hi: 'बाकी' },
+  // v2.50.0 — profit day drill-down (tap a date's profit → every source of that day)
+  'dash.profitSources': { bn: 'টি সোর্স', en: 'sources', hi: 'स्रोत' },
+  'dash.profitSrcSale': { bn: 'প্রোডাক্ট বিক্রি', en: 'Product Sale', hi: 'उत्पाद बिक्री' },
+  'dash.profitSrcSvcIn': { bn: 'সার্ভিস আয়', en: 'Service Income', hi: 'सेवा आय' },
+  'dash.profitSrcSvcOut': { bn: 'সার্ভিস খরচ', en: 'Service Expense', hi: 'सेवा व्यय' },
+  'dash.profitSrcExtra': { bn: 'এক্সট্রা আয়', en: 'Extra Income', hi: 'अतिरिक्त आय' },
+  'dash.profitDayTotal': { bn: 'দিনের মোট প্রফিট', en: "Day's Total Profit", hi: 'दिन का कुल लाभ' },
 
   // ── cash book + others invest (v2.20.0) ─────────────────────
   'nav.cash': { bn: 'ক্যাশ', en: 'Cash', hi: 'कैश' },
