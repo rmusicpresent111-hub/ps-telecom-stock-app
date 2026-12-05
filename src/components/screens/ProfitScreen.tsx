@@ -285,6 +285,13 @@ export default function ProfitScreen() {
     return Array.from(map.values()).sort((a, b) => b.profit - a.profit);
   }, [sellTransactions, productMap]);
 
+  // v2.53.0 — largest single-product profit: the bar scale baseline (bars
+  // stay meaningful even when the period's TOTAL profit is negative).
+  const maxProductProfit = useMemo(
+    () => productProfits.reduce((m, pp) => Math.max(m, Math.abs(pp.profit)), 0),
+    [productProfits]
+  );
+
   // Chart data - daily profit breakdown for the selected period
   const chartData = useMemo(() => {
     const dailyMap = new Map<string, { name: string; profit: number; revenue: number }>();
@@ -316,8 +323,18 @@ export default function ProfitScreen() {
       if (existing) existing.profit += e.amount || 0;
     }
 
+    // v2.53.0 audit fix — net SERVICE income (income − expense) was missing
+    // from the bars while the total card and the day rows include it, so a
+    // day with a service entry showed a bar ≠ its own day total. Fold the
+    // same net into the chart (canonical day-profit definition).
+    for (const s of serviceTransactions) {
+      const existing = dailyMap.get((s.date || '').slice(0, 10));
+      if (!existing) continue;
+      existing.profit += s.transactionType === 'income' ? (s.amount || 0) : -(s.amount || 0);
+    }
+
     return Array.from(dailyMap.values());
-  }, [sellTransactions, dateRange, productMap, extraIncome]);
+  }, [sellTransactions, dateRange, productMap, extraIncome, serviceTransactions]);
 
   // v2.49.0 — Day-wise profit rows: every date in range that earned or lost
   // profit, with ALL of that day's profit sources (each sale, each service
@@ -775,12 +792,15 @@ export default function ProfitScreen() {
                     </div>
                   </div>
 
-                  {/* Profit bar visual */}
+                  {/* Profit bar visual — v2.53.0: scale against the largest
+                      single-product profit so a net-LOSS period (total ≤ 0)
+                      still shows meaningful bars instead of collapsing every
+                      positive product to 0 width. */}
                   <div className="mt-2 h-1.5 rounded-full bg-white/5 overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all"
                       style={{
-                        width: `${Math.min(100, totalProfit > 0 ? Math.abs(pp.profit / totalProfit) * 100 : 0)}%`,
+                        width: `${Math.min(100, maxProductProfit > 0 ? (Math.abs(pp.profit) / maxProductProfit) * 100 : 0)}%`,
                         background: pp.profit >= 0
                           ? 'linear-gradient(90deg, #4ade80, #22c55e)'
                           : 'linear-gradient(90deg, #f87171, #ef4444)',

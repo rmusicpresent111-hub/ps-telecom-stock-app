@@ -454,7 +454,10 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
     const msg = encodeURIComponent(
       `${ta('due.remindMsg', lang)}\n\n${e.customerName} — ${fmtMoney(dueEntryOutstanding(e))} (${e.productName})`
     );
-    window.location.href = `sms:${phone}?body=${msg}`;
+    // v2.53.0 audit — iOS Safari ignores the Android-style `?body=` in sms:
+    // URIs and opens the app with an EMPTY message; iOS wants `&body=`.
+    const ios = /iPad|iPhone|iPod/.test(typeof navigator !== 'undefined' ? navigator.userAgent : '');
+    window.location.href = `sms:${phone}${ios ? '&' : '?'}body=${msg}`;
   };
 
   const statusBadge = (e: DueEntry) => {

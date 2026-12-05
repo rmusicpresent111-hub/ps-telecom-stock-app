@@ -5,6 +5,7 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product, Transaction } from '@/lib/types';
 import { getProductsOffline, createTransactionOffline } from '@/lib/offline-service';
+import { round2 } from '@/lib/gst';
 import { registerBackModal } from '@/lib/modal-back';
 import { playStockOutSound, playSellSound, playStockInSound } from '@/lib/sound-service';
 import { ArrowLeft, Search, X, TrendingUp, TrendingDown, ShoppingBag, ReceiptText } from 'lucide-react';
@@ -227,7 +228,10 @@ export default function StockOperationScreen() {
 
     const qty = Number(quantity);
     const unitPrice = Number(price);
-    const totalAmount = qty * unitPrice;
+    // v2.53.0 audit — round to paisa: 3 × 1.15 must store 3.45, not
+    // 3.4499999999999997 (cart lines were already round2ed; the raw
+    // single-sale total drifted sub-paisa between report surfaces).
+    const totalAmount = round2(qty * unitPrice);
 
     setLoading(true);
     try {

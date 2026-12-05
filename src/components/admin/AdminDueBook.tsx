@@ -482,7 +482,10 @@ export default function AdminDueBook() {
     const msg = encodeURIComponent(
       `${ta('due.remindMsg', lang)}\n\n${g.name} — ${fmtMoney(g.totalDue)} (${g.items.length} ${ta('due.itemsCount', lang)})`
     );
-    window.location.href = `sms:${phone}?body=${msg}`;
+    // v2.53.0 audit — iOS Safari ignores the Android-style `?body=` in sms:
+    // URIs and opens the app with an EMPTY message; iOS wants `&body=`.
+    const ios = /iPad|iPhone|iPod/.test(typeof navigator !== 'undefined' ? navigator.userAgent : '');
+    window.location.href = `sms:${phone}${ios ? '&' : '?'}body=${msg}`;
   };
 
   // ── v2.46.0 — payment schedule (পেমেন্ট শিডিউল) actions ─────────────

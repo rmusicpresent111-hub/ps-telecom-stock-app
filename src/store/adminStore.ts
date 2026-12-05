@@ -82,9 +82,11 @@ export const useAdminStore = create<AdminState>()(
           'cash',
           'invest',
           'products',
+          'categories', // v2.53.0 — added v2.48.0; a stale value must not bounce off Manage Categories
           'bills',
           'due',
           'expenses',
+          'extraincome', // v2.53.0 — added v2.39.0; same drift guard
           'parties',
           'staff',
           'reports',

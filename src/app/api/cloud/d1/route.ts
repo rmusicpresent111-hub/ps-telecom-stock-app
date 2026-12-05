@@ -90,7 +90,10 @@ function clientIp(req: NextRequest): string {
     const parts = fwd.split(',').map((s) => s.trim()).filter(Boolean);
     if (parts.length > 0) return parts[parts.length - 1];
   }
-  return req.headers.get('x-real-ip') || 'unknown';
+  // v2.53.0 audit — do NOT trust client-supplied x-real-ip: on a host without
+  // a stripping proxy a brute-forcer rotates it per request and the 90/min
+  // pin-guessing throttle never binds. Everyone without XFF shares one bucket.
+  return 'unknown';
 }
 
 function checkRateLimit(ip: string): { allowed: boolean; retryAfterS: number } {
@@ -224,7 +227,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const databaseId = (process.env.CLOUDFLARE_D1_DATABASE_ID || '').trim();
   const apiToken = (process.env.CLOUDFLARE_D1_API_TOKEN || '').trim();
 
-  const sql = (body.sql || '').trim();
+  // v2.53.0 audit — a non-string truthy body.sql (number/object) used to
+  // reach .trim() and throw a TypeError → generic 500. Validate the type
+  // explicitly, same contract as body.pin.
+  const rawSql = typeof body.sql === 'string' ? body.sql : '';
+  const sql = rawSql.trim();
   const params = Array.isArray(body.params) ? body.params : undefined;
 
   if (!accountId || !databaseId || !apiToken) {

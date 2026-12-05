@@ -266,34 +266,51 @@ const DEFAULT_CATEGORY_SEED: { name: string; image: string }[] = [
 /**
  * Creates the starter categories ONCE per device (no-op when the owner
  * already has any category — never overwrites their own setup).
+ * v2.53.0 — a crash/quota error mid-seed used to leave k/20 categories
+ * forever (next boot saw rows and refused to finish). A crash is detected
+ * precisely: rows whose names are ALL default seed names are our own
+ * partial seed → complete the missing ones. Any other name (cloud-synced
+ * shop data or the owner's own category) keeps the strict skip — a device
+ * joining a synced shop must never get starter pollution.
  */
 export async function seedDefaultCategoriesOffline(userId: string): Promise<void> {
   if (!userId) return;
   try {
     const existing = await offlineCategories.getAll(userId);
-    if (existing.length > 0) return;
-    const now = new Date().toISOString();
-    const ids: string[] = [];
-    for (const seed of DEFAULT_CATEGORY_SEED) {
-      const id = generateRecordId();
-      ids.push(id);
-      const category = {
-        id,
-        name: seed.name,
-        image: seed.image,
-        userId,
-        createdAt: now,
-        updatedAt: now,
-        _count: { products: 0 },
-      };
-      await offlineCategories.put({
-        ...category,
-        _synced: Date.now(),
-        _dirty: Date.now(),
-      } as OfflineDBSchema['categories']['value']);
+    if (existing.length === 0) {
+      await putDefaultCategories(userId);
+      return;
     }
+    // existing rows present — only complete OUR OWN interrupted seed
+    const seedNames = new Set(DEFAULT_CATEGORY_SEED.map((s) => s.name.toLowerCase()));
+    const allAreSeedRows = existing.every((c) => seedNames.has(String(c.name ?? '').trim().toLowerCase()));
+    if (!allAreSeedRows) return; // real shop data — never touch it
+    const have = new Set(existing.map((c) => String(c.name ?? '').trim().toLowerCase()));
+    const missing = DEFAULT_CATEGORY_SEED.filter((s) => !have.has(s.name.toLowerCase()));
+    for (const seed of missing) await putOneCategory(userId, seed, new Date().toISOString());
   } catch {
     // Seeding is best-effort; the + Add Category button still works.
+  }
+}
+
+async function putOneCategory(userId: string, seed: { name: string; image: string }, now: string): Promise<void> {
+  await offlineCategories.put({
+    id: generateRecordId(),
+    name: seed.name,
+    image: seed.image,
+    userId,
+    createdAt: now,
+    updatedAt: now,
+    _count: { products: 0 },
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['categories']['value']);
+}
+
+async function putDefaultCategories(userId: string): Promise<void> {
+  const now = new Date().toISOString();
+  for (const seed of DEFAULT_CATEGORY_SEED) {
+    await putOneCategory(userId, seed, now);
   }
 }
 
@@ -302,13 +319,33 @@ export async function getCategoriesOffline(userId: string): Promise<Category[]> 
   return localCats.map(c => stripSync<Category>(c));
 }
 
-export async function createCategoryOffline(name: string, image: string, userId: string): Promise<{ category: Category }> {
-  if (!name.trim()) throw new Error('Category name is required');
+export async function createCategoryOffline(name: string, image: string, userId: string): Promise<{ category: Category; created: boolean }> {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('Category name is required');
+
+  const db = await getOfflineDB();
+  // v2.53.0 audit fix — the duplicate re-check and the insert now share ONE
+  // readwrite tx. Before, create/ensure were check-then-put across awaits:
+  // two concurrent creators (double-tap, product save racing the type-to-
+  // create field) both saw "no match" and minted two same-name rows (there
+  // is no unique index on categories.name to stop them). Concurrent callers
+  // now converge on the single pre-existing row — same guarantee the sync
+  // layer's adoptCategory provides across devices.
+  const tx = db.transaction('categories', 'readwrite');
+  const store = tx.objectStore('categories');
+  const existing = await store.getAll();
+  const dup = existing.find(
+    (c) => c.userId === userId && String(c.name ?? '').trim().toLowerCase() === trimmed.toLowerCase()
+  );
+  if (dup) {
+    await tx.done; // empty commit — nothing was written
+    return { category: stripSync<Category>(dup), created: false };
+  }
 
   const now = new Date().toISOString();
   const category = {
     id: generateRecordId(),
-    name: name.trim(),
+    name: trimmed,
     image: image || '',
     userId,
     createdAt: now,
@@ -316,14 +353,15 @@ export async function createCategoryOffline(name: string, image: string, userId:
     _count: { products: 0 },
   };
 
-  await offlineCategories.put({
+  void store.put({
     ...category,
     _synced: Date.now(),
     _dirty: Date.now(),
   } as OfflineDBSchema['categories']['value']);
+  await tx.done;
 
   notifyLocalDataChanged(userId);
-  return { category };
+  return { category, created: true };
 }
 
 /**
@@ -332,7 +370,9 @@ export async function createCategoryOffline(name: string, image: string, userId:
  * guaranteed to exist before the product row lands, on this device AND on
  * every other device via cloud sync (app + web). New categories get the 📦
  * default tile and can be restyled later from Add Category presets.
- * Idempotent: concurrent callers converge on the same row.
+ * Idempotent: the fast pre-check below is only an optimization —
+ * createCategoryOffline re-checks duplicates INSIDE its write tx, so even
+ * concurrent callers converge on the same row (v2.53.0).
  */
 export async function ensureCategoryOffline(
   rawName: string,
@@ -343,8 +383,7 @@ export async function ensureCategoryOffline(
   const existing = await offlineCategories.getAll(userId);
   const match = existing.find((c) => c.name.trim().toLowerCase() === name.toLowerCase());
   if (match) return { category: stripSync<Category>(match), created: false };
-  const { category } = await createCategoryOffline(name, '📦', userId);
-  return { category, created: true };
+  return createCategoryOffline(name, '📦', userId);
 }
 
 /**
@@ -612,7 +651,25 @@ function applyProductUpdates(
     next.serialNumber = next.serialNumbers[0] ?? '';
   }
   if (updates.quantity !== undefined) {
-    next.quantity = Math.max(0, Math.floor(Number(updates.quantity)) || 0);
+    const nextQty = Math.max(0, Math.floor(Number(updates.quantity)) || 0);
+    const delta = nextQty - (product.quantity || 0);
+    next.quantity = nextQty;
+    // v2.53.0 audit fix — a quantity DECREASE on a serial-tracked product must
+    // also remove the corresponding serials. The mobile Edit Product screen
+    // sends quantity WITHOUT serialNumbers (only the admin panel sends both),
+    // so the IMEIs stayed "in stock" while quantity dropped — the serial
+    // picker then offered units that had already left, receipts could print a
+    // wrong IMEI, and quantity/serialNumbers permanently disagreed (phantom
+    // stock). Prune the OLDEST serials first — the exact units the sell paths
+    // auto-consume (FIFO order). An explicit serialNumbers update always wins.
+    if (delta < 0 && updates.serialNumbers === undefined) {
+      const list = normalizeSerialList(product.serialNumbers);
+      if (list.length > 0) {
+        const removed = Math.min(-delta, list.length);
+        next.serialNumbers = list.slice(removed);
+        next.serialNumber = next.serialNumbers[0] ?? '';
+      }
+    }
   }
   if (updates.purchasePrice !== undefined) {
     next.purchasePrice = Math.max(0, Number(updates.purchasePrice)) || 0;
@@ -804,10 +861,22 @@ export async function createTransactionOffline(transactionData: {
   // stock", so a phone could be sold twice via the serial-select flows.
   // Mirror the cart rule: serialized OUT sale ⇒ must consume exactly
   // min(qty, in-stock serials) units' serials.
+  // v2.53.0 — the app's Instant Sell / Stock Out forms have NO serial picker
+  // (that UI exists only in the admin panel), so this guard hard-failed every
+  // serialized product sold from the app. When the caller passes no serials
+  // at all, auto-consume the OLDEST units' serials (same order the FIFO cost
+  // basis uses) instead of throwing — quantity and serials stay in perfect
+  // parity and a phone can still never be sold twice. Callers that DO pass a
+  // partial/wrong selection are still rejected.
   if (isOut) {
     const inStockSerials = normalizeSerialList(product.serialNumbers);
-    if (inStockSerials.length > 0 && soldSerials.length !== Math.min(quantity, inStockSerials.length)) {
-      throw new Error(`Select serial numbers for ${product.name}`);
+    const serialsNeeded = Math.min(quantity, inStockSerials.length);
+    if (inStockSerials.length > 0 && soldSerials.length !== serialsNeeded) {
+      if (soldSerials.length === 0) {
+        soldSerials = inStockSerials.slice(0, serialsNeeded);
+      } else {
+        throw new Error(`Select serial numbers for ${product.name}`);
+      }
     }
   }
 
@@ -1822,7 +1891,15 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
       if (amount <= 0) continue;
       kistiSum = round2(kistiSum + amount);
       const atMs = Date.parse(p.at || '') || 0;
-      const day = atMs ? localDateStr(new Date(atMs)) : (p.at || '').slice(0, 10);
+      // v2.53.0 audit — an unparseable `at` (hand-edited import) used to leak
+      // raw garbage ("2025-13-45") as the day, which sorted before every
+      // real day and made buildCashDaily blank the whole growth graph.
+      // Fall back to today unless it is a genuine YYYY-MM-DD string.
+      const day = atMs
+        ? localDateStr(new Date(atMs))
+        : /^\d{4}-\d{2}-\d{2}/.test(p.at || '')
+          ? (p.at || '').slice(0, 10)
+          : localDateStr();
       entries.push({
         id: `bp:${p.id || `${b.id}:${p.at}`}`,
         kind: 'sale',
@@ -1896,7 +1973,15 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
       const amount = round2(Number(p?.amount) || 0);
       if (amount <= 0) continue;
       const atMs = Date.parse(p.at || '') || 0;
-      const day = atMs ? localDateStr(new Date(atMs)) : (p.at || '').slice(0, 10);
+      // v2.53.0 audit — an unparseable `at` (hand-edited import) used to leak
+      // raw garbage ("2025-13-45") as the day, which sorted before every
+      // real day and made buildCashDaily blank the whole growth graph.
+      // Fall back to today unless it is a genuine YYYY-MM-DD string.
+      const day = atMs
+        ? localDateStr(new Date(atMs))
+        : /^\d{4}-\d{2}-\d{2}/.test(p.at || '')
+          ? (p.at || '').slice(0, 10)
+          : localDateStr();
       entries.push({
         id: `dp:${p.id || `${e.id}:${p.at}`}`,
         kind: 'sale',
@@ -3203,7 +3288,9 @@ export async function getBillsOffline(userId: string, options?: { from?: string;
       String(b.customerName ?? '').toLowerCase().includes(q) ||
       String(b.customerMobile ?? '').includes(q) ||
       String(b.billNumber ?? '').toLowerCase().includes(q) ||
-      b.items.some(i => String(i?.name ?? '').toLowerCase().includes(q))
+      // v2.53.0 audit: `items` itself can be missing on legacy/cloud rows —
+      // one malformed row must not crash the whole bills list.
+      (Array.isArray(b.items) ? b.items : []).some(i => String(i?.name ?? '').toLowerCase().includes(q))
     );
   }
   return rows
@@ -3238,10 +3325,15 @@ export async function deleteBillOffline(id: string, userId: string): Promise<{ s
 
   void tx.objectStore('bills').delete(id);
 
-  // Stamp every transaction the bill documented (documentedTxnIds is the
-  // authoritative link created at bill time; fall back to legacyCart sibling
-  // matching for rows created before bill linking existed).
+  // Stamp every transaction the bill documented. Links: transactionIds[] is
+  // the authoritative array created at bill time (v2.47+), transactionId is
+  // the legacy single-line link that ALWAYS exists (pre-2.47 bills carry ONLY
+  // it) — v2.53.0 audit fix: ignoring it meant deleting an old single-line
+  // bill never stamped its sale `billDeleted`, so the voided sale resurrected
+  // as standalone revenue in cash/profit/reports. Fall back to legacyCart
+  // sibling matching for cart rows created before bill linking existed.
   const documented = new Set<string>([
+    ...(typeof row.transactionId === 'string' && row.transactionId ? [row.transactionId] : []),
     ...((Array.isArray(row.transactionIds) ? row.transactionIds : []) as string[]),
   ]);
   if (documented.size === 0 && Array.isArray(row.items) && row.createdAt) {
@@ -3491,12 +3583,25 @@ export async function importBackupOffline(userId: string, backupData: {
   const expRows: OfflineDBSchema['expenses']['value'][] = expenses.map(
     (exp) => coerce({ ...fixDates(exp), date: isoStr(exp.date), userId, updatedAt: nowIso, _synced: now, _dirty: Date.now() }, { amount: 'num' }) as OfflineDBSchema['expenses']['value']
   );
-  const cashRows: OfflineDBSchema['cashEntries']['value'][] = cashEntries.map(
-    (entry) => coerce({ ...fixDates(entry), date: isoStr(entry.date), userId, updatedAt: nowIso, _synced: now, _dirty: Date.now() }, {
-      handCash: 'num',
-      liquidCash: 'num',
-    }) as OfflineDBSchema['cashEntries']['value']
-  );
+  const cashRows: OfflineDBSchema['cashEntries']['value'][] = (() => {
+    const rows = cashEntries.map(
+      (entry) => coerce({ ...fixDates(entry), date: isoStr(entry.date), userId, updatedAt: nowIso, _synced: now, _dirty: Date.now() }, {
+        handCash: 'num',
+        liquidCash: 'num',
+      }) as OfflineDBSchema['cashEntries']['value']
+    );
+    // v2.53.0 audit fix — the live store enforces ONE balance row per date
+    // (upsertCashEntryOffline), but a backup carrying two rows for the same
+    // date imported both, making the day's running balance ambiguous (reads
+    // took entries[0], upsert updated only the first match). Keep the LAST
+    // row per date (same "latest wins" rule the upsert uses).
+    const byDate = new Map<string, OfflineDBSchema['cashEntries']['value']>();
+    for (const r of rows) {
+      const k = String((r as { date?: string }).date || '');
+      byDate.set(k, r); // later rows overwrite earlier ones
+    }
+    return [...byDate.values()];
+  })();
   const svcRows: OfflineDBSchema['serviceTransactions']['value'][] = serviceTransactions.map(
     (svc) => coerce({ ...fixDates(svc), date: isoStr(svc.date), userId, updatedAt: nowIso, _synced: now, _dirty: Date.now() }, { amount: 'num' }) as OfflineDBSchema['serviceTransactions']['value']
   );
@@ -3530,6 +3635,14 @@ export async function importBackupOffline(userId: string, backupData: {
       dueAmount: 'num',
     }) as unknown as OfflineDBSchema['bills']['value']
   );
+  // v2.53.0 audit — clamp paidAmount ≤ total (mirrors the due-entry clamp):
+  // a hand-edited backup with paidAmount > total restored a negative
+  // effective due, and the cash book counted the overpayment as cash-in.
+  for (const b of billRows) {
+    const row = b as unknown as { total: number; paidAmount: number; dueAmount: number };
+    if (row.paidAmount > row.total) row.paidAmount = row.total;
+    if (row.dueAmount < 0) row.dueAmount = Math.max(0, row.total - row.paidAmount);
+  }
   const staffRows: OfflineDBSchema['staffPayments']['value'][] = staffPayments.map(
     (row) => coerce({
       ...fixDates(row),

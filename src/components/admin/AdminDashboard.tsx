@@ -101,7 +101,10 @@ function Money({ value, className }: { value: number; className?: string }) {
 /** Small product thumbnail (preset photo / data-URI avatar / emoji / letter). */
 function ProductThumb({ image, name }: { image?: string; name: string }) {
   const raw = (image || '').trim();
-  if (raw.startsWith('/') || raw.startsWith('data:image/') || /^https?:\/\//i.test(raw)) {
+  // v2.53.0 — accept blob: URLs too (parity with isImageSrc in AdminCategories:
+  // imported/restored products can carry blob refs; they fell back to the
+  // letter tile instead of rendering).
+  if (raw.startsWith('/') || raw.startsWith('data:image/') || raw.startsWith('blob:') || /^https?:\/\//i.test(raw)) {
     return (
       <span className="w-9 h-9 rounded-lg overflow-hidden bg-[var(--psa-soft-slate)] flex items-center justify-center shrink-0" aria-hidden>
         <img src={raw} alt="" className="w-full h-full object-cover" loading="lazy" />
@@ -164,12 +167,16 @@ export default function AdminDashboard({
   const [products, setProducts] = useState<Product[]>([]);
   const [txns, setTxns] = useState<Transaction[]>([]);
   const [catMap, setCatMap] = useState<Map<string, Category>>(new Map());
+  // v2.53.0 — extra income rides into the 30/90D profit line so the chart's
+  // definition matches the 7D overview (getDashboardOffline folds extra
+  // income into saleOverview[].profit) and the Today's Profit card.
+  const [extraByDay, setExtraByDay] = useState<Map<string, number>>(new Map());
 
   useEffect(() => {
     let alive = true;
     (async () => {
       const svc = await import('@/lib/offline-service');
-      const [d, b, c, de, p, tx, cats] = await Promise.all([
+      const [d, b, c, de, p, tx, cats, extras] = await Promise.all([
         loadCached('admin:dashboard', () => svc.getDashboardOffline(DEFAULT_USER_ID)),
         svc.getBillsOffline(DEFAULT_USER_ID),
         loadCached('admin:cashbook', () => svc.getCashBookOffline(DEFAULT_USER_ID)),
@@ -177,6 +184,7 @@ export default function AdminDashboard({
         svc.getProductsOffline(DEFAULT_USER_ID),
         svc.getTransactionsOffline(DEFAULT_USER_ID),
         svc.getCategoriesOffline(DEFAULT_USER_ID),
+        svc.getExtraIncomeOffline(DEFAULT_USER_ID),
       ]);
       if (!alive) return;
       setData(d);
@@ -186,6 +194,13 @@ export default function AdminDashboard({
       setProducts(p as Product[]);
       setTxns(tx as Transaction[]);
       setCatMap(new Map((cats as Category[]).map((x) => [x.id, x])));
+      const em = new Map<string, number>();
+      for (const ex of extras as ExtraIncome[]) {
+        const key = String(ex.date || '').slice(0, 10);
+        if (!key) continue;
+        em.set(key, (em.get(key) || 0) + (Number(ex.amount) || 0));
+      }
+      setExtraByDay(em);
     })().catch((err) => {
       // v2.35.0 audit: a transient IndexedDB failure must not become an
       // unhandled rejection with a permanent skeleton — the next tick retries.
@@ -203,7 +218,8 @@ export default function AdminDashboard({
   }, [products]);
 
   /** 30/90-day daily buckets — SAME canonical sale/profit definitions as the
-   *  7-day overview (revenue sales only; profit = total − qty × cost). */
+   *  7-day overview (revenue sales only; profit = total − qty × cost + extra
+   *  income, matching getDashboardOffline's saleOverview and the profit card). */
   const rangeOverview = useMemo<SalesPoint[]>(() => {
     if (range === 7) return (data?.saleOverview || []) as SalesPoint[];
     const byDay = new Map<string, { sales: number; profit: number }>();
@@ -214,15 +230,23 @@ export default function AdminDashboard({
     }
     for (const tx of txns) {
       if (!isRevenueSale(tx)) continue;
-      const key = (() => {
-        const dd = new Date(tx.date || '');
-        return Number.isNaN(dd.getTime()) ? String(tx.date || '').slice(0, 10) : localDateStr(dd);
-      })();
+      // v2.53.0 audit — tx.date is already a local YYYY-MM-DD string (legacy
+      // rows normalized by localTxnsToTransactions); the old Date round-trip
+      // parsed it as UTC midnight and shifted the bucket a day back in any
+      // UTC-negative timezone (IST unaffected, but wrong elsewhere).
+      const key = String(tx.date || '').slice(0, 10);
       const e = byDay.get(key);
       if (!e) continue;
       const amount = Number(tx.totalAmount || 0);
       e.sales += amount;
       e.profit += amount - (tx.quantity || 0) * (tx.product?.purchasePrice ?? prodCost.get(tx.productId) ?? 0);
+    }
+    // v2.53.0 audit fix — the 30/90D profit line silently OMITTED extra
+    // income while the 7D branch (saleOverview) and the profit card include
+    // it: flipping the preset changed the same day's profit. Fold it in.
+    for (const [key, amt] of extraByDay) {
+      const e = byDay.get(key);
+      if (e) e.profit += amt;
     }
     return Array.from(byDay.entries()).map(([date, v]) => {
       const d = new Date(`${date}T00:00:00`);
@@ -233,7 +257,7 @@ export default function AdminDashboard({
         : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
       return { label, sales: v.sales, profit: v.profit };
     });
-  }, [range, data, txns, prodCost]);
+  }, [range, data, txns, prodCost, extraByDay]);
 
   /** Stock distribution (real inventory counts). */
   const stockDist = useMemo(() => {

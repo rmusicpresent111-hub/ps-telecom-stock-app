@@ -194,11 +194,14 @@ export default function HistoryScreen() {
   const filteredBills = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return bills;
+    // v2.53.0 audit: mirror the service-level guard — cloud-synced/imported
+    // rows can lack these fields, and one malformed row must not crash the
+    // whole bills search.
     return bills.filter(b =>
-      b.customerName.toLowerCase().includes(q) ||
-      b.customerMobile.includes(q) ||
-      b.billNumber.toLowerCase().includes(q) ||
-      b.items.some(i => i.name.toLowerCase().includes(q))
+      String(b.customerName ?? '').toLowerCase().includes(q) ||
+      String(b.customerMobile ?? '').includes(q) ||
+      String(b.billNumber ?? '').toLowerCase().includes(q) ||
+      (Array.isArray(b.items) ? b.items : []).some(i => String(i?.name ?? '').toLowerCase().includes(q))
     );
   }, [bills, search]);
 
@@ -268,6 +271,12 @@ export default function HistoryScreen() {
     try {
       await deleteBillOffline(deleteTarget.id, user.id);
       setBills(prev => prev.filter(b => b.id !== deleteTarget.id));
+      // v2.53.0 audit: the deleted bill's sale lines just got stamped
+      // `billDeleted` — refetch transactions so the list reflects the voided
+      // lines immediately (and "Make Bill" disappears for them).
+      try {
+        setTransactions(await getTransactionsOffline(user.id));
+      } catch { /* keep the current list */ }
       toast.success(t('billDeleted', language));
     } catch {
       toast.error(t('error', language));
@@ -408,7 +417,12 @@ export default function HistoryScreen() {
                         typeColor={getTypeColor(txn.type)}
                         typeLabel={getTypeLabel(txn.type)}
                         language={language}
-                        canBill={(txn.type === 'SELL' || txn.type === 'STOCK_OUT') && !billedTxnIds.has(txn.id)}
+                        // v2.53.0 audit: a voided (billDeleted) line must never
+                        // re-bill — its sale is permanently excluded from revenue,
+                        // so a second bill would take real money and diverge the books.
+                        // Correction mirror rows (quantity edits) are not real sales
+                        // either — a bill against one would be a phantom ₹0 invoice.
+                        canBill={(txn.type === 'SELL' || txn.type === 'STOCK_OUT') && !txn.billDeleted && !txn.correction && !billedTxnIds.has(txn.id)}
                         onMakeBill={handleMakeBillFromTxn}
                       />
                     ))}

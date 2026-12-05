@@ -266,6 +266,10 @@ export default function InvoiceScreen() {
         productName: pendingBillData.productName,
         quantity: pendingBillData.quantity,
         unitPrice: pendingBillData.unitPrice,
+        // v2.53.0 audit — both "Make Bill" paths set `date` (the source
+        // transaction's day) but it was never forwarded: the bill (and its
+        // PS-DDMMYYYY-N number) was dated TODAY even for yesterday's stock-out.
+        ...(pendingBillData.date ? { date: pendingBillData.date } : {}),
         customerName,
         customerMobile,
         discountType,

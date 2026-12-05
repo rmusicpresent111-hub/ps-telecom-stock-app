@@ -471,7 +471,10 @@ export default function AdminReports() {
     if (tab === 'catqty') {
       emit({
         title: tabLabel,
-        periodLabel,
+        // v2.53.0 audit — catqty is PERIODLESS (all-time sold/in quantities):
+        // printing the hidden period selector's range claimed a date window
+        // the data never used. Stamp "as on today" like the lowstock tab.
+        periodLabel: `${t('rep.asOn')}: ${fmtDate(localDateStr())}`,
         lang,
         chips: [
           { k: t('rep.categories'), v: String(catQtyRows.length) },

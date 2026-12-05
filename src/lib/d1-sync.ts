@@ -124,6 +124,16 @@ const wmKey = (base: string, syncId: string): string => `${base}:${syncId}`;
 const WM_PULL = 'd2-pull';
 const WM_PUSH = 'd2-push';
 const WM_HEAL = 'd2-heal';
+// v2.53.0 audit — wipe marker: "Reset All Data" must stick on EVERY device.
+// The old raw cloud DELETE was undone within ~60s: other devices' integrity
+// passes saw their local rows "missing in the cloud" and re-asserted them,
+// refilling the cloud behind the wiping device's back. The wipe now records
+// one encrypted marker row; every device that pulls it sweeps its OWN local
+// rows and rejects any pre-wipe data row from then on (see applyPulledRow).
+const WM_WIPE = 'd2-wipe';
+const WIPE_MARKER_STORE = '_wipe';
+const WIPE_MARKER_ID = 't:_wipe:1';
+let wipeMarkerVer = 0; // server-domain ver of the last observed wipe marker
 
 // ============ status surface (UI) ============
 
@@ -350,12 +360,14 @@ async function loadWatermarks(syncId: string): Promise<void> {
   const kPull = wmKey(WM_PULL, syncId);
   const kPush = wmKey(WM_PUSH, syncId);
   const kHeal = wmKey(WM_HEAL, syncId);
+  const kWipe = wmKey(WM_WIPE, syncId);
   for (const r of rows) {
     if (r.userId !== syncId) continue;
     const v = typeof r.data === 'number' ? r.data : 0;
     if (r.key === kPull) pullWatermark = v;
     else if (r.key === kPush) pushWatermark = v;
     else if (r.key === kHeal) lastHealAt = v;
+    else if (r.key === kWipe) wipeMarkerVer = v;
   }
 }
 
@@ -369,11 +381,13 @@ async function resetWatermarks(syncId: string): Promise<void> {
   pullWatermark = 0;
   pushWatermark = 0;
   lastHealAt = 0;
+  wipeMarkerVer = 0;
   tombstoneCache.clear();
   poisonedRows.clear();
   await saveWatermark(WM_PULL, syncId, 0);
   await saveWatermark(WM_PUSH, syncId, 0);
   await saveWatermark(WM_HEAL, syncId, 0);
+  await saveWatermark(WM_WIPE, syncId, 0);
 }
 
 // ============ category merge aliases (v2.17.0) ============
@@ -634,14 +648,23 @@ async function pushPendingDeletes(syncId: string): Promise<void> {
   await pushDataItems(syncId, items, key);
 
   // remove the cloud data rows these tombstones hide (OR-groups of pairs)
-  const pairs = [...seen.keys()].map((k) => {
+  // v2.53.0 audit fix — version-bounded DELETE: the old statement had NO ver
+  // guard, so a NEWER edit pushed by another device between this device's
+  // tomb INSERT and its DELETE (several RTTs apart) was physically removed
+  // from the cloud and then wiped locally by the arriving tomb — a silent
+  // multi-device edit loss. Each pair is now bounded to its own tombstone's
+  // pushed ver: rows pushed AFTER the tomb (updated_at > ver) survive, and
+  // the LWW pull treats them as the winner exactly like every other guard.
+  const tombVers = new Map<string, number>();
+  for (const it of items) tombVers.set(String(it.id).slice(2), it.ver); // "t:store:id" → "store:id"
+  const pairs = [...tombVers.entries()].map(([k, ver]) => {
     const idx = k.indexOf(':');
-    return { storeName: k.slice(0, idx), itemId: k.slice(idx + 1) };
+    return { storeName: k.slice(0, idx), itemId: k.slice(idx + 1), ver };
   });
   for (const group of chunk(pairs, 20)) {
-    const conds = group.map(() => '(store=? AND id=?)').join(' OR ');
+    const conds = group.map(() => '(store=? AND id=? AND updated_at<=?)').join(' OR ');
     const params: unknown[] = [syncId];
-    for (const it of group) params.push(it.storeName, it.itemId);
+    for (const it of group) params.push(it.storeName, it.itemId, it.ver);
     await d1QuerySafe(`DELETE FROM sync_data WHERE user_id=? AND (${conds})`, params);
   }
 
@@ -944,7 +967,7 @@ function parseTombPayload(row: PullRow, payload: Record<string, unknown>): { sid
   return { sid, iid };
 }
 
-async function applyLocalDelete(store: string, id: string): Promise<void> {
+async function applyLocalDelete(store: string, id: string, tombVer?: number): Promise<void> {
   const db = await getOfflineDB();
   // v2.48.0 audit fix: TOCTOU — the dirty check ran on a row read OUTSIDE
   // the write tx; an edit stamped between the read and the delete was
@@ -963,6 +986,22 @@ async function applyLocalDelete(store: string, id: string): Promise<void> {
       tx.abort();
       tx.done.catch(() => {});
       return; // local edit pending — it re-pushes and wins via MAX guard
+    }
+    // v2.53.0 audit fix — LWW parity with the data-row tomb guard: a tomb
+    // only hides writes OLDER than itself (applyPulledRow: t >= ver → skip).
+    // applyLocalDelete ignored versions entirely, so a tomb could erase a
+    // local row that is NEWER than the tomb (edit raced the delete across
+    // devices: B pushed T2, A's tomb T1 arrived after — B's newer copy was
+    // wiped and the edit was lost everywhere). A local copy whose synced or
+    // record version is ahead of the tomb survives and keeps winning (the
+    // ver-bounded cloud DELETE leaves its cloud row intact too).
+    if (typeof tombVer === 'number') {
+      const localSv = typeof local._sv === 'number' ? local._sv : 0;
+      if (Math.max(recordVersionEpoch(local), localSv) > tombVer) {
+        tx.abort();
+        tx.done.catch(() => {});
+        return; // local row is newer than the delete — it wins (LWW)
+      }
     }
     void tx.store.delete(id);
     await tx.done;
@@ -1090,6 +1129,13 @@ async function applyPulledRow(
 ): Promise<boolean> {
   if (!(SYNCED_STORES as readonly string[]).includes(store)) return false;
   if (payload.id !== id) return false; // integrity: payload must match row key
+
+  // v2.53.0 — wipe marker: a row whose record epoch PREDATES the last wipe is
+  // dead data (the owner erased everything at that moment) — even if another
+  // device re-asserted it into the cloud in the race window before its own
+  // marker pull. Reject it on every apply path (pull + integrity + heal);
+  // rows re-created AFTER the wipe carry a newer epoch and pass freely.
+  if (wipeMarkerVer > 0 && recordVersionEpoch(payload) < wipeMarkerVer) return false;
 
   // tombstone guard (v2.48.0: categories included — a delete marker hides
   // the dead category row everywhere; merge losers are alias-protected)
@@ -1258,6 +1304,7 @@ async function integrityPass(syncId: string, key: CryptoKey): Promise<void> {
           }
           if (!payload) {
             poisonedRows.add(tombKey(r.store, r.id)); // heal later (self-heal sweep)
+            console.warn(`[d1-sync] undecryptable row ${r.store}/${r.id} (integrity) — poisoned, queued for heal`);
             continue;
           }
           const ok = await applyPulledRow(r.store, r.id, Number(r.ver), payload, key);
@@ -1275,6 +1322,11 @@ async function integrityPass(syncId: string, key: CryptoKey): Promise<void> {
         const id = String(row.id ?? row.userId ?? DEFAULT_USER_ID);
         if (cloudIdSet.has(id)) continue;
         if (store === 'categories' && catAlias.has(id)) continue; // merged loser — never re-assert
+        // v2.53.0 — never re-assert a row the wipe marker already killed:
+        // pushing pre-wipe data back would refill the cloud the owner just
+        // emptied (every other device would reject it on pull, but the junk
+        // rows would linger and reach fresh devices).
+        if (wipeMarkerVer > 0 && recordVersionEpoch(row) < wipeMarkerVer) continue;
         const recordVer = recordVersionEpoch(row);
         const pushVer = Math.max(recordVer, serverNowMs());
         {
@@ -1352,11 +1404,26 @@ async function pullOnce(syncId: string): Promise<{ ok: boolean; error?: string }
         }
         if (!payload) {
           poisonedRows.add(tombKey(r.store, r.id)); // heal later (self-heal sweep)
+          // v2.53.0 audit — decryption failures used to be COMPLETELY silent:
+          // the owner got zero signal that a row was unreadable (the heal
+          // sweep can only fix rows this device has a local copy of). Log it.
+          console.warn(`[d1-sync] undecryptable row ${r.store}/${r.id} — poisoned, queued for heal`);
           continue; // forged/corrupt row — inert, never touches device data
         }
 
         // ── tombstone rows (encrypted deletes) ──
         if (r.store === TOMB_STORE) {
+          // v2.53.0 — wipe marker ("Reset All Data" from another device):
+          // sweep local rows, remember the ver, persist it (a reboot before
+          // the next pull must still reject pre-wipe rows).
+          if (r.id === WIPE_MARKER_ID && payload.sid === WIPE_MARKER_STORE) {
+            if (ver > wipeMarkerVer) {
+              wipeMarkerVer = ver;
+              await applyWipeSweep(ver);
+              await saveWatermark(WM_WIPE, syncId, ver);
+            }
+            continue;
+          }
           const tomb = parseTombPayload(r, payload);
           if (!tomb) continue; // integrity check failed — ignore
           // v2.48.0: category tombstones now APPLY (Manage Categories deletes
@@ -1364,7 +1431,7 @@ async function pullOnce(syncId: string): Promise<{ ok: boolean; error?: string }
           // adoption-era poison rows were wiped from the cloud by the boot
           // purge long ago, and merge losers stay protected by the alias map.
           tombstoneCache.set(tombKey(tomb.sid, tomb.iid), ver);
-          await applyLocalDelete(tomb.sid, tomb.iid);
+          await applyLocalDelete(tomb.sid, tomb.iid, ver);
           continue;
         }
 
@@ -1375,8 +1442,14 @@ async function pullOnce(syncId: string): Promise<{ ok: boolean; error?: string }
       if (rows.length < PULL_PAGE_LIMIT) break;
       const lastRow = rows[rows.length - 1];
       cursor = { ver: Number(lastRow.ver), store: String(lastRow.store), id: String(lastRow.id) };
-      pullWatermark = maxVer;
-      await saveWatermark(WM_PULL, syncId, pullWatermark);
+      // v2.53.0 audit fix — the mid-loop watermark persist was DANGEROUS: a
+      // later page failing (timeout/429/network) left the saved watermark at
+      // the last COMPLETED page's max ver, and rows SHARING that ver at the
+      // head of the next page were then skipped forever by `updated_at > wm`
+      // (the keyset cursor is only correct within a single run). Watermark
+      // now advances only AFTER the whole pull loop completes successfully —
+      // a failed long pull re-pulls from the old watermark next cycle, which
+      // is idempotent (_sv echo guard).
     }
 
     pullWatermark = maxVer;
@@ -1421,6 +1494,11 @@ async function healPass(syncId: string): Promise<void> {
   // busy-returned, racing pushOnce for D1 writes and IndexedDB transactions
   // (duplicate re-asserts of the same rows, interleaved watermark writes).
   if (syncing) return;
+  // v2.53.0 audit — the v2.52 entry check was TOCTOU: the heal then ran
+  // multi-second cloud writes OUTSIDE the flag, so a poll/firePush cycle
+  // could interleave with it. Hold the same busy flag push/pull use (their
+  // busy-return schedules a retry via pushAgainAfterCycle, nothing is lost).
+  syncing = true;
   const key = encKey;
   const db = await getOfflineDB();
 
@@ -1450,6 +1528,12 @@ async function healPass(syncId: string): Promise<void> {
           local = r ? (r as unknown as Record<string, unknown>) : undefined;
         }
         if (!local) continue;
+        // v2.53.0 — never force-overwrite with a pre-wipe row: the wipe marker
+        // killed it everywhere, healing it back would refill the cloud.
+        if (wipeMarkerVer > 0 && recordVersionEpoch(local) < wipeMarkerVer) {
+          poisonedRows.delete(k);
+          continue;
+        }
         const payload = stripForCloud(local);
         payload.id = id;
         payload.userId = (local.userId as string) ?? DEFAULT_USER_ID;
@@ -1502,6 +1586,9 @@ async function healPass(syncId: string): Promise<void> {
         const t = tombstoneCache.get(tombKey(store, id));
         const ver = recordVersionEpoch(row);
         if (t !== undefined && t >= ver) continue; // legitimately deleted elsewhere
+        // v2.53.0 — wipe guard: pre-wipe rows must never heal back into the
+        // cloud the owner just emptied (same rule as the integrity pass).
+        if (wipeMarkerVer > 0 && ver < wipeMarkerVer) continue;
         const payload = stripForCloud(row);
         payload.id = id;
         payload.userId = (row.userId as string) ?? DEFAULT_USER_ID;
@@ -1523,14 +1610,72 @@ async function healPass(syncId: string): Promise<void> {
     if (pushed > 0) console.info(`[d1-sync] self-heal re-pushed ${pushed} rows`);
   } catch (err) {
     console.warn('[d1-sync] heal failed:', (err as Error)?.message);
+  } finally {
+    syncing = false;
   }
 }
 
 // ============ wipe (Reset All Data) ============
 
+/**
+ * v2.53.0 — apply a cloud wipe marker: the owner ran "Reset All Data" on
+ * another device. Every local row in the synced stores is erased (matching
+ * the wiping device's own unconditional local reset) so the reset sticks
+ * everywhere instead of flowing back via integrity re-asserts. Rows edited
+ * after the wipe moment can no longer exist locally — new work starts fresh.
+ */
+async function applyWipeSweep(markerVer: number): Promise<void> {
+  const db = await getOfflineDB();
+  let n = 0;
+  try {
+    for (const store of SYNCED_STORES) {
+      if (store === 'billingSettings') {
+        const row = (await db.get('billingSettings', DEFAULT_USER_ID)) as unknown as Row | undefined;
+        if (row && recordVersionEpoch(row) < markerVer) {
+          await db.delete('billingSettings', DEFAULT_USER_ID);
+          n++;
+        }
+        continue;
+      }
+      const tx = db.transaction(store as 'products', 'readwrite');
+      let cursor = await tx.store.openCursor();
+      while (cursor) {
+        const row = cursor.value as unknown as Row;
+        if (recordVersionEpoch(row) < markerVer) {
+          void cursor.delete();
+          n++;
+        }
+        cursor = await cursor.continue();
+      }
+      await tx.done;
+    }
+  } catch (err) {
+    console.warn('[d1-sync] wipe sweep failed:', (err as Error)?.message);
+    return; // watermark not saved below keeps the marker re-pullable
+  }
+  if (n > 0) console.info(`[d1-sync] wipe marker applied — cleared ${n} local rows`);
+}
+
 async function wipeCloudData(syncId: string): Promise<void> {
   try {
-    await d1QuerySafe('DELETE FROM sync_data WHERE user_id=?', [syncId]);
+    // v2.53.0 audit fix — a raw cloud DELETE used to be undone within ~60s:
+    // every OTHER device's integrity pass saw its local rows "missing in the
+    // cloud" and re-asserted them straight back, then the wiping device (its
+    // watermarks reset to 0) pulled the shop right back in. The wipe now
+    // records one encrypted MARKER row first; every device that pulls it
+    // sweeps its own local rows (applyWipeSweep) and permanently rejects
+    // pre-wipe data rows (applyPulledRow epoch guard) — the reset sticks.
+    const key = await requireKey();
+    tombVerLast = Math.max(tombVerLast + 1, serverNowMs());
+    await pushDataItems(syncId, [{
+      store: TOMB_STORE,
+      id: WIPE_MARKER_ID,
+      payload: { sid: WIPE_MARKER_STORE, iid: '1', at: Date.now() },
+      ver: tombVerLast,
+    }], key);
+    // delete ONLY data rows — the marker (and the tombstones) survive so
+    // every device, including fresh ones, learns about the wipe.
+    await d1QuerySafe("DELETE FROM sync_data WHERE user_id=? AND store != '_tomb'", [syncId]);
     await d1QuerySafe('DELETE FROM sync_tombstones WHERE user_id=?', [syncId]);
     await resetWatermarks(syncId);
   } catch (err) {
@@ -1592,6 +1737,14 @@ async function hydrateTombCache(syncId: string): Promise<void> {
     if (typeof r.payload !== 'string' || !r.payload.startsWith('v1.')) continue;
     const payload = await decryptRow(key, r.payload);
     if (!payload) continue;
+    // v2.53.0 — the wipe marker rides the same `_tomb` store: pick it up at
+    // boot so pre-wipe rows are rejected even before the first watermark pull
+    // (covers devices whose WM_WIPE meta row was lost but pull watermark is
+    // already past the marker).
+    if (r.id === WIPE_MARKER_ID && payload.sid === WIPE_MARKER_STORE) {
+      if (ver > wipeMarkerVer) wipeMarkerVer = ver;
+      continue;
+    }
     const tomb = parseTombPayload(r, payload);
     if (tomb) tombstoneCache.set(tombKey(tomb.sid, tomb.iid), ver);
   }
