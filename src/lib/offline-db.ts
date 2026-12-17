@@ -86,6 +86,9 @@ export interface OfflineDBSchema {
       product?: { id: string; name: string; purchasePrice: number; sellingPrice: number };
       /** v2.47.0 audit — stock-correction mirror row (not a real sale). */
       correction?: boolean;
+      /** v2.52.0 audit — the bill created for this sale was voided: the row
+       *  keeps its stock movement but is no longer a revenue sale. */
+      billDeleted?: boolean;
       _synced: number;
       _dirty: number;
     };

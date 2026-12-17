@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product, Category } from '@/lib/types';
@@ -37,10 +37,11 @@ function CategoryField({
 }) {
   const [open, setOpen] = useState(false);
   const query = text.trim().toLowerCase();
+  // v2.54.0 audit — legacy categories can lack name; .toLowerCase on undefined crashed the dropdown
   const matches = query
-    ? categories.filter((c) => c.name.toLowerCase().includes(query))
+    ? categories.filter((c) => (c.name || '').toLowerCase().includes(query))
     : categories;
-  const exact = query.length > 0 && categories.some((c) => c.name.toLowerCase() === query);
+  const exact = query.length > 0 && categories.some((c) => (c.name || '').toLowerCase() === query);
   const canCreate = query.length > 0 && !exact;
 
   return (
@@ -120,6 +121,10 @@ export default function AddProductScreen() {
   const [sellingPrice, setSellingPrice] = useState('');
   const [lowStockThreshold, setLowStockThreshold] = useState('5');
   const [loading, setLoading] = useState(false);
+  // v2.54.0 audit — same-frame double-tap guard: `loading` state is only set
+  // AFTER two async awaits (category resolve + duplicate check), so two rapid
+  // taps could both pass validation and create the product twice.
+  const saveBusyRef = useRef(false);
   const [existingProduct, setExistingProduct] = useState<Product | null>(null);
 
   const isEditing = !!selectedProductId;
@@ -131,13 +136,14 @@ export default function AddProductScreen() {
         .then(async (product) => {
           if (product) {
             setExistingProduct(product);
-            setName(product.name);
+            setName(product.name || '');
             setCategoryId(product.categoryId);
-            setQuantity(String(product.quantity));
+            // v2.54.0 audit — String(undefined) → "undefined" poisoned every numeric input
+            setQuantity(String(product.quantity ?? ''));
             setBoxNumber(product.boxNumber ?? '');
-            setPurchasePrice(String(product.purchasePrice));
-            setSellingPrice(String(product.sellingPrice));
-            setLowStockThreshold(String(product.lowStockThreshold));
+            setPurchasePrice(String(product.purchasePrice ?? ''));
+            setSellingPrice(String(product.sellingPrice ?? ''));
+            setLowStockThreshold(String(product.lowStockThreshold ?? ''));
             // Category display name — store list first, IndexedDB fallback
             const known = useAppStore
               .getState()
@@ -179,6 +185,8 @@ export default function AddProductScreen() {
   }, [selectedCategoryId, selectedProductId, user?.id]);
 
   const handleSave = async () => {
+    // v2.54.0 audit — ref-level double-submit guard (see saveBusyRef above)
+    if (saveBusyRef.current) return;
     // categoryId may be empty here — a typed category name resolves on save
     if (!name.trim() || !user?.id) {
       toast.error(t('error', language));
@@ -238,7 +246,8 @@ export default function AddProductScreen() {
       try {
         const categoryProducts = await getProductsOffline(user.id, { categoryId: finalCategoryId });
         const isDuplicate = categoryProducts?.some(
-          (p: Product) => p.name.trim().toLowerCase() === name.trim().toLowerCase()
+          // v2.54.0 audit — legacy products can lack name; .trim on undefined killed the duplicate check
+          (p: Product) => (p.name || '').trim().toLowerCase() === name.trim().toLowerCase()
         );
         if (isDuplicate) {
           toast.error(t('duplicateProduct', language));
@@ -250,6 +259,7 @@ export default function AddProductScreen() {
     }
 
     setLoading(true);
+    saveBusyRef.current = true;
     try {
       if (isEditing && selectedProductId) {
         await updateProductOffline(selectedProductId, {
@@ -288,6 +298,7 @@ export default function AddProductScreen() {
         toast.error((error as Error).message || t('error', language));
       }
     } finally {
+      saveBusyRef.current = false;
       setLoading(false);
     }
   };

@@ -235,7 +235,10 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
       if (!alive) return;
       setProducts(ps);
       setCategories(cs);
-    })();
+    })()
+      // v2.54.0 audit — transient IndexedDB failure must not become an
+      // unhandled rejection; the tick/focus bump retries.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
@@ -278,8 +281,13 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
   }, [products, search, catFilter]);
 
   const totals = useMemo(() => {
-    const value = products.reduce((s, p) => s + p.quantity * p.purchasePrice, 0);
-    const low = products.filter((p) => p.quantity <= p.lowStockThreshold).length;
+    // v2.54.0 audit — legacy/corrupt rows can miss numeric fields; raw
+    // arithmetic poisoned the whole stock value with NaN (card showed ₹0).
+    const value = products.reduce(
+      (s, p) => s + (Number(p.quantity) || 0) * (Number(p.purchasePrice) || 0),
+      0
+    );
+    const low = products.filter((p) => (p.quantity || 0) <= (p.lowStockThreshold ?? 0)).length;
     return { value, low, count: products.length };
   }, [products]);
 
@@ -581,7 +589,7 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                     <Td className="hidden lg:table-cell text-[var(--psa-muted)]">{p.boxNumber || '—'}</Td>
                     <Td className="text-right tabular-nums">{fmtMoney(p.purchasePrice)}</Td>
                     <Td className="text-right tabular-nums">{fmtMoney(p.sellingPrice)}</Td>
-                    <Td className="text-right tabular-nums font-semibold">{fmtMoney(p.quantity * p.purchasePrice)}</Td>
+                    <Td className="text-right tabular-nums font-semibold">{fmtMoney((Number(p.quantity) || 0) * (Number(p.purchasePrice) || 0))}</Td>
                     <Td>
                       <div className="flex items-center justify-end gap-1">
                         <button

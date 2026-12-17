@@ -54,7 +54,9 @@ function entryStatus(e: DueEntry): EntryStatus {
 }
 
 function nextDueItem(e: DueEntry): DueScheduleItem | null {
-  const unpaid = (e.schedule || []).filter(it => it.amount - (it.paidAmount || 0) > EPS);
+  // v2.54.0 audit — Number||0 guard: a legacy schedule item without `amount`
+  // produced NaN and silently vanished from "next due"
+  const unpaid = (e.schedule || []).filter(it => (Number(it.amount) || 0) - (it.paidAmount || 0) > EPS);
   if (unpaid.length === 0) return null;
   return unpaid.reduce((a, b) => ((a.dueDate || '9999') <= (b.dueDate || '9999') ? a : b));
 }
@@ -200,7 +202,8 @@ function BillsTab() {
       }
     }
     return Array.from(map.values())
-      .map(g => ({ ...g, totalDue: Math.round(g.totalDue * 100) / 100, bills: g.bills.sort((a, b) => b.date.localeCompare(a.date)) }))
+      // v2.54.0 audit — legacy/cloud bills can lack `date`; raw .localeCompare crashed
+      .map(g => ({ ...g, totalDue: Math.round(g.totalDue * 100) / 100, bills: g.bills.sort((a, b) => (b.date || '').localeCompare(a.date || '')) }))
       .sort((a, b) => b.totalDue - a.totalDue);
   }, [bills]);
 
@@ -369,7 +372,8 @@ function BillsTab() {
                                 #{bill.billNumber} · {bill.date}
                               </p>
                               <p className="text-[11px] text-white/40 truncate">
-                                {bill.items.map(i => `${i.name}×${i.quantity}`).join(', ')}
+                                {/* v2.54.0 audit — legacy bills can lack items[]; .map crashed */}
+                                {(Array.isArray(bill.items) ? bill.items : []).map(i => `${i?.name ?? ''}×${i?.quantity ?? 0}`).join(', ')}
                               </p>
                             </div>
                             <span className="text-sm font-bold text-red-400 shrink-0">
@@ -531,9 +535,10 @@ function EntryTab() {
     const q = query.trim().toLowerCase();
     if (!q) return entries;
     return entries.filter(e =>
-      e.customerName.toLowerCase().includes(q) ||
+      // v2.54.0 audit — legacy rows can lack these strings; .toLowerCase crashed
+      (e.customerName || '').toLowerCase().includes(q) ||
       (e.customerMobile || '').includes(q) ||
-      e.productName.toLowerCase().includes(q)
+      (e.productName || '').toLowerCase().includes(q)
     );
   }, [entries, query]);
 
@@ -872,7 +877,7 @@ function EntryTab() {
                          
                         <img src={e.customerPhotoDataUrl} alt={e.customerName} className="w-full h-full object-cover" />
                       ) : (
-                        <span className="text-sm font-bold text-amber-300">{e.customerName.charAt(0).toUpperCase()}</span>
+                        <span className="text-sm font-bold text-amber-300">{(e.customerName || '?').charAt(0).toUpperCase()}</span>
                       )}
                     </span>
                     <div className="min-w-0">
@@ -928,7 +933,7 @@ function EntryTab() {
                         </div>
                         <div className="min-w-0 grow grid grid-cols-2 gap-1 text-[10px]">
                           <span className="text-white/40">{t('deAmount', language)}</span>
-                          <span className="font-bold text-white/80 text-right tabular-nums">₹{e.amount.toLocaleString('en-IN')}</span>
+                          <span className="font-bold text-white/80 text-right tabular-nums">₹{(Number(e.amount) || 0).toLocaleString('en-IN')}</span>
                           <span className="text-white/40">{t('deCollectedOf', language)}</span>
                           <span className="font-bold text-emerald-300 text-right tabular-nums">₹{(e.paidAmount || 0).toLocaleString('en-IN')}</span>
                           <span className="text-white/40">{t('deEntryDate', language)}</span>
@@ -951,7 +956,9 @@ function EntryTab() {
                         <div className="space-y-1.5">
                           <p className="text-[10px] font-bold text-white/40 uppercase tracking-wide">{t('deSchedule', language)}</p>
                           {e.schedule.map((it, ix) => {
-                            const done = it.amount - (it.paidAmount || 0) <= EPS;
+                            // v2.54.0 audit — Number||0 guards: legacy items without amount
+                            // made `done` NaN-false and printed ₹NaN
+                            const done = (Number(it.amount) || 0) - (it.paidAmount || 0) <= EPS;
                             const part = !done && (it.paidAmount || 0) > EPS;
                             return (
                               <div
@@ -972,7 +979,7 @@ function EntryTab() {
                                     {t('deKisti', language)} {ix + 1} · {it.dueDate || '—'}
                                   </p>
                                   <p className="text-[9px] text-white/40 tabular-nums">
-                                    {part ? `₹${(it.paidAmount || 0).toLocaleString('en-IN')} / ` : ''}₹{it.amount.toLocaleString('en-IN')}
+                                    {part ? `₹${(it.paidAmount || 0).toLocaleString('en-IN')} / ` : ''}₹{(Number(it.amount) || 0).toLocaleString('en-IN')}
                                     {it.paidAt ? ` · ${t('dePaidOn', language)} ${paidDayLocal(it.paidAt)}` : ''}
                                   </p>
                                 </div>

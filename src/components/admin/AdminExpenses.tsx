@@ -89,7 +89,10 @@ export default function AdminExpenses() {
       if (!alive) return;
       setExpenses(rows.expenses);
       if (user?.shopName) setShopName(user.shopName);
-    })();
+    })()
+      // v2.54.0 audit — transient IndexedDB failure must not become an
+      // unhandled rejection; the tick/focus bump retries.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };

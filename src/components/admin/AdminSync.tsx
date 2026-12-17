@@ -65,7 +65,10 @@ export default function AdminSync() {
       if (user?.shopName) setShopName(user.shopName);
       const acct = getSyncAccount();
       if (acct) setAccountState(acct);
-    })();
+    })()
+      // v2.54.0 audit — transient IndexedDB failure must not become an
+      // unhandled rejection; the tick/status bump retries.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };

@@ -2922,9 +2922,18 @@ export async function createBillOffline(data: {
   // allocation and the save run inside ONE IndexedDB transaction, so a
   // double-tap or racing call can never mint two bills for one stock-out
   // transaction or allocate the same number twice.
+  // v2.54.0 audit — the tx now also covers the LINKED transaction: a bill
+  // created with a discount used to leave the stock-out transaction at its
+  // full pre-discount total, so every profit surface (Profit tab, dashboard,
+  // day drill-down, reports) counted revenue the customer never paid — the
+  // profit calculator overstated profit by exactly the discount amount
+  // (₹150 sale − ₹20 discount = ₹130 collected, profit still showed ₹150 −
+  // cost). The sale row is now restated to the after-discount revenue
+  // (pre-GST, same basis cart SELL rows use) inside the same atomic tx.
   const db = await getOfflineDB();
-  const tx = db.transaction('bills', 'readwrite');
+  const tx = db.transaction(['bills', 'transactions'], 'readwrite');
   const billsOs = tx.objectStore('bills');
+  const txnsOs = tx.objectStore('transactions');
   const existingBills = await billsOs.index('by-userId').getAll(data.userId);
 
   // v2.48.0 audit fix: cart bills store EVERY cart-line txn id in
@@ -3003,6 +3012,34 @@ export async function createBillOffline(data: {
   };
 
   void billsOs.put(bill);
+
+  // v2.54.0 audit — restate the linked sale to the after-discount revenue so
+  // profit math matches what the customer actually paid. Only a live,
+  // uncorrected, un-voided sale row is touched; anything else (legacy
+  // imports, missing row, other user's row) is left untouched — the bill is
+  // still created.
+  if (discountAmount > 0) {
+    const linkedTxn = await txnsOs.get(data.transactionId) as
+      | OfflineDBSchema['transactions']['value']
+      | undefined;
+    if (
+      linkedTxn &&
+      linkedTxn.userId === data.userId &&
+      isSaleType(linkedTxn.type) &&
+      !linkedTxn.correction &&
+      !linkedTxn.billDeleted
+    ) {
+      // FIFO cost snapshot (linkedTxn.product) stays EXACTLY as captured —
+      // only the revenue side is restated (pre-GST, like cart SELL rows).
+      void txnsOs.put({
+        ...linkedTxn,
+        totalAmount: afterDiscount,
+        unitPrice: qty > 0 ? round2(afterDiscount / qty) : linkedTxn.unitPrice,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      });
+    }
+  }
   await tx.done;
 
   notifyLocalDataChanged(data.userId);

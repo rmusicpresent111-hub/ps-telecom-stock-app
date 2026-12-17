@@ -15,8 +15,9 @@ const ProductItem = memo(function ProductItem({ product, categoryName, onTap }: 
   categoryName: string;
   onTap: (product: Product) => void;
 }) {
-  const profit = product.sellingPrice - product.purchasePrice;
-  const isLow = product.quantity <= product.lowStockThreshold;
+  // v2.54.0 audit — Number||0 guards: legacy products can lack prices/quantity (NaN "₹NaN" + false Low Stock)
+  const profit = (Number(product.sellingPrice) || 0) - (Number(product.purchasePrice) || 0);
+  const isLow = (Number(product.quantity) || 0) <= (Number(product.lowStockThreshold) || 0);
   return (
     <button
       onClick={() => onTap(product)}
@@ -108,7 +109,8 @@ export default function ProductListScreen() {
     const q = localSearch.trim().toLowerCase();
     if (!q) return products;
     return products.filter(p =>
-      p.name.toLowerCase().includes(q) ||
+      // v2.54.0 audit — legacy rows can lack name; .toLowerCase on undefined crashed the whole list
+      (p.name || '').toLowerCase().includes(q) ||
       (p.boxNumber ? p.boxNumber.toLowerCase().includes(q) : false)
     );
   }, [products, localSearch]);

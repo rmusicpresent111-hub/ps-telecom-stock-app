@@ -67,7 +67,10 @@ export default function AdminExtraIncome() {
       const rows = await getExtraIncomeOffline(DEFAULT_USER_ID);
       if (!alive) return;
       setIncomes(rows);
-    })();
+    })()
+      // v2.54.0 audit — transient IndexedDB failure must not become an
+      // unhandled rejection; the tick/focus bump retries.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };

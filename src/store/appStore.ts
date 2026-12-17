@@ -162,11 +162,13 @@ export const useAppStore = create<AppState>()(
 
       // Data
       categories: [],
-      setCategories: (cats) => set({ categories: cats }),
+      // v2.54.0 audit — Array.isArray guards: a cloud/API payload of undefined
+      // (or a non-array) would poison every `.map`/`.filter` consumer with a crash
+      setCategories: (cats) => set({ categories: Array.isArray(cats) ? cats : [] }),
       products: [],
-      setProducts: (prods: Product[]) => set({ products: prods }),
+      setProducts: (prods: Product[]) => set({ products: Array.isArray(prods) ? prods : [] }),
       transactions: [],
-      setTransactions: (txns: Transaction[]) => set({ transactions: txns }),
+      setTransactions: (txns: Transaction[]) => set({ transactions: Array.isArray(txns) ? txns : [] }),
 
       // Search
       searchQuery: '',

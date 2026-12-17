@@ -240,10 +240,17 @@ async function d1Query<T = Row>(sql: string, params: unknown[] = []): Promise<T[
     if (body.ok !== true) throw new Error(`D1: ${body.error || 'statement failed'}`);
     return (body.rows ?? []) as T[];
   })();
+  // v2.54.0 audit — clear the timeout timer once the race settles; previously
+  // EVERY request left a stray 25s timer behind (the route's own rule: never
+  // leave a stray abort timer). Harmless but wasteful; also lets failed timers
+  // GC promptly on long offline stretches.
+  let timerId: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    setTimeout(() => reject(new Error('D1: request timeout')), REQUEST_TIMEOUT_MS);
+    timerId = setTimeout(() => reject(new Error('D1: request timeout')), REQUEST_TIMEOUT_MS);
   });
-  return Promise.race([exec, timeout]);
+  return Promise.race([exec, timeout]).finally(() => {
+    if (timerId !== undefined) clearTimeout(timerId);
+  });
 }
 
 /** Query with automatic schema repair + one retry (survives table drops). */
@@ -293,6 +300,7 @@ let pullWatermark = 0; // server domain (sync_data.updated_at)
 let pushWatermark = 0; // DEVICE domain — pushes are selected by record time > this
 let lastHealAt = 0;
 let lastServerNow = 0;
+let lastServerNowAt = 0; // v2.54.0 audit — device-clock time of the lastServerNow sample (drives the serverNowMs projection)
 let encKey: CryptoKey | null = null; // AES-GCM payload key for the connected account
 let currentSyncId = '';
 const tombstoneCache = new Map<string, number>(); // "store:id" → deleted_at (server domain)
@@ -321,11 +329,43 @@ function nowMs(): number {
  * of trusting the raw clock, and cap the projection at 7 days of drift.
  */
 function serverNowMs(): number {
-  if (lastServerNow > 0 && clockOffsetUpdatedAt > 0) {
-    const projected = lastServerNow + (Date.now() - clockOffsetUpdatedAt);
-    if (Math.abs(projected - Date.now()) < 7 * 24 * 60 * 60 * 1000) return projected;
+  // v2.54.0 audit — the projection used to REQUIRE clockOffsetUpdatedAt > 0,
+  // which is never set when the measured offset exceeds CLOCK_OFFSET_MAX_MS —
+  // exactly the badly-wrong-clock case this function exists for. The fallback
+  // then returned the RAW device clock, so a >48h-skewed device published
+  // versions stamped months/years ahead (or behind) and permanently poisoned
+  // every other device's pull watermark ("kokhono ashe na" again). Project
+  // from the SAMPLE time instead and trust it while the measurement is <7
+  // days old: identical results for sane clocks (sample refreshed every
+  // cycle), correct server-domain stamps for pathological ones. The 7-day
+  // cap now bounds the EXTRAPOLATION, not the difference from a skewed local
+  // clock (a correct projection looks "insane" next to a wrong clock).
+  if (
+    lastServerNow > 0 &&
+    lastServerNowAt > 0 &&
+    Date.now() - lastServerNowAt < 7 * 24 * 60 * 60 * 1000
+  ) {
+    return lastServerNow + (Date.now() - lastServerNowAt);
   }
   return nowMs();
+}
+
+/**
+ * v2.54.0 audit — cloud-safe version for a DEVICE-domain timestamp.
+ * Outgoing versions are max(recordVer, serverNow) — but recordVer is the
+ * row's updatedAt in the DEVICE clock domain, so a device whose clock runs
+ * years ahead published versions years ahead: every other device's pull
+ * watermark jumped to that future and their real-time updates were skipped
+ * by the watermark pull until real time caught up (the exact "kokhono ashe
+ * kokhono ashe na" disease the server-domain versioning was built to kill).
+ * Clamp the device-domain contribution to serverNow + CLOCK_OFFSET_MAX_MS —
+ * a strict no-op for any clock inside the trusted ±48h band, a hard bound
+ * for the pathological ones (skewed pushes/deletes now age out of other
+ * devices' watermarks within ≤48h instead of never).
+ */
+function cloudSafeVer(deviceTs: number): number {
+  const sNow = serverNowMs();
+  return Math.min(Math.max(deviceTs, sNow), sNow + CLOCK_OFFSET_MAX_MS);
 }
 
 function recordVersionEpoch(row: Record<string, unknown>): number {
@@ -446,6 +486,10 @@ async function refreshClockOffset(): Promise<void> {
         clockOffsetUpdatedAt = Date.now();
       }
       lastServerNow = serverNow;
+      // v2.54.0 audit — record the sample time even when the offset is
+      // clamped out: serverNowMs's projection needs it to normalise stamps
+      // for clocks skewed beyond CLOCK_OFFSET_MAX_MS.
+      lastServerNowAt = Date.now();
     }
   } catch {
     /* clock sync is best-effort; pushes proceed with local stamps */
@@ -637,7 +681,11 @@ async function pushPendingDeletes(syncId: string): Promise<void> {
     const idx = k.indexOf(':');
     const storeName = k.slice(0, idx);
     const itemId = k.slice(idx + 1);
-    tombVerLast = Math.max(tombVerLast + 1, serverNowMs(), deletedAt);
+    // v2.54.0 audit — deletedAt is DEVICE-domain: an ahead-clock device's
+    // delete stamped its tombstone years into the future, poisoning every
+    // other device's pull watermark and erasing newer edits tomb-guarded by
+    // it. Clamp it like every other device stamp (see cloudSafeVer).
+    tombVerLast = Math.max(tombVerLast + 1, cloudSafeVer(deletedAt));
     items.push({
       store: TOMB_STORE,
       id: `t:${storeName}:${itemId}`,
@@ -645,7 +693,18 @@ async function pushPendingDeletes(syncId: string): Promise<void> {
       ver: tombVerLast,
     });
   }
-  await pushDataItems(syncId, items, key);
+  const pushed = await pushDataItems(syncId, items, key);
+
+  // v2.54.0 audit — only tombstones the server actually ACKed may drive the
+  // cloud DELETE + queue clear below. pushDataItems deliberately does NOT
+  // throw when some rows fail standalone (one poison row must not block its
+  // siblings) — the old code then cleared the ENTIRE queue and deleted the
+  // cloud data rows anyway, so a tombstone INSERT that failed left behind no
+  // delete marker while its data row vanished → other devices' integrity
+  // pass re-asserted the "deleted" row everywhere (the delete was lost).
+  // Failed tombstones stay queued and re-push next cycle (idempotent upsert).
+  const pushedTombVers = new Map<string, number>(); // "store:id" → pushed cloud ver
+  for (const it of pushed) pushedTombVers.set(String(it.id).slice(2), it.ver);
 
   // remove the cloud data rows these tombstones hide (OR-groups of pairs)
   // v2.53.0 audit fix — version-bounded DELETE: the old statement had NO ver
@@ -655,9 +714,7 @@ async function pushPendingDeletes(syncId: string): Promise<void> {
   // multi-device edit loss. Each pair is now bounded to its own tombstone's
   // pushed ver: rows pushed AFTER the tomb (updated_at > ver) survive, and
   // the LWW pull treats them as the winner exactly like every other guard.
-  const tombVers = new Map<string, number>();
-  for (const it of items) tombVers.set(String(it.id).slice(2), it.ver); // "t:store:id" → "store:id"
-  const pairs = [...tombVers.entries()].map(([k, ver]) => {
+  const pairs = [...pushedTombVers.entries()].map(([k, ver]) => {
     const idx = k.indexOf(':');
     return { storeName: k.slice(0, idx), itemId: k.slice(idx + 1), ver };
   });
@@ -668,11 +725,15 @@ async function pushPendingDeletes(syncId: string): Promise<void> {
     await d1QuerySafe(`DELETE FROM sync_data WHERE user_id=? AND (${conds})`, params);
   }
 
-  // clear the local queue + refresh the resurrection-guard cache
+  // clear the local queue + refresh the resurrection-guard cache (ACKed only)
   const tx = db.transaction('pendingDeletes', 'readwrite');
-  for (const p of pending) void tx.store.delete(p.id);
+  for (const p of pending) {
+    if (pushedTombVers.has(`${p.storeName}:${p.itemId}`)) void tx.store.delete(p.id);
+  }
   await tx.done;
-  for (const [k, deletedAt] of seen.entries()) tombstoneCache.set(k, deletedAt);
+  for (const [k, deletedAt] of seen.entries()) {
+    if (pushedTombVers.has(k)) tombstoneCache.set(k, deletedAt);
+  }
 }
 
 function collectPushCandidates(
@@ -700,7 +761,7 @@ function collectPushCandidates(
     // below every other device's pull watermark, so those rows NEVER arrived
     // ("kokhono ashe kokhono ashe na"). Selection stays record-based (only
     // re-edited rows are picked); only the published version is normalised.
-    const pushVer = Math.max(recordVer, serverNowMs());
+    const pushVer = cloudSafeVer(recordVer); // v2.54.0 audit — clamp device-domain stamp (see cloudSafeVer)
     const sv = typeof row._sv === 'number' ? row._sv : 0;
     if (sv && sv >= pushVer) continue; // echo guard: row came from the cloud unchanged
     // resurrection guard: a newer tombstone for this id exists — drop locally instead.
@@ -1026,7 +1087,14 @@ async function remapCategoryProducts(fromId: string, toId: string): Promise<numb
   const tx = db.transaction('products', 'readwrite');
   for (const p of prods) {
     if (p.categoryId !== fromId) continue;
-    void tx.store.put({ ...p, categoryId: toId, updatedAt: nowIso, _dirty: dirty } as unknown as Row);
+    // v2.54.0 audit — TOCTOU: the product list was read OUTSIDE this write
+    // tx, so a sale/stock edit landing between the read and the put was
+    // overwritten with the stale snapshot (its stock/price change silently
+    // reverted AND re-pushed). Re-read inside the tx like markPushedRows /
+    // applyPulledRow do; skip rows that vanished or were already remapped.
+    const cur = (await tx.store.get(p.id)) as unknown as Row | undefined;
+    if (!cur || cur.categoryId !== fromId) continue;
+    void tx.store.put({ ...cur, categoryId: toId, updatedAt: nowIso, _dirty: dirty } as unknown as Row);
     n++;
   }
   await tx.done;
@@ -1328,7 +1396,7 @@ async function integrityPass(syncId: string, key: CryptoKey): Promise<void> {
         // rows would linger and reach fresh devices).
         if (wipeMarkerVer > 0 && recordVersionEpoch(row) < wipeMarkerVer) continue;
         const recordVer = recordVersionEpoch(row);
-        const pushVer = Math.max(recordVer, serverNowMs());
+        const pushVer = cloudSafeVer(recordVer); // v2.54.0 audit — clamp device-domain stamp (see cloudSafeVer)
         {
           const t = tombstoneCache.get(tombKey(store, id));
           if (t !== undefined && t >= pushVer) continue; // legitimately deleted elsewhere
@@ -1418,8 +1486,15 @@ async function pullOnce(syncId: string): Promise<{ ok: boolean; error?: string }
           // the next pull must still reject pre-wipe rows).
           if (r.id === WIPE_MARKER_ID && payload.sid === WIPE_MARKER_STORE) {
             if (ver > wipeMarkerVer) {
-              wipeMarkerVer = ver;
+              // v2.54.0 audit — record the marker ver only AFTER the sweep
+              // succeeds: a failed sweep now throws → this pull aborts
+              // BEFORE the pull watermark advances → the marker is
+              // re-delivered next cycle and the (idempotent) sweep retries.
+              // The old order stamped the ver first and saved WM_WIPE
+              // unconditionally even on failure, so an incomplete "Reset All
+              // Data" was never retried and stale rows lingered forever.
               await applyWipeSweep(ver);
+              wipeMarkerVer = ver;
               await saveWatermark(WM_WIPE, syncId, ver);
             }
             continue;
@@ -1500,9 +1575,14 @@ async function healPass(syncId: string): Promise<void> {
   // busy-return schedules a retry via pushAgainAfterCycle, nothing is lost).
   syncing = true;
   const key = encKey;
-  const db = await getOfflineDB();
 
   try {
+    // v2.54.0 audit — getOfflineDB() used to run OUTSIDE this try: one
+    // rejection (corrupt/unavailable IndexedDB) left `syncing` stuck TRUE
+    // forever — every later push/pull/heal busy-returned and cloud sync was
+    // bricked until page reload — and surfaced as an unhandled rejection
+    // from the poll loop. Move it inside so the catch + finally handle it.
+    const db = await getOfflineDB();
     // v2.52.0 audit — one-time cleanup of legacy billingSettings cloud rows:
     // they were pushed under the literal id "undefined" (the store has no id
     // field) and could never pass any device's payload-integrity check, so
@@ -1596,7 +1676,7 @@ async function healPass(syncId: string): Promise<void> {
           console.warn(`[d1-sync] ${store}/${id} payload exceeds ${MAX_PAYLOAD_JSON} chars — skipped (shrink its photos/QR)`);
           continue;
         }
-        missing.push({ store, id, payload, ver: Math.max(ver, serverNowMs()) });
+        missing.push({ store, id, payload, ver: cloudSafeVer(ver) }); // v2.54.0 audit — clamp device-domain stamp (see cloudSafeVer)
         if (missing.length + pushed >= HEAL_MAX_MISSING) break;
       }
       if (missing.length > 0) {
@@ -1627,31 +1707,34 @@ async function healPass(syncId: string): Promise<void> {
 async function applyWipeSweep(markerVer: number): Promise<void> {
   const db = await getOfflineDB();
   let n = 0;
-  try {
-    for (const store of SYNCED_STORES) {
-      if (store === 'billingSettings') {
-        const row = (await db.get('billingSettings', DEFAULT_USER_ID)) as unknown as Row | undefined;
-        if (row && recordVersionEpoch(row) < markerVer) {
-          await db.delete('billingSettings', DEFAULT_USER_ID);
-          n++;
-        }
-        continue;
+  // v2.54.0 audit — the old catch+return was a lie about the caller: pullOnce
+  // saves WM_WIPE and advances the pull watermark right after this returns,
+  // so a FAILED sweep was persisted as "done" and never retried (this
+  // session or after reboot) — pre-wipe rows lingered locally forever and
+  // were then re-asserted into the cloud by nothing (their epoch guard kept
+  // them) but also never cleaned. Failures now propagate to pullOnce, which
+  // aborts the cycle before its watermark advances so the marker is
+  // re-delivered and the sweep (idempotent) retries next cycle.
+  for (const store of SYNCED_STORES) {
+    if (store === 'billingSettings') {
+      const row = (await db.get('billingSettings', DEFAULT_USER_ID)) as unknown as Row | undefined;
+      if (row && recordVersionEpoch(row) < markerVer) {
+        await db.delete('billingSettings', DEFAULT_USER_ID);
+        n++;
       }
-      const tx = db.transaction(store as 'products', 'readwrite');
-      let cursor = await tx.store.openCursor();
-      while (cursor) {
-        const row = cursor.value as unknown as Row;
-        if (recordVersionEpoch(row) < markerVer) {
-          void cursor.delete();
-          n++;
-        }
-        cursor = await cursor.continue();
-      }
-      await tx.done;
+      continue;
     }
-  } catch (err) {
-    console.warn('[d1-sync] wipe sweep failed:', (err as Error)?.message);
-    return; // watermark not saved below keeps the marker re-pullable
+    const tx = db.transaction(store as 'products', 'readwrite');
+    let cursor = await tx.store.openCursor();
+    while (cursor) {
+      const row = cursor.value as unknown as Row;
+      if (recordVersionEpoch(row) < markerVer) {
+        void cursor.delete();
+        n++;
+      }
+      cursor = await cursor.continue();
+    }
+    await tx.done;
   }
   if (n > 0) console.info(`[d1-sync] wipe marker applied — cleared ${n} local rows`);
 }
@@ -1711,7 +1794,12 @@ async function normalizeUserIds(): Promise<void> {
       const tx = db.transaction(store as 'products', 'readwrite');
       for (const r of all) {
         if (r.userId === DEFAULT_USER_ID) continue;
-        void tx.store.put({ ...r, userId: DEFAULT_USER_ID } as unknown as Row);
+        // v2.54.0 audit — TOCTOU: `all` was read before this tx; a concurrent
+        // pull apply could have already fixed/updated the row — re-read
+        // inside the tx so the stale snapshot never overwrites fresh data.
+        const cur = (await tx.store.get(r.id)) as unknown as Row | undefined;
+        if (!cur || cur.userId === DEFAULT_USER_ID) continue;
+        void tx.store.put({ ...cur, userId: DEFAULT_USER_ID } as unknown as Row);
         fixed++;
       }
       await tx.done;

@@ -194,9 +194,11 @@ export default function DailyBookScreen() {
   const handleEditCash = (entry: CashEntry) => {
     setEditingCashId(entry.id);
     setCashDate(entry.date);
-    setHandCashInput(entry.handCash.toString());
-    setLiquidCashInput(entry.liquidCash.toString());
-    setCashNote(entry.note);
+    // v2.54.0 audit — legacy rows can lack handCash/liquidCash/note;
+    // .toString() on undefined crashed and "undefined" poisoned the inputs
+    setHandCashInput(String(Number(entry.handCash) || 0));
+    setLiquidCashInput(String(Number(entry.liquidCash) || 0));
+    setCashNote(entry.note || '');
     setShowCashForm(true);
   };
 
@@ -272,9 +274,10 @@ export default function DailyBookScreen() {
   const handleEditExpense = (exp: Expense) => {
     setEditingExpenseId(exp.id);
     setExpenseDate(exp.date);
-    setExpenseAmount(exp.amount.toString());
-    setExpenseCategory(exp.category);
-    setExpenseDesc(exp.description);
+    // v2.54.0 audit — legacy rows can lack amount/category/description; .toString() crashed
+    setExpenseAmount(String(Number(exp.amount) || 0));
+    setExpenseCategory(exp.category || 'other');
+    setExpenseDesc(exp.description || '');
     setShowExpenseForm(true);
   };
 
@@ -302,7 +305,8 @@ export default function DailyBookScreen() {
   };
 
   const formatCurrency = (amount: number) => {
-    return '₹' + amount.toLocaleString(isBn ? 'bn-BD' : isHi ? 'hi-IN' : 'en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    // v2.54.0 audit — Number||0 coercion: a legacy NaN/undefined amount printed "₹NaN"
+    return '₹' + Number(amount || 0).toLocaleString(isBn ? 'bn-BD' : isHi ? 'hi-IN' : 'en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
   };
 
   // Group history by date
@@ -311,7 +315,8 @@ export default function DailyBookScreen() {
       ...cashEntries.map(e => ({ date: e.date, type: 'cash' as const, data: e as CashEntry | Expense })),
       ...expenses.map(e => ({ date: e.date, type: 'expense' as const, data: e as CashEntry | Expense })),
     ];
-    allItems.sort((a, b) => b.date.localeCompare(a.date));
+    // v2.54.0 audit — legacy rows can lack `date`; undefined.localeCompare crashed the history sort
+    allItems.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
     const grouped: Record<string, { date: string; items: { type: 'cash' | 'expense'; data: CashEntry | Expense }[] }> = {};
     allItems.forEach(item => {

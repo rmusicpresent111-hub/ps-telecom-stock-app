@@ -202,7 +202,12 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
       if (!alive) return;
       setEntries(rows);
       setLoading(false);
-    })();
+    })()
+      // v2.54.0 audit — transient IndexedDB failure must not become an
+      // unhandled rejection (loading would spin forever); the tick retries.
+      .catch(() => {
+        if (alive) setLoading(false);
+      });
     return () => { alive = false; };
   }, [tick]);
 

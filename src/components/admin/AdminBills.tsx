@@ -103,7 +103,10 @@ export default function AdminBills() {
       });
       if (!alive) return;
       setBills(rows);
-    })();
+    })()
+      // v2.54.0 audit — transient IndexedDB failure must not become an
+      // unhandled rejection; the tick/focus bump retries.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };

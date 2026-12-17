@@ -18,6 +18,7 @@ import {
   type GeneratedPdf,
 } from '@/lib/bill-pdf';
 import { toastWhatsappResult } from '@/lib/share-toasts';
+import { registerBackModal } from '@/lib/modal-back';
 import { computeGst, normalizeGstMode, round2 } from '@/lib/gst';
 import { BillingSettings, Bill, PaymentMethod, BillTemplateId } from '@/lib/types';
 import { ArrowLeft, FileText, Loader2, Trash2, Download, Share2, MessageCircle, ExternalLink, BadgeIndianRupee, Printer } from 'lucide-react';
@@ -44,6 +45,15 @@ export default function InvoiceScreen() {
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  // v2.54.0 audit — hardware/browser back closes the open dialog instead of
+  // navigating the screen beneath it (same contract as HistoryScreen's delete
+  // dialog and the printer picker's own behaviour; an unregistered back press
+  // popped the screen while the dialog stayed visually on top).
+  useEffect(() => {
+    if (!showDeleteConfirm) return;
+    return registerBackModal(() => setShowDeleteConfirm(false));
+  }, [showDeleteConfirm]);
 
   // create-mode form
   const [customerName, setCustomerName] = useState('');
@@ -182,6 +192,13 @@ export default function InvoiceScreen() {
   const [printing, setPrinting] = useState(false);
   const [tplSaving, setTplSaving] = useState(false);
   const [printerModal, setPrinterModal] = useState<{ bill: Bill; devices: BtDevice[] } | null>(null);
+
+  // v2.54.0 audit — hardware/browser back closes the printer picker instead of
+  // navigating beneath it (same contract as the delete dialog above).
+  useEffect(() => {
+    if (!printerModal) return;
+    return registerBackModal(() => setPrinterModal(null));
+  }, [printerModal]);
 
   /** Switch the receipt template right on the bill screen (persisted + synced). */
   const handleTemplateChange = useCallback(async (tpl: BillTemplateId) => {
@@ -371,8 +388,14 @@ export default function InvoiceScreen() {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }, [makePdf]);
 
+  // v2.54.0 audit — double-tap guard: the confirm dialog stays mounted while
+  // the await runs, and a second tap used to fire deleteBillOffline twice
+  // (second call throws "Bill not found" → a wrong error toast right after
+  // the success toast).
+  const deleteBusyRef = useRef(false);
   const handleDelete = useCallback(async () => {
-    if (!user?.id || !bill) return;
+    if (!user?.id || !bill || deleteBusyRef.current) return;
+    deleteBusyRef.current = true;
     try {
       await deleteBillOffline(bill.id, user.id);
       toast.success(t('billDeleted', language));
@@ -380,6 +403,8 @@ export default function InvoiceScreen() {
       navigateToTab('history');
     } catch {
       toast.error(t('error', language));
+    } finally {
+      deleteBusyRef.current = false;
     }
   }, [user?.id, bill, language, navigateToTab, setHistoryView]);
 

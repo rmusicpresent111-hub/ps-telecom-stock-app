@@ -54,12 +54,16 @@ function groupByDate<T extends { date: string }>(
 ): DayGroup<T>[] {
   const map = new Map<string, T[]>();
   for (const row of rows) {
-    const list = map.get(row.date) || [];
+    // v2.54.0 audit — legacy/cloud rows can lack `date`; using it raw as a Map
+    // key made `undefined` a key and crashed the sort below on
+    // `undefined.localeCompare`. Coerce to string so grouping can never throw.
+    const key = String(row.date ?? '');
+    const list = map.get(key) || [];
     list.push(row);
-    map.set(row.date, list);
+    map.set(key, list);
   }
   return Array.from(map.entries())
-    .sort((a, b) => b[0].localeCompare(a[0]))
+    .sort((a, b) => (b[0] || '').localeCompare(a[0] || ''))
     .map(([date, list]) => {
       const totals = computeTotals(list);
       return { date, label: prettyDate(date, lang), rows: list, count: list.length, ...totals };
@@ -94,7 +98,8 @@ const TransactionItem = memo(function TransactionItem({ txn, typeColor, typeLabe
           </div>
         </div>
         <div className="text-right ml-3">
-          <p className={`text-sm font-bold ${typeColor.text}`}>₹{txn.totalAmount.toLocaleString()}</p>
+          {/* v2.54.0 audit — legacy rows may lack totalAmount; raw .toLocaleString crashed */}
+          <p className={`text-sm font-bold ${typeColor.text}`}>₹{(Number(txn.totalAmount) || 0).toLocaleString()}</p>
           <p className="text-[10px] text-white/40">
             {new Date(txn.createdAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
           </p>
@@ -207,16 +212,18 @@ export default function HistoryScreen() {
 
   const txnGroups = useMemo(
     () => groupByDate(filteredTxns, language, (rows) => ({
-      salesTotal: rows.filter(r => isRevenueSale(r)).reduce((s, r) => s + r.totalAmount, 0),
-      secondaryTotal: rows.filter(r => r.type === 'STOCK_IN').reduce((s, r) => s + r.totalAmount, 0),
+      // v2.54.0 audit — Number||0 guards stop NaN totals from legacy rows
+      salesTotal: rows.filter(r => isRevenueSale(r)).reduce((s, r) => s + (Number(r.totalAmount) || 0), 0),
+      secondaryTotal: rows.filter(r => r.type === 'STOCK_IN').reduce((s, r) => s + (Number(r.totalAmount) || 0), 0),
     })),
     [filteredTxns, language]
   );
 
   const billGroups = useMemo(
     () => groupByDate(filteredBills, language, (rows) => ({
-      salesTotal: rows.reduce((s, b) => s + b.total, 0),
-      secondaryTotal: rows.reduce((s, b) => s + b.dueAmount, 0),
+      // v2.54.0 audit — Number||0 guards stop NaN totals from legacy rows
+      salesTotal: rows.reduce((s, b) => s + (Number(b.total) || 0), 0),
+      secondaryTotal: rows.reduce((s, b) => s + (Number(b.dueAmount) || 0), 0),
     })),
     [filteredBills, language]
   );
@@ -535,7 +542,8 @@ const BillCard = memo(function BillCard({ bill, busy, language, paymentLabel, on
             </div>
             <p className="text-sm font-medium text-white/90 mt-1.5 truncate">{bill.customerName}</p>
             <p className="text-[11px] text-white/50 truncate">
-              {bill.items.map(i => `${i.name} ×${i.quantity}`).join(', ')}
+              {/* v2.54.0 audit — cloud-synced bills can lack items[]; .map crashed */}
+              {(Array.isArray(bill.items) ? bill.items : []).map(i => `${i?.name ?? ''} ×${i?.quantity ?? 0}`).join(', ')}
             </p>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-[10px] text-white/40">{bill.customerMobile}</span>
@@ -544,7 +552,9 @@ const BillCard = memo(function BillCard({ bill, busy, language, paymentLabel, on
           </div>
           <div className="text-right ml-3 shrink-0">
             <p className="text-sm font-bold text-emerald-400">₹{formatMoney(bill.total)}</p>
-            <p className="text-[10px] text-white/40">{formatDate(bill.date)}</p>
+            {/* v2.54.0 audit — formatDate does iso.slice internally; a legacy bill
+                without `date` crashed. Empty string falls through to its NaN guard. */}
+            <p className="text-[10px] text-white/40">{formatDate(bill.date || '')}</p>
           </div>
         </div>
       </button>

@@ -443,8 +443,11 @@ export default function ReportsScreen() {
                       </div>
                       <div>
                         <p className="text-[9px] text-white/40">Profit</p>
+                        {/* v2.54.0 audit — keep the minus sign on negative profit:
+                            Math.abs() alone rendered ₹-950 losses as a bare
+                            "₹950" (red, but sign-less) in the expanded breakdown. */}
                         <p className={`text-xs font-medium ${cat.totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                          ₹{Math.abs(cat.totalProfit).toLocaleString()}
+                          {cat.totalProfit < 0 ? '-' : ''}₹{Math.abs(cat.totalProfit).toLocaleString()}
                         </p>
                       </div>
                     </div>
@@ -513,8 +516,10 @@ export default function ReportsScreen() {
                     </div>
                     <div>
                       <p className="text-[10px] text-white/40">{t('profit', language)}</p>
+                      {/* v2.54.0 audit — keep the minus sign on negative profit:
+                          category/daily/monthly tiles stripped it via Math.abs(). */}
                       <p className={`text-xs font-medium ${profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                        ₹{Math.abs(profit).toLocaleString()}
+                        {profit < 0 ? '-' : ''}₹{Math.abs(profit).toLocaleString()}
                       </p>
                     </div>
                   </div>

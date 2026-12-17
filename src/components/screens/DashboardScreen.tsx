@@ -283,10 +283,11 @@ export default function DashboardScreen() {
   }, [searchQuery, navigateToTab]);
 
   // Memoize computed values
-  const totalSaleAmount = useMemo(() => saleOverview.reduce((sum, d) => sum + d.sales, 0), [saleOverview]);
-  const totalSoldItems = useMemo(() => saleOverview.reduce((sum, d) => sum + d.quantity, 0), [saleOverview]);
-  const totalStockQty = useMemo(() => stockOverview.reduce((sum, d) => sum + d.quantity, 0), [stockOverview]);
-  const totalStockVal = useMemo(() => stockOverview.reduce((sum, d) => sum + d.value, 0), [stockOverview]);
+  // v2.54.0 audit — Number||0 guards: legacy chart rows without sales/quantity/value poisoned the sums with NaN
+  const totalSaleAmount = useMemo(() => saleOverview.reduce((sum, d) => sum + (Number(d.sales) || 0), 0), [saleOverview]);
+  const totalSoldItems = useMemo(() => saleOverview.reduce((sum, d) => sum + (Number(d.quantity) || 0), 0), [saleOverview]);
+  const totalStockQty = useMemo(() => stockOverview.reduce((sum, d) => sum + (Number(d.quantity) || 0), 0), [stockOverview]);
+  const totalStockVal = useMemo(() => stockOverview.reduce((sum, d) => sum + (Number(d.value) || 0), 0), [stockOverview]);
 
   // Precompute defaultCategory lookup - stable reference
   const defaultCatMap = useMemo(() => {
@@ -634,7 +635,7 @@ export default function DashboardScreen() {
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="text-white/50">{item.quantity} pcs</span>
-                        <span className="text-emerald-400/70 font-medium">₹{item.value.toLocaleString()}</span>
+                        <span className="text-emerald-400/70 font-medium">₹{(Number(item.value) || 0).toLocaleString()}</span>
                       </div>
                     </div>
                   ))}

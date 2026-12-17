@@ -111,7 +111,10 @@ export default function AdminStaffPayments() {
       if (!alive) return;
       setRows(res.staffPayments);
       setByStaff(res.summary.byStaff);
-    })();
+    })()
+      // v2.54.0 audit — transient IndexedDB failure must not become an
+      // unhandled rejection; the tick/focus bump retries.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };

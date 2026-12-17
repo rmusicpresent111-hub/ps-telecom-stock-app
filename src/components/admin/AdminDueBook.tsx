@@ -263,7 +263,10 @@ export default function AdminDueBook() {
       setBills(rows);
       setDueEntries(entries);
       setPlans(planRows);
-    })();
+    })()
+      // v2.54.0 audit — a transient IndexedDB failure must not surface as an
+      // unhandled rejection; the 20s tick / focus bump retries for real.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
@@ -316,7 +319,9 @@ export default function AdminDueBook() {
       });
       g.totalDue += out;
     }
-    for (const g of map.values()) g.items.sort((a, b) => b.date.localeCompare(a.date));
+    for (const g of map.values())
+      // v2.54.0 audit — a legacy row without `date` used to crash the sort.
+      g.items.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     return [...map.values()].sort((a, b) => b.totalDue - a.totalDue);
   }, [bills, dueEntries, t]);
 
@@ -640,7 +645,8 @@ export default function AdminDueBook() {
       const note = tf('due.plan.payNote', { n: seq });
       let left = r2(pay);
       let done = 0;
-      for (const it of [...(g?.items || [])].sort((a, b) => a.date.localeCompare(b.date))) {
+      // v2.54.0 audit — same legacy-row guard as the group sort above.
+      for (const it of [...(g?.items || [])].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))) {
         if (left <= EPS) break;
         const cap = r2(Math.min(left, it.due));
         if (cap <= EPS) continue;

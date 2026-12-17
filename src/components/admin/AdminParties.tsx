@@ -66,8 +66,11 @@ function buildParties(bills: Bill[], products: Product[], categories: Category[]
   const prodCatById = new Map(products.map((p) => [p.id, catNameById.get(p.categoryId) || '']));
 
   const map = new Map<string, Party>();
+  // v2.54.0 audit — guard `date` too (legacy rows without it crashed the sort).
   const sorted = [...bills].sort((a, b) =>
-    a.date === b.date ? String(a.createdAt).localeCompare(String(b.createdAt)) : a.date.localeCompare(b.date)
+    a.date === b.date
+      ? String(a.createdAt).localeCompare(String(b.createdAt))
+      : String(a.date || '').localeCompare(String(b.date || ''))
   );
 
   for (const bill of sorted) {
@@ -114,7 +117,11 @@ function buildParties(bills: Bill[], products: Product[], categories: Category[]
     p.bills.reverse(); // newest first
   }
 
-  return [...map.values()].sort((a, b) => b.lastDate.localeCompare(a.lastDate));
+  // v2.54.0 audit — legacy/cloud rows can lack `date`; a bare .localeCompare
+  // on undefined crashed the whole Parties section.
+  return [...map.values()].sort((a, b) =>
+    String(b.lastDate || '').localeCompare(String(a.lastDate || ''))
+  );
 }
 
 export default function AdminParties() {
@@ -139,7 +146,10 @@ export default function AdminParties() {
       ]);
       if (!alive) return;
       setParties(buildParties(bills, products, categories));
-    })();
+    })()
+      // v2.54.0 audit — transient IndexedDB failure must not become an
+      // unhandled rejection; the tick/focus bump retries.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };

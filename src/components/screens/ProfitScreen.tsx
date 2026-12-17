@@ -939,7 +939,12 @@ export default function ProfitScreen() {
                 <p className="text-sm font-bold text-green-400 truncate">
                   {productProfits[0]?.productName || '-'}
                 </p>
-                <p className="text-xs text-green-400/70">+₹{productProfits[0]?.profit.toLocaleString() || 0}</p>
+                {/* v2.54.0 audit — sign-aware value: when EVERY product lost
+                    money in the period the top (least-loss) product printed
+                    as "+₹-1,234". */}
+                <p className="text-xs text-green-400/70">
+                  {(productProfits[0]?.profit ?? 0) >= 0 ? '+' : '-'}₹{Math.abs(productProfits[0]?.profit ?? 0).toLocaleString()}
+                </p>
               </div>
               <div className="text-center">
                 <p className="text-[10px] text-white/40 mb-0.5">

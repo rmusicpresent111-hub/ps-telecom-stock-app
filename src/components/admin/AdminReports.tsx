@@ -165,7 +165,10 @@ export default function AdminReports() {
       setExpenses(ex.expenses);
       setExpenseTotal(ex.summary.totalExpense);
       setStaffPayments(sp.staffPayments);
-    })();
+    })()
+      // v2.54.0 audit — a transient IndexedDB failure must not surface as an
+      // unhandled rejection; the 20s tick / focus bump retries for real.
+      .catch(() => undefined);
     return () => {
       alive = false;
     };

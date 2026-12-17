@@ -293,7 +293,11 @@ export default function AdminDashboard({
   const { stats, stockOverview, lowStockProducts, todayProfit, saleOverview } = data;
   const saleToday = saleOverview[6]?.sales || 0;
   const maxCatValue = Math.max(1, ...stockOverview.map((s) => s.value));
-  const recentBills = [...bills].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+  // v2.54.0 audit — legacy/cloud rows can lack `date`; a bare .localeCompare
+  // on undefined crashed the whole dashboard render.
+  const recentBills = [...bills]
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+    .slice(0, 8);
 
   // v2.44.0 — To Collect sub line now splits the combined total: stats.totalDue
   // ALREADY = bill dues + বাকি এন্ট্রি outstanding (v2.37.0), so the value needs
@@ -670,8 +674,15 @@ type ProfitDayRow = {
 };
 
 function dayOfIsoLocal(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? String(iso).slice(0, 10) : localDateStr(d);
+  // v2.54.0 audit — tx/svc/extra `.date` is a LOCAL 'YYYY-MM-DD' string; the
+  // old `new Date(iso)` round-trip parsed date-only values as UTC midnight and
+  // localDateStr shifted the bucket a day BACK in any UTC-negative timezone
+  // (IST unaffected — same bug class fixed in rangeOverview v2.53.0). A plain
+  // date stays its own local day; only full ISO timestamps convert via Date.
+  const s = String(iso || '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s.slice(0, 10) : localDateStr(d);
 }
 
 function ProfitDayModal({

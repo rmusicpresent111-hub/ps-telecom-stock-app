@@ -109,8 +109,10 @@ export default function ProductDetailScreen() {
     );
   }
 
-  const profit = product.sellingPrice - product.purchasePrice;
-  const isLow = product.quantity <= product.lowStockThreshold;
+  // v2.54.0 audit — Number||0 guards: legacy products can lack prices/quantity,
+  // making profit NaN ("₹NaN") and the low-stock check silently false
+  const profit = (Number(product.sellingPrice) || 0) - (Number(product.purchasePrice) || 0);
+  const isLow = (Number(product.quantity) || 0) <= (Number(product.lowStockThreshold) || 0);
 
   return (
     <div className="animated-bg min-h-screen pb-24">
@@ -236,7 +238,7 @@ export default function ProductDetailScreen() {
                     <span className="text-xs text-white/60">×{txn.quantity}</span>
                   </div>
                   <div className="text-right">
-                    <p className="text-xs font-medium">₹{txn.totalAmount}</p>
+                    <p className="text-xs font-medium">₹{Number(txn.totalAmount) || 0}</p>
                     <p className="text-[10px] text-white/40">{txn.date}</p>
                   </div>
                 </div>

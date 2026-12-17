@@ -209,7 +209,8 @@ export function buildReceiptLines(bill: Bill, settings: BillingSettings | null):
   L(dotted(cols));
 
   // ---- items ----
-  for (const item of bill.items) {
+  // v2.54.0 audit — legacy/cloud bills can lack items[]; raw iteration crashed the whole print
+  for (const item of (bill.items || [])) {
     const nameLine = item.name + (item.categoryName ? ` (${item.categoryName})` : '');
     for (const l of wrapText(nameLine, cols)) L(l);
     L(twoCol(`  ${item.quantity} x ${money(item.unitPrice)}`, money(item.total), cols));
@@ -232,6 +233,10 @@ export function buildReceiptLines(bill: Bill, settings: BillingSettings | null):
   // bills keep the added-GST row.
   const gstOn = bill.gstEnabled && bill.gstAmount > 0;
   const gstInclusive = gstOn && (bill.gstMode ?? 'exclusive') === 'inclusive';
+  // v2.54.0 audit — legacy rows can carry gstAmount but no gstRate; raw value
+  // printed "CGST @NaN%" / "GST undefined%" on paper
+  const gstRate = Number(bill.gstRate) || 0;
+  const halfRate = (gstRate / 2).toFixed(2).replace(/\.00$/, '');
   L(twoCol('SUBTOTAL', money(bill.subtotal), cols));
   if (gstInclusive) {
     // inclusive plate: TAXABLE + CGST + SGST = TOTAL (discount already netted)
@@ -240,7 +245,6 @@ export function buildReceiptLines(bill: Bill, settings: BillingSettings | null):
     }
     const cgst = bill.cgstAmount ?? Math.round(bill.gstAmount * 50) / 100;
     const sgst = bill.sgstAmount ?? Math.round((bill.gstAmount - cgst) * 100) / 100;
-    const halfRate = (Number(bill.gstRate) / 2).toFixed(2).replace(/\.00$/, '');
     L(twoCol(`CGST @${halfRate}%`, money(cgst), cols));
     L(twoCol(`SGST @${halfRate}%`, money(sgst), cols));
   } else {
@@ -250,7 +254,7 @@ export function buildReceiptLines(bill: Bill, settings: BillingSettings | null):
       L(twoCol(`DISCOUNT${pct}`, `-${money(bill.discountAmount)}`, cols));
     }
     if (gstOn) {
-      L(twoCol(`GST ${bill.gstRate}%`, money(bill.gstAmount), cols));
+      L(twoCol(`GST ${gstRate}%`, money(bill.gstAmount), cols));
       if (bill.taxableValue !== undefined) {
         L(twoCol('TAXABLE', money(bill.taxableValue), cols));
       }
@@ -258,7 +262,8 @@ export function buildReceiptLines(bill: Bill, settings: BillingSettings | null):
   }
   add(twoCol('TOTAL', `Rs.${money(bill.total)}`, cols), true, true);
   if (bill.paidAmount > 0) {
-    L(twoCol(`PAID (${bill.paymentMethod.toUpperCase()})`, money(bill.paidAmount), cols));
+    // v2.54.0 audit — legacy bill can carry paidAmount without paymentMethod; .toUpperCase crashed
+    L(twoCol(`PAID (${(bill.paymentMethod || 'cash').toUpperCase()})`, money(bill.paidAmount), cols));
   }
   if (bill.dueAmount > 0) {
     L(twoCol('DUE', `Rs.${money(bill.dueAmount)}`, cols));

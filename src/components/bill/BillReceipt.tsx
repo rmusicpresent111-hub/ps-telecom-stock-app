@@ -747,8 +747,12 @@ function thermalClip(s: string, max: number): string {
   return s.length > max ? s.slice(0, max) : s;
 }
 
-/** Mirrors the ESC/POS billDate — DD-MM-YYYY. */
+/** Mirrors the ESC/POS billDate — DD-MM-YYYY.
+ *  v2.54.0 audit — slice(0,10) FIRST (same fix thermal-print.ts shipped in
+ *  v2.52.0): a legacy/cloud bill carrying a full ISO timestamp in `date`
+ *  rendered "01T10:30:00.000Z-12-2025" on the thermal preview while the real
+ *  Bluetooth print (canonical builder) printed the correct day. */
 function thermalDate(date: string): string {
-  const [y, m, d] = date.split('-');
+  const [y, m, d] = String(date || '').slice(0, 10).split('-');
   return d && m && y ? `${d}-${m}-${y}` : date;
 }

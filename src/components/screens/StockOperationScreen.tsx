@@ -116,10 +116,18 @@ export default function StockOperationScreen() {
       setProduct(matched);
       // Only auto-fill the price when the matched product CHANGES —
       // re-running per keystroke used to clobber the user's manual edits.
+      // v2.54.0 audit — STOCK_OUT now auto-fills too: a shopkeeper typing the
+      // product name used to get an EMPTY price field, and confirming like
+      // that recorded a ₹0 sale (profit = −full FIFO cost → the profit
+      // calculator showed a phantom loss after every such sellout). The
+      // preselect path (line below, from Product detail) already defaulted
+      // STOCK_OUT to the selling price — the typed path now behaves the same.
       if (lastMatchedIdRef.current !== matched.id) {
         lastMatchedIdRef.current = matched.id;
         if (stockOperationType === 'STOCK_IN') {
           setPrice(String(matched.purchasePrice));
+        } else if (stockOperationType === 'STOCK_OUT') {
+          setPrice(String(matched.sellingPrice));
         }
       }
     } else {
@@ -207,11 +215,19 @@ export default function StockOperationScreen() {
       toast.error(t('error', language), { description: 'Price cannot be negative' });
       return;
     }
-    if ((stockOperationType === 'SELL' || stockOperationType === 'STOCK_IN') && unitPrice <= 0) {
+    // v2.54.0 audit — STOCK_OUT joins the >0 rule: every Stock Out from this
+    // screen is a RECORDED SALE (isRevenueSale counts it on the profit
+    // calculator). A ₹0 price used to slip through and book the sale with
+    // zero revenue — the profit tab then showed the full FIFO cost as a
+    // phantom LOSS. (Pure stock corrections go through the product quantity
+    // edit, which is correction-flagged and never touches profit.)
+    if (unitPrice <= 0) {
       toast.error(t('error', language), {
         description: stockOperationType === 'SELL'
           ? 'Selling price must be greater than 0'
-          : 'Purchase price must be greater than 0',
+          : stockOperationType === 'STOCK_IN'
+            ? 'Purchase price must be greater than 0'
+            : 'Price must be greater than 0',
       });
       return;
     }
