@@ -7,6 +7,19 @@
 > firebase/cloud files) — the snapshotter even **auto-committed** those
 > resurrected files as a junk commit with a bare-UUID subject.
 
+## STEP 0 — read `ENGINEERING-CHARTER.md` (owner governance, mandatory)
+
+Every session MUST open and obey `ENGINEERING-CHARTER.md` before any code
+change. Its two absolute owner rules (verbatim, non-negotiable):
+
+- **নিয়ম: Sales-এর bug fix করতে গিয়ে Inventory-এর business logic
+  পরিবর্তন করা যাবে না, যদি না dependency অনুযায়ী সত্যিই প্রয়োজন হয়।**
+- **App er kono data remove ba replace korbena** (no destructive schema/
+  data change; backup first for any risky change).
+
+The charter defines the full before/after change protocol, bug-fix policy,
+database/GitHub/security rules, and the verified architecture map.
+
 ## The 3-command protocol (run at every session start)
 
 ```bash
