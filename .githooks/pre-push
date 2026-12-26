@@ -32,6 +32,7 @@ REMOTE_NAME="$1"
 # consume the ref list; gate only when refs/heads/main actually moves
 PUSH_MAIN=0
 NEEDS_GATE=0
+PUSHED_LOCAL_REF=""
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -n "$local_ref" ] || continue
   # branch deletion (all-zero local sha) → nothing to gate
@@ -39,7 +40,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     0000000000000000000000000000000000000000) continue ;;
   esac
   if [ "$local_sha" != "$remote_sha" ]; then NEEDS_GATE=1; fi
-  if [ "$remote_ref" = "refs/heads/main" ]; then PUSH_MAIN=1; fi
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    PUSH_MAIN=1
+    # v2.55.0 audit — remember WHICH local ref is moving main: the auto-fix
+    # re-push below used to send HEAD, so a push like `git push origin
+    # feature:main` from a non-main checkout published the WRONG branch to
+    # main while the real (correct) push was declined.
+    PUSHED_LOCAL_REF="$local_ref"
+  fi
 done
 
 if [ "$NEEDS_GATE" -eq 0 ] || [ "$PUSH_MAIN" -eq 0 ]; then
@@ -96,7 +104,12 @@ fi
 
 if [ "$FIXED" -eq 1 ]; then
   echo "🚀 PRE-PUSH: re-pushing automatically with the auto-fix commit…"
-  if PS_TELECOM_GUARD_PUSH=1 git push "$REMOTE_NAME" "HEAD:refs/heads/main" </dev/null; then
+  # v2.55.0 audit — re-push the ref that is ACTUALLY moving main (captured
+  # above); fall back to HEAD only for detached-HEAD pushes.
+  case "$PUSHED_LOCAL_REF" in
+    "" ) PUSHED_LOCAL_REF="HEAD" ;;
+  esac
+  if PS_TELECOM_GUARD_PUSH=1 git push "$REMOTE_NAME" "$PUSHED_LOCAL_REF:refs/heads/main" </dev/null; then
     echo "✅ PRE-PUSH: done — auto-fix + all commits are on the remote."
     echo "   (The outer push's 'failed to push some refs' line below is EXPECTED:"
     echo "    the real push already succeeded above — ignore it.)"

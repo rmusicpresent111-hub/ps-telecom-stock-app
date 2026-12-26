@@ -274,8 +274,29 @@ function repair({ junk, localOnly, behind }, residueHits) {
     }
   }
   if (!checkEnv()) {
-    fs.writeFileSync(path.join(ROOT, '.env'), CANONICAL_ENV);
-    console.log('🔧 .env rebuilt with the 4 canonical vars');
+    // v2.55.0 audit — .env used to be rebuilt VERBATIM from CANONICAL_ENV,
+    // stomping any value the owner had rotated for a key that still existed
+    // (a future SYNC_ID/PIN change in .env silently reverted on the next
+    // repair). MERGE instead: keep every existing KEY=VALUE line, append
+    // only the canonical keys that are missing.
+    const envPath = path.join(ROOT, '.env');
+    let existing = '';
+    try { existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : ''; } catch { /* unreadable → rebuild below */ }
+    const have = new Set(
+      existing
+        .split('\n')
+        .map((l) => (l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/) || [])[1])
+        .filter(Boolean)
+    );
+    const missing = CANONICAL_ENV.split('\n').filter((l) => {
+      const m = l.match(/^([A-Za-z_][A-Za-z0-9_]*)=/);
+      return m && !have.has(m[1]);
+    });
+    const merged =
+      (existing ? (existing.endsWith('\n') ? existing : existing + '\n') : '') +
+      (missing.length ? missing.join('\n') + '\n' : '');
+    fs.writeFileSync(envPath, merged || CANONICAL_ENV);
+    console.log(`🔧 .env repaired — existing values kept, ${missing.length} missing var(s) added`);
   }
   if (!checkHooks()) {
     git('config core.hooksPath .githooks');
@@ -352,7 +373,12 @@ function main() {
       for (const dir of DEAD_DIRS) if (reTracked.some((f) => f.startsWith(dir + '/')) || fs.existsSync(path.join(ROOT, dir))) ok = false;
       let behind2 = 0;
       try { behind2 = Number(git('rev-list --count HEAD..origin/main') || '0'); } catch {}
-      if (behind2 > 0 && FORCE_RESET) ok = false;
+      // v2.55.0 audit — the behind-count only failed re-verify when FORCE_RESET
+      // was set: a DIVERGED tree repaired WITHOUT --force-reset exited 0 with
+      // "repaired — tree clean now" while the rollback finding persisted (a
+      // false all-clear for anything treating exit 0 as pass). Be honest: any
+      // behind-count is a problem — --fix just declines to auto-reset it.
+      if (behind2 > 0) ok = false;
       checkEnv() || (ok = false);
       checkHooks() || (ok = false);
     } catch (e) {

@@ -295,7 +295,10 @@ export default function ServiceCategoryScreen() {
                         <span className={`text-sm font-bold ${
                           txn.transactionType === 'income' ? 'text-green-400' : 'text-orange-400'
                         }`}>
-                          {txn.transactionType === 'income' ? '+' : '-'}₹{txn.amount.toLocaleString()}
+                          {/* v2.55.0 audit — a legacy/cloud service row can lack `amount`;
+                              undefined.toLocaleString() crashed the whole list render (the
+                              totals already guard with (t.amount || 0) — same data class). */}
+                          {txn.transactionType === 'income' ? '+' : '-'}₹{(Number(txn.amount) || 0).toLocaleString()}
                         </span>
                         <button
                           onClick={() => setConfirmDeleteId(txn.id)}

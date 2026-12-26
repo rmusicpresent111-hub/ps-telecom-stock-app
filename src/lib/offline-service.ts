@@ -113,8 +113,12 @@ async function recordPendingDelete(
 
 function sortTxnsDesc(rows: OfflineDBSchema['transactions']['value'][]): OfflineDBSchema['transactions']['value'][] {
   return [...rows].sort((a, b) => {
-    if (a.date !== b.date) return b.date.localeCompare(a.date);
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    // v2.55.0 audit — legacy/cloud rows can lack date/createdAt; one
+    // malformed row used to TypeError every transactions read.
+    const ad = String(a.date || '');
+    const bd = String(b.date || '');
+    if (ad !== bd) return bd.localeCompare(ad);
+    return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
   });
 }
 
@@ -186,8 +190,11 @@ function computeFifoUnitCost(
   const chron = history
     .filter(t => t.productId === product.id)
     .sort((a, b) => {
-      if (a.date !== b.date) return a.date.localeCompare(b.date);
-      const ca = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      // v2.55.0 audit — legacy rows can lack date/createdAt (String guards)
+      const ad = String(a.date || '');
+      const bd = String(b.date || '');
+      if (ad !== bd) return ad.localeCompare(bd);
+      const ca = (new Date(a.createdAt || 0).getTime() || 0) - (new Date(b.createdAt || 0).getTime() || 0);
       if (ca !== 0) return ca;
       // v2.47.0 audit: same-millisecond rows (one cart call mints several)
       // used to fall back to IDB primary-key order — a random-suffix id —
@@ -204,7 +211,10 @@ function computeFifoUnitCost(
       const price = t.unitPrice > 0
         ? t.unitPrice
         : (t.totalAmount > 0 ? t.totalAmount / qty : 0) || product.purchasePrice;
-      lots.push({ qty, price: price || product.purchasePrice });
+      // v2.55.0 audit — a legacy product without purchasePrice used to push
+      // an undefined lot price → NaN cost snapshot (dry-lots tail already
+      // guards with || 0; the lot-price line was missed).
+      lots.push({ qty, price: price || product.purchasePrice || 0 });
     } else if (t.type === 'STOCK_OUT' || t.type === 'SELL') {
       // Replay earlier consumption — oldest lots leave the queue first.
       let need = qty;
@@ -381,7 +391,7 @@ export async function ensureCategoryOffline(
   const name = rawName.trim();
   if (!name) throw new Error('Category name is required');
   const existing = await offlineCategories.getAll(userId);
-  const match = existing.find((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+  const match = existing.find((c) => String(c.name ?? '').trim().toLowerCase() === name.toLowerCase());
   if (match) return { category: stripSync<Category>(match), created: false };
   return createCategoryOffline(name, '📦', userId);
 }
@@ -446,9 +456,22 @@ export async function deleteCategoryOffline(id: string, userId: string): Promise
   }
 
   const db = await getOfflineDB();
-  const tx = db.transaction('categories', 'readwrite');
+  // v2.55.0 audit — the product-count guard ran OUTSIDE the delete tx: a
+  // product saved into the category between the check and the commit left
+  // orphan products behind. Re-count inside the same readwrite tx.
+  const tx = db.transaction(['categories', 'products'], 'readwrite');
   const row = await tx.objectStore('categories').get(id);
-  if (!row || (userId && row.userId !== userId)) throw new Error('Category not found');
+  if (!row || (userId && row.userId !== userId)) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Category not found');
+  }
+  const inTxProducts = await tx.objectStore('products').index('by-categoryId').getAll(id);
+  if (inTxProducts.length > 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error(`${inTxProducts.length} product(s) still use this category`);
+  }
   void tx.objectStore('categories').delete(id);
   await tx.done;
 
@@ -509,7 +532,7 @@ async function findDuplicateProduct(
   const needle = name.trim().toLowerCase();
   if (!needle) return null;
   const rows = await offlineProducts.getByCategory(userId, categoryId);
-  return rows.find((r) => r.id !== excludeId && r.name.trim().toLowerCase() === needle) || null;
+  return rows.find((r) => r.id !== excludeId && String(r.name ?? '').trim().toLowerCase() === needle) || null;
 }
 
 async function assertNoDuplicateProduct(
@@ -624,6 +647,22 @@ export async function createProductOffline(productData: {
 
   const db = await getOfflineDB();
   const tx = db.transaction(['products', 'transactions'], 'readwrite');
+  // v2.55.0 audit — the phase-1 duplicate guard ran OUTSIDE this write tx:
+  // two concurrent creates (double-tap Save, product save racing the
+  // type-to-create field) both saw "no duplicate" and minted two same-name
+  // products. The category path got this in-tx re-check in v2.53.0 — the
+  // product path now has the same guarantee. Re-check inside the tx.
+  {
+    const catRows = await tx.objectStore('products').index('by-categoryId').getAll(productData.categoryId);
+    const dup = catRows.find(
+      (r) => r.id !== product.id && String(r.name ?? '').trim().toLowerCase() === product.name.trim().toLowerCase()
+    );
+    if (dup) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new DuplicateProductError(dup.name);
+    }
+  }
   tx.objectStore('products').put(productRow);
   if (openingTxn) tx.objectStore('transactions').put(openingTxn);
   await tx.done;
@@ -710,6 +749,24 @@ export async function updateProductOffline(id: string, updates: Partial<Product>
     ...applyProductUpdates(product, updates),
     updatedAt: new Date().toISOString(),
   };
+
+  // v2.55.0 audit — the phase-1 duplicate guard was advisory only (it ran
+  // before this tx): two concurrent edits renaming to the same name both
+  // passed it. Re-check inside the write tx with the row re-read here.
+  if (
+    String(updatedProduct.name).trim().toLowerCase() !== String(product.name).trim().toLowerCase() ||
+    updatedProduct.categoryId !== product.categoryId
+  ) {
+    const catRows = await tx.objectStore('products').index('by-categoryId').getAll(updatedProduct.categoryId);
+    const dup = catRows.find(
+      (r) => r.id !== id && String(r.name ?? '').trim().toLowerCase() === String(updatedProduct.name).trim().toLowerCase()
+    );
+    if (dup) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new DuplicateProductError(dup.name);
+    }
+  }
 
   // A quantity edit is a stock correction: mirror it in the FIFO ledger so
   // the lot replay stays truthful (a direct quantity write used to leave lots
@@ -993,9 +1050,12 @@ export async function getDashboardOffline(userId: string) {
   const today = localDateStr();
   const todayTxns = transactions.filter(t => t.date === today);
 
-  const lowItems = products.filter(p => p.quantity <= p.lowStockThreshold).length;
-  const stockValue = products.reduce((sum, p) => sum + p.quantity * p.purchasePrice, 0);
-  const lowStockProducts = products.filter(p => p.quantity <= p.lowStockThreshold).slice(0, 10);
+  // v2.55.0 audit — legacy products can lack quantity/price/threshold:
+  // an undefined threshold silently hid rows from low-stock alerts and one
+  // undefined purchasePrice NaN-poisoned the whole stock value.
+  const lowItems = products.filter(p => (p.quantity || 0) <= (p.lowStockThreshold ?? 0)).length;
+  const stockValue = products.reduce((sum, p) => sum + (p.quantity || 0) * (p.purchasePrice || 0), 0);
+  const lowStockProducts = products.filter(p => (p.quantity || 0) <= (p.lowStockThreshold ?? 0)).slice(0, 10);
   const recentTransactions = transactions.slice(0, 5);
 
   const productCountMap: Record<string, number> = {};
@@ -1131,8 +1191,11 @@ export async function getInvestmentsOffline(userId: string): Promise<Investment[
   return rows
     .map(r => stripSync<Investment>(r))
     .sort((a, b) => {
-      if (a.date !== b.date) return b.date.localeCompare(a.date);
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      // v2.55.0 audit — legacy rows can lack date/createdAt (String guards)
+      const ad = String(a.date || '');
+      const bd = String(b.date || '');
+      if (ad !== bd) return bd.localeCompare(ad);
+      return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
     });
 }
 
@@ -1215,8 +1278,11 @@ export async function getDueEntriesOffline(userId: string): Promise<DueEntry[]> 
     .map(r => stripSync<DueEntry>(r))
     .map(e => ({ ...e, schedule: normalizeSchedule(e.schedule) }))
     .sort((a, b) => {
-      if (a.date !== b.date) return b.date.localeCompare(a.date);
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      // v2.55.0 audit — legacy rows can lack date/createdAt (String guards)
+      const ad = String(a.date || '');
+      const bd = String(b.date || '');
+      if (ad !== bd) return bd.localeCompare(ad);
+      return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
     });
 }
 
@@ -1281,8 +1347,20 @@ export async function updateDueEntryOffline(
   },
   userId: string
 ): Promise<{ dueEntry: DueEntry }> {
-  const row = await offlineDueEntries.getById(id);
-  if (!row || row.userId !== userId) throw new Error('Due entry not found');
+  // v2.55.0 audit — get→compute→put ran OUTSIDE any IndexedDB transaction:
+  // a concurrent collection (recordDueEntryPaymentOffline is atomic) landing
+  // between the read and this write was overwritten by the stale spread —
+  // paidAmount reverted AND the appended duePayments ledger record erased (a
+  // real cash collection vanished). One readwrite tx serializes writers; the
+  // same fix markBillPaidOffline / recordDueEntryPaymentOffline already have.
+  const db = await getOfflineDB();
+  const tx = db.transaction('dueEntries', 'readwrite');
+  const row = await tx.store.get(id);
+  if (!row || row.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Due entry not found');
+  }
 
   if (updates.customerName !== undefined && !updates.customerName.trim()) throw new Error('Customer name is required');
   if (updates.productName !== undefined && !updates.productName.trim()) throw new Error('Product name is required');
@@ -1354,7 +1432,8 @@ export async function updateDueEntryOffline(
     _dirty: Date.now(),
   };
 
-  await offlineDueEntries.put(next);
+  tx.store.put(next);
+  await tx.done;
 
   // v2.47.0 audit fix: a rename that changes the GROUP KEY (mobile || name)
   // used to orphan the customer's payment schedule — the plan card vanished
@@ -1430,7 +1509,10 @@ function normalizePlanItems(raw: unknown): DuePlanItem[] {
       if (paidAt) item.paidAt = paidAt;
       return item;
     })
-    .filter(it => (it.amount > DUE_EPS || !!it.paidAt) && /^\d{4}-\d{2}-\d{2}$/.test(it.dueDate))
+    // v2.55.0 audit — a COLLECTED slot (paidAt set) with a broken/missing
+    // dueDate used to be dropped on every read, erasing the collection
+    // progress marker. Collected slots are kept regardless of date shape.
+    .filter(it => (it.amount > DUE_EPS || !!it.paidAt) && (/^\d{4}-\d{2}-\d{2}$/.test(it.dueDate) || !!it.paidAt))
     .sort((a, b) => (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99'));
 }
 
@@ -1544,8 +1626,11 @@ export async function getExtraIncomeOffline(userId: string): Promise<ExtraIncome
   return rows
     .map(r => stripSync<ExtraIncome>(r))
     .sort((a, b) => {
-      if (a.date !== b.date) return b.date.localeCompare(a.date);
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      // v2.55.0 audit — legacy rows can lack date/createdAt (String guards)
+      const ad = String(a.date || '');
+      const bd = String(b.date || '');
+      if (ad !== bd) return bd.localeCompare(ad);
+      return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
     });
 }
 
@@ -1659,7 +1744,9 @@ export async function recordDueEntryPaymentOffline(
     throw new Error('This due is already fully settled');
   }
 
-  let schedule = (row.schedule || []).map(it => ({ ...it }));
+  // v2.55.0 audit — a non-array schedule (malformed cloud/import row) threw
+  // here before the tx could complete; treat it as empty like null/undefined.
+  let schedule = (Array.isArray(row.schedule) ? row.schedule : []).map(it => ({ ...it }));
 
   // Resolve the pay amount FIRST: a per-installment tap with no explicit
   // amount collects exactly THAT kisti's balance (never the whole due —
@@ -2030,7 +2117,10 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   }
 
   entries.sort((a, b) => {
-    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    // v2.55.0 audit — legacy rows can lack date (String guard)
+    const ad = String(a.date || '');
+    const bd = String(b.date || '');
+    if (ad !== bd) return bd.localeCompare(ad);
     return b.at - a.at;
   });
 
@@ -2117,9 +2207,17 @@ export async function createExpenseOffline(expenseData: {
 }
 
 export async function updateExpenseOffline(id: string, updates: { amount?: number; category?: string; description?: string }, userId: string): Promise<{ expense: Expense }> {
-  const allExpenses = await offlineExpenses.getAll(userId);
-  const existing = allExpenses.find(e => e.id === id);
-  if (!existing) throw new Error('Expense not found');
+  // v2.55.0 audit — read-modify-write moved into ONE readwrite tx: a
+  // concurrent delete/pull landing between the old getAll+find and the put
+  // used to resurrect the expense with a stale full-row spread.
+  const db = await getOfflineDB();
+  const tx = db.transaction('expenses', 'readwrite');
+  const existing = await tx.store.get(id);
+  if (!existing || existing.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Expense not found');
+  }
 
   if (updates.amount !== undefined) {
     const amount = Number(updates.amount);
@@ -2134,11 +2232,12 @@ export async function updateExpenseOffline(id: string, updates: { amount?: numbe
     updatedAt: new Date().toISOString(),
   };
 
-  await offlineExpenses.put({
+  tx.store.put({
     ...updatedExpense,
     _synced: Date.now(),
     _dirty: Date.now(),
   });
+  await tx.done;
 
   notifyLocalDataChanged(userId);
   return { expense: stripSync<Expense>(updatedExpense) };
@@ -2179,7 +2278,7 @@ export async function getStaffPaymentsOffline(
   }
   const staffPayments = rows
     .map(p => stripSync<StaffPayment>(p))
-    .sort((a, b) => (a.date === b.date ? String(b.createdAt).localeCompare(String(a.createdAt)) : b.date.localeCompare(a.date)));
+    .sort((a, b) => (a.date === b.date ? String(b.createdAt).localeCompare(String(a.createdAt)) : String(b.date || '').localeCompare(String(a.date || ''))));
   const total = staffPayments.reduce((s, p) => s + (p.amount || 0), 0);
   const staffMap = new Map<string, { name: string; total: number; count: number }>();
   for (const p of staffPayments) {
@@ -2231,9 +2330,16 @@ export async function updateStaffPaymentOffline(
   updates: { date?: string; staffName?: string; staffPhone?: string; kind?: StaffPaymentKind; amount?: number; note?: string },
   userId: string
 ): Promise<{ staffPayment: StaffPayment }> {
-  const all = await offlineStaffPayments.getAll(userId);
-  const existing = all.find(p => p.id === id);
-  if (!existing) throw new Error('Staff payment not found');
+  // v2.55.0 audit — read-modify-write moved into ONE readwrite tx (same
+  // lost-update class as updateExpenseOffline above).
+  const db = await getOfflineDB();
+  const tx = db.transaction('staffPayments', 'readwrite');
+  const existing = await tx.store.get(id);
+  if (!existing || existing.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Staff payment not found');
+  }
 
   let amount = existing.amount;
   if (updates.amount !== undefined) {
@@ -2254,7 +2360,8 @@ export async function updateStaffPaymentOffline(
     updatedAt: new Date().toISOString(),
   };
 
-  await offlineStaffPayments.put({ ...updated, _synced: Date.now(), _dirty: Date.now() });
+  tx.store.put({ ...updated, _synced: Date.now(), _dirty: Date.now() });
+  await tx.done;
   notifyLocalDataChanged(userId);
   return { staffPayment: stripSync<StaffPayment>(updated) };
 }
@@ -2280,7 +2387,8 @@ export async function getCashEntriesOffline(userId: string, options?: { period?:
 
   const entries = localEntries
     .map(e => stripSync<CashEntry>(e))
-    .sort((a, b) => b.date.localeCompare(a.date));
+    // v2.55.0 audit — legacy rows can lack date (String guard)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   // Balance semantics: the LATEST entry in the filtered period holds the running balance.
   const latest = entries[0];
   const totalHandCash = latest?.handCash || 0;
@@ -2359,9 +2467,16 @@ export async function upsertCashEntryOffline(entryData: {
 }
 
 export async function updateCashEntryOffline(id: string, updates: { handCash?: number; liquidCash?: number; note?: string }, userId: string): Promise<{ entry: CashEntry }> {
-  const allEntries = await offlineCashEntries.getAll(userId);
-  const existing = allEntries.find(e => e.id === id);
-  if (!existing) throw new Error('Cash entry not found');
+  // v2.55.0 audit — read-modify-write moved into ONE readwrite tx (same
+  // lost-update class as updateExpenseOffline above).
+  const db = await getOfflineDB();
+  const tx = db.transaction('cashEntries', 'readwrite');
+  const existing = await tx.store.get(id);
+  if (!existing || existing.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Cash entry not found');
+  }
 
   for (const value of [updates.handCash, updates.liquidCash]) {
     if (value !== undefined) {
@@ -2378,11 +2493,12 @@ export async function updateCashEntryOffline(id: string, updates: { handCash?: n
     updatedAt: new Date().toISOString(),
   };
 
-  await offlineCashEntries.put({
+  tx.store.put({
     ...updatedEntry,
     _synced: Date.now(),
     _dirty: Date.now(),
   });
+  await tx.done;
 
   notifyLocalDataChanged(userId);
   return { entry: stripSync<CashEntry>(updatedEntry) };
@@ -2495,7 +2611,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
     const values = Array.from(dailyMap.values());
     return {
       type: 'daily',
-      data: values.sort((a, b) => b.date.localeCompare(a.date)),
+      data: values.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))),
       grandTotal: {
         totalRevenue: values.reduce((s, d) => s + d.revenue, 0),
         totalCost: values.reduce((s, d) => s + d.cost, 0),
@@ -2540,7 +2656,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
     const values = Array.from(monthlyMap.values());
     return {
       type: 'monthly',
-      data: values.sort((a, b) => b.month.localeCompare(a.month)),
+      data: values.sort((a, b) => String(b.month || '').localeCompare(String(a.month || ''))),
       grandTotal: {
         totalRevenue: values.reduce((s, d) => s + d.revenue, 0),
         totalCost: values.reduce((s, d) => s + d.cost, 0),
@@ -3332,8 +3448,11 @@ export async function getBillsOffline(userId: string, options?: { from?: string;
   }
   return rows
     .sort((a, b) => {
-      if (a.date !== b.date) return b.date.localeCompare(a.date);
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      // v2.55.0 audit — legacy rows can lack date/createdAt (String guards)
+      const ad = String(a.date || '');
+      const bd = String(b.date || '');
+      if (ad !== bd) return bd.localeCompare(ad);
+      return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
     })
     .map(b => b as unknown as Bill);
 }
@@ -3633,11 +3752,16 @@ export async function importBackupOffline(userId: string, backupData: {
     // took entries[0], upsert updated only the first match). Keep the LAST
     // row per date (same "latest wins" rule the upsert uses).
     const byDate = new Map<string, OfflineDBSchema['cashEntries']['value']>();
+    const dateless: OfflineDBSchema['cashEntries']['value'][] = [];
     for (const r of rows) {
       const k = String((r as { date?: string }).date || '');
-      byDate.set(k, r); // later rows overwrite earlier ones
+      // v2.55.0 audit — dateless rows collapsed into ONE ''-key row (N rows
+      // silently became 1 on restore). Only dated rows dedupe (latest wins);
+      // every dateless row survives the import.
+      if (k) byDate.set(k, r); // later rows overwrite earlier ones
+      else dateless.push(r);
     }
-    return [...byDate.values()];
+    return [...byDate.values(), ...dateless];
   })();
   const svcRows: OfflineDBSchema['serviceTransactions']['value'][] = serviceTransactions.map(
     (svc) => coerce({ ...fixDates(svc), date: isoStr(svc.date), userId, updatedAt: nowIso, _synced: now, _dirty: Date.now() }, { amount: 'num' }) as OfflineDBSchema['serviceTransactions']['value']

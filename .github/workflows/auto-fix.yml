@@ -20,8 +20,11 @@ on:
     paths:
       - 'src/**'
       - 'scripts/**'
+      - 'public/**'
       - 'package.json'
       - 'tsconfig.json'
+      - 'next.config.ts'
+      - 'capacitor.config.json'
       - 'eslint.config.mjs'
       - '.githooks/**'
       - '.github/workflows/**'

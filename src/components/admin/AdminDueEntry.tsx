@@ -241,9 +241,11 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
       if (statusFilter !== 'all' && entryStatus(e) !== statusFilter) return false;
       if (!q) return true;
       return (
-        e.customerName.toLowerCase().includes(q) ||
+        // v2.55.0 audit — a malformed cloud/import row can lack these strings;
+        // typing one character in search then crashed the whole entries tab.
+        String(e.customerName || '').toLowerCase().includes(q) ||
         (e.customerMobile || '').includes(q) ||
-        e.productName.toLowerCase().includes(q)
+        String(e.productName || '').toLowerCase().includes(q)
       );
     });
   }, [entries, query, statusFilter]);
@@ -861,7 +863,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
               </div>
 
               {outstanding > EPS && (
-                <Btn variant="green" className="w-full" onClick={() => setPayModal({ entry: detail, partial: false, amount: '' })}>
+                <Btn variant="green" className="w-full" onClick={() => { setDetail(null); setPayModal({ entry: detail, partial: false, amount: '' }); }}>
                   <HandCoins size={15} /> {t('dentry.recordPayment')} — {fmtMoney(outstanding)}
                 </Btn>
               )}

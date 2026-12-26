@@ -597,7 +597,9 @@ export default function AdminReports() {
     if (tab === 'purchases') {
       const ins = allTxns
         .filter((x) => x.type === 'STOCK_IN')
-        .sort((a, b) => (a.date === b.date ? String(b.createdAt).localeCompare(String(a.createdAt)) : b.date.localeCompare(a.date)))
+        // v2.55.0 audit — a transaction without `date` crashed the Purchases
+        // tab render / report print (String guard, mirrors v2.54.0 pattern).
+        .sort((a, b) => (a.date === b.date ? String(b.createdAt).localeCompare(String(a.createdAt)) : String(b.date || '').localeCompare(String(a.date || ''))))
         .slice(0, 50);
       const total = ins.reduce((s, x) => s + (x.totalAmount || 0), 0);
       emit({
@@ -1335,7 +1337,7 @@ export default function AdminReports() {
           {(() => {
             const ins = allTxns
               .filter((x) => x.type === 'STOCK_IN')
-              .sort((a, b) => (a.date === b.date ? String(b.createdAt).localeCompare(String(a.createdAt)) : b.date.localeCompare(a.date)))
+              .sort((a, b) => (a.date === b.date ? String(b.createdAt).localeCompare(String(a.createdAt)) : String(b.date || '').localeCompare(String(a.date || ''))))
               .slice(0, 50);
             if (ins.length === 0)
               return (

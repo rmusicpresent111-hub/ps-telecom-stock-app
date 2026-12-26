@@ -271,7 +271,10 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
       if (
         q &&
         !p.name.toLowerCase().includes(q) &&
-        !p.boxNumber.toLowerCase().includes(q) &&
+        // v2.55.0 audit — a legacy/imported product can lack boxNumber;
+        // typing in search then crashed the Products tab (SellCartModal
+        // already guards this exact field).
+        !(p.boxNumber || '').toLowerCase().includes(q) &&
         !(p.serialNumbers || []).some((s) => s.toLowerCase().includes(q)) &&
         !(p.serialNumber || '').toLowerCase().includes(q)
       )

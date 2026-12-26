@@ -35,10 +35,11 @@ const ProductItem = memo(function ProductItem({ product, categoryName, onTap }: 
           </div>
           <div className="flex items-center gap-3 mt-2">
             <span className={`text-xs font-medium ${isLow ? 'text-orange-400' : 'text-green-400'}`}>
-              Qty: {product.quantity}
+              {/* v2.55.0 audit — legacy rows rendered "Qty: undefined" / "₹undefined" */}
+              Qty: {Number(product.quantity) || 0}
             </span>
-            <span className="text-xs text-white/50">Buy: ₹{product.purchasePrice}</span>
-            <span className="text-xs text-emerald-400">Sell: ₹{product.sellingPrice}</span>
+            <span className="text-xs text-white/50">Buy: ₹{Number(product.purchasePrice) || 0}</span>
+            <span className="text-xs text-emerald-400">Sell: ₹{Number(product.sellingPrice) || 0}</span>
           </div>
         </div>
         <div className="text-right ml-3">

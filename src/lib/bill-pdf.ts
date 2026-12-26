@@ -345,7 +345,11 @@ export async function generateBillPdf(
   drawTableHeader(tblTop);
 
   let rowY = tblTop + headH;
-  const items = bill.items.length ? bill.items : [{ productId: '', name: '—', quantity: 0, unitPrice: 0, total: 0 }];
+  // v2.55.0 audit — legacy/cloud bills can lack items[] (the same class
+  // DueBook/History/thermal were guarded for in v2.52–v2.54; the PDF path
+  // was missed): bill.items.length threw and View/Download/WhatsApp share
+  // silently died for that bill.
+  const items = (Array.isArray(bill.items) && bill.items.length) ? bill.items : [{ productId: '', name: '—', quantity: 0, unitPrice: 0, total: 0 }];
   const AMBER_INK: RGB = [180, 83, 9]; // category line — matches the admin A4 sheet
   items.forEach((item, idx) => {
     const nameLines = doc.splitTextToSize(item.name, cItem - 10) as string[];
@@ -407,12 +411,16 @@ export async function generateBillPdf(
     tRow('Taxable Value', formatMoney(bill.taxableValue));
   }
   if (gstOn) {
+    // v2.55.0 audit — a legacy bill with gstAmount but no gstRate printed
+    // "OUTPUT GST @ undefined%" / NaN half-rate (thermal already guards with
+    // Number||0 — same convention here).
+    const gstRate = Number(bill.gstRate) || 0;
     if (bill.cgstAmount != null && bill.sgstAmount != null) {
-      const half = Math.round((bill.gstRate / 2) * 100) / 100;
+      const half = Math.round((gstRate / 2) * 100) / 100;
       tRow(`OUTPUT CGST @ ${half}%`, formatMoney(bill.cgstAmount));
       tRow(`OUTPUT SGST @ ${half}%`, formatMoney(bill.sgstAmount));
     } else {
-      tRow(`OUTPUT GST @ ${bill.gstRate}%`, formatMoney(gstAmt));
+      tRow(`OUTPUT GST @ ${gstRate}%`, formatMoney(gstAmt));
     }
   }
 
@@ -757,7 +765,9 @@ function buildBillMessage(bill: Bill, opts?: { withPdfNote?: boolean }): string 
   lines.push(`Date: ${formatDate(bill.date)}`);
   lines.push(`Customer: ${bill.customerName || 'Walk-in Customer'}${bill.customerMobile ? ` (${bill.customerMobile})` : ''}`);
   lines.push('━━━━━━━━━━━━━━━━━━');
-  for (const item of bill.items) {
+  // v2.55.0 audit — legacy bills can lack items[]: the WhatsApp message
+  // build threw before anything was shared (same guard as the PDF path).
+  for (const item of (bill.items || [])) {
     const catTag = item.categoryName ? ` [${item.categoryName}]` : '';
     lines.push(`• ${item.name}${catTag} — ${item.quantity} × ₹${formatMoney(item.unitPrice)} = *₹${formatMoney(item.total)}*`);
   }

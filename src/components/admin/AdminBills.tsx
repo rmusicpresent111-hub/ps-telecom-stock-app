@@ -137,7 +137,10 @@ export default function AdminBills() {
 
   const totals = useMemo(() => {
     const sales = bills.reduce((s, b) => s + (b.total || 0), 0);
-    const due = bills.reduce((s, b) => s + (b.dueAmount || 0), 0);
+    // v2.55.0 audit — a negative dueAmount (pre-clamp legacy row) silently
+    // deflated this chip below the dashboard's To Collect; clamp like
+    // getDashboardOffline does so both surfaces agree on the same definition.
+    const due = bills.reduce((s, b) => s + Math.max(0, Number(b.dueAmount) || 0), 0);
     return { sales, due, count: bills.length };
   }, [bills]);
 

@@ -95,6 +95,20 @@ export default function DailyBookScreen() {
     return registerBackModal(() => setConfirmDelete(null));
   }, [confirmDelete]);
 
+  // v2.55.0 audit — the cash/expense entry form modals were the only dialogs
+  // NOT registered with modal-back: hardware/browser back while either was
+  // open popped the whole Daily Book screen (history exists) and typed
+  // amounts were lost. Every other screen registers its dialogs.
+  useEffect(() => {
+    if (!showCashForm) return;
+    return registerBackModal(() => setShowCashForm(false));
+  }, [showCashForm]);
+
+  useEffect(() => {
+    if (!showExpenseForm) return;
+    return registerBackModal(() => setShowExpenseForm(false));
+  }, [showExpenseForm]);
+
   const isBn = language === 'bn';
   const isHi = language === 'hi';
 
@@ -741,13 +755,13 @@ export default function DailyBookScreen() {
                 const isExpanded = expandedDate === group.date;
                 const dayHandCash = group.items
                   .filter(i => i.type === 'cash')
-                  .reduce((s, i) => s + (i.data as CashEntry).handCash, 0);
+                  .reduce((s, i) => s + (Number((i.data as CashEntry).handCash) || 0), 0);
                 const dayLiquidCash = group.items
                   .filter(i => i.type === 'cash')
-                  .reduce((s, i) => s + (i.data as CashEntry).liquidCash, 0);
+                  .reduce((s, i) => s + (Number((i.data as CashEntry).liquidCash) || 0), 0);
                 const dayExpense = group.items
                   .filter(i => i.type === 'expense')
-                  .reduce((s, i) => s + (i.data as Expense).amount, 0);
+                  .reduce((s, i) => s + (Number((i.data as Expense).amount) || 0), 0);
 
                 return (
                   <div key={group.date} className="glass-card overflow-hidden">

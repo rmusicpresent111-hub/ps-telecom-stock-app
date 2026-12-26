@@ -45,6 +45,19 @@ const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf
 console.log(`\n🌐 PS TELECOM ${version} — GitHub Pages web mirror build (basePath ${BASE})\n`);
 
 const movedApi = fs.existsSync(API_DIR);
+// v2.55.0 audit — crash-recovery asymmetry: if a previous run was SIGKILLed
+// AFTER moving src/app/api into TEMP_API, this run saw API_DIR missing →
+// movedApi=false → the temp copy was NEVER restored (it sat orphaned and
+// untracked outside the tree). Recover it up front (build-apk.js already
+// restores unconditionally).
+if (!movedApi && fs.existsSync(TEMP_API)) {
+  try {
+    fs.renameSync(TEMP_API, API_DIR);
+    console.log('🔧 recovered src/app/api from a previous killed run (.api-routes-pages-temp)');
+  } catch (e) {
+    console.error('⚠️  could not recover src/app/api automatically:', e.message);
+  }
+}
 const movedMw = MW_PAIRS.some(([f]) => fs.existsSync(f));
 const realEnv = fs.existsSync(ENV_FILE) ? fs.readFileSync(ENV_FILE, 'utf8') : null;
 

@@ -7,7 +7,7 @@
  * by getDashboardOffline / ProfitScreen — see offline-service.ts.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
@@ -83,14 +83,20 @@ export default function ExtraIncomeScreen() {
   );
   const allTotal = useMemo(() => entries.reduce((s, e) => s + (e.amount || 0), 0), [entries]);
 
+  // v2.55.0 audit — the state-only `busy` check was stale in the same frame:
+  // two rapid taps both read busy=false and minted TWO income rows (today's
+  // extra income + the Profit tab double-counted). Ref guard, the same
+  // pattern v2.35.0 shipped on the other screens' save handlers.
+  const addBusyRef = useRef(false);
   const handleAdd = async () => {
-    if (busy) return;
+    if (busy || addBusyRef.current) return;
     const amt = Number(amount);
     if (!source.trim() || !Number.isFinite(amt) || amt <= 0) {
       toast.error(t('eiInvalid', language));
       return;
     }
     try {
+      addBusyRef.current = true;
       setBusy(true);
       await createExtraIncomeOffline({
         userId: user?.id || '',
@@ -108,16 +114,21 @@ export default function ExtraIncomeScreen() {
     } catch {
       toast.error(t('eiInvalid', language));
     } finally {
+      addBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const handleDelete = async () => {
     if (!confirmDelete) return;
+    // v2.55.0 audit — a double-tap fired the delete twice: the second call
+    // threw "not found" and an error toast appeared right after the success
+    // one. Close-first, mirroring the Invoice/DailyBook delete pattern.
+    const target = confirmDelete;
+    setConfirmDelete(null);
     try {
-      await deleteExtraIncomeOffline(confirmDelete.id, user?.id || '');
+      await deleteExtraIncomeOffline(target.id, user?.id || '');
       toast.success(t('eiDeleted', language));
-      setConfirmDelete(null);
       await fetchData();
     } catch {
       toast.error(t('error', language));

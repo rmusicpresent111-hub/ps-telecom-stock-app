@@ -11,7 +11,7 @@
  *    the app's dark/gold theme variables must never leak into the admin)
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 // ── design tokens ─────────────────────────────────────
 export const ADMIN_COLORS = {
@@ -32,7 +32,10 @@ export const ADMIN_COLORS = {
 
 export function fmtMoney(n: number | undefined | null): string {
   const v = Number(n || 0);
-  return '₹' + v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  // v2.55.0 audit — negative amounts (loss rows) used to render "₹-5,000";
+  // the sign now sits before the symbol ("-₹5,000"). Positive output identical.
+  const s = Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  return v < 0 ? '-₹' + s : '₹' + s;
 }
 
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -302,6 +305,17 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
 }) {
+  // v2.55.0 audit — the effect re-ran on EVERY owner re-render because the
+  // inline onClose arrow changed identity each time, popping and re-pushing
+  // every mounted modal in JSX tree order: stacked dialogs (payment opened
+  // on top of details) had their Escape-stack order scrambled relative to
+  // what was visually on top. Hold onClose in a ref — push/pop now happens
+  // strictly on open/close transitions and the stack can never scramble.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    // keep the latest onClose without re-registering the key listener
+    onCloseRef.current = onClose;
+  });
   useEffect(() => {
     if (!open) return;
     const key = Symbol('admin-modal');
@@ -309,7 +323,7 @@ export function Modal({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (adminModalStack[adminModalStack.length - 1] !== key) return; // a dialog sits above us — it closes first
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -317,7 +331,7 @@ export function Modal({
       if (i >= 0) adminModalStack.splice(i, 1);
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return (

@@ -553,11 +553,16 @@ function EntryTab() {
 
   const openEdit = (e: DueEntry) => {
     setEditing(e);
+    // v2.55.0 audit — legacy rows can lack customerName/productName (the file
+    // itself notes this at the render guards): feeding the raw undefined into
+    // the form made inputs uncontrolled AND Save threw undefined.trim() with
+    // no toast (button looked dead). Fill with '' — the service's own
+    // "name is required" validation stays untouched (no data writes here).
     setForm({
-      customerName: e.customerName,
+      customerName: e.customerName || '',
       customerMobile: e.customerMobile || '',
       customerPhoto: e.customerPhotoDataUrl || '',
-      productName: e.productName,
+      productName: e.productName || '',
       productPhoto: e.productPhotoDataUrl || '',
       amount: String(e.amount || ''),
       date: e.date || localDateStr(),
@@ -749,11 +754,15 @@ function EntryTab() {
 
   const doDelete = async () => {
     if (!user?.id || !deleteTarget) return;
+    // v2.55.0 audit — a double-tap fired the delete twice: the second call
+    // threw "Due entry not found" and an error toast appeared right after the
+    // success one. Close-first (target captured before clearing).
+    const target = deleteTarget;
+    setDeleteTarget(null);
     setBusy(true);
     try {
-      await deleteDueEntryOffline(deleteTarget.id, user.id);
+      await deleteDueEntryOffline(target.id, user.id);
       toast.success(t('deTabEntry', language) + ' ✓');
-      setDeleteTarget(null);
       await fetchEntries();
     } catch (err) {
       toast.error((err as Error)?.message || t('error', language));

@@ -199,7 +199,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
     body = (await req.json()) as D1RequestBody;
   } catch {
-    return json({ ok: false, error: 'Invalid request body' });
+    // v2.55.0 audit — validation rejections returned HTTP 200 (only 403/429/413
+    // used real codes): monitoring and curl could not tell a rejection from a
+    // success. Status codes only — the gate order, PIN check and param binding
+    // are untouched, and the first-party client keys off body.ok.
+    return json({ ok: false, error: 'Invalid request body' }, 400);
   }
 
   // ---- Auth gate: EVERY caller must present the sync PIN ----
@@ -242,10 +246,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     });
   }
   if (!sql) {
-    return json({ ok: false, error: 'Missing sql' });
+    return json({ ok: false, error: 'Missing sql' }, 400);
   }
   if (sql.length > MAX_SQL_LENGTH) {
-    return json({ ok: false, error: 'SQL payload too large' });
+    return json({ ok: false, error: 'SQL payload too large' }, 413);
   }
   // v2.35.0 audit: statement guard — the proxy is only meant to relay the
   // sync engine's single parameterized statements against sync_data. Reject
@@ -264,14 +268,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   {
     const noStrings = sql.replace(/'(?:[^']|'')*'/g, "''");
     if ((noStrings.match(/;/g) || []).length > 0) {
-      return json({ ok: false, error: 'Multiple SQL statements are not allowed' });
+      return json({ ok: false, error: 'Multiple SQL statements are not allowed' }, 400);
     }
     const trimmed = noStrings.trim();
     const isBootstrapDdl =
       /^CREATE TABLE IF NOT EXISTS (sync_data|sync_accounts|sync_tombstones)\s*\(/i.test(trimmed) ||
       /^CREATE INDEX IF NOT EXISTS idx_sd_ver\b/i.test(trimmed);
     if (!isBootstrapDdl && /\b(drop|alter|create|pragma|attach|detach|vacuum|reindex)\b/i.test(noStrings)) {
-      return json({ ok: false, error: 'Forbidden SQL statement' });
+      return json({ ok: false, error: 'Forbidden SQL statement' }, 400);
     }
   }
   // Bound params must be plain scalars — anything else is rejected outright.
@@ -279,7 +283,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     for (const p of params) {
       const t = typeof p;
       if (!(p === null || t === 'string' || t === 'number' || t === 'boolean')) {
-        return json({ ok: false, error: 'Invalid params' });
+        return json({ ok: false, error: 'Invalid params' }, 400);
       }
     }
   }

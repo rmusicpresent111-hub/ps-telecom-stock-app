@@ -849,10 +849,12 @@ export function buildSoldProductsReportHtml(
       : t('bills.allTime');
 
   // sorted chronological rows (bill → item)
+  // v2.55.0 audit — a bill without `date` threw here and the print call died
+  // silently (same class fixed in v2.54.0 for the dashboard/parties sorts).
   const rows = bills
     .slice()
     .sort((a, b) =>
-      a.date === b.date ? String(a.createdAt).localeCompare(String(b.createdAt)) : a.date.localeCompare(b.date)
+      a.date === b.date ? String(a.createdAt).localeCompare(String(b.createdAt)) : String(a.date || '').localeCompare(String(b.date || ''))
     )
     .flatMap((b) =>
       (b.items || []).map((it) => ({

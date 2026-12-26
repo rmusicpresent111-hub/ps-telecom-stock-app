@@ -465,7 +465,9 @@ export const offlineProducts = {
     const db = await getDB();
     const all = await db.getAllFromIndex('products', 'by-userId', userId);
     const q = query.toLowerCase();
-    return all.filter(p => p.name.toLowerCase().includes(q));
+    // v2.55.0 audit — a legacy/cloud product row without `name` threw here
+    // and killed the whole products search (String guard).
+    return all.filter(p => String(p.name || '').toLowerCase().includes(q));
   },
 };
 

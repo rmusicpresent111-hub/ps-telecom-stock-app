@@ -1763,6 +1763,13 @@ async function wipeCloudData(syncId: string): Promise<void> {
     await resetWatermarks(syncId);
   } catch (err) {
     console.warn('[d1-sync] cloud wipe failed:', (err as Error)?.message);
+    // v2.55.0 audit — the initiator-side failure used to be swallowed: the
+    // local reset had already happened, but the cloud was untouched and the
+    // shop silently pulled itself back on the next poll ("Reset All Data"
+    // appeared to do nothing) with zero user signal. Surface it through the
+    // sync status so the Sync section shows the error (receiving-side sweep
+    // failure handling is separate — fixed in v2.54.0).
+    setStatus({ state: 'error', lastError: 'Cloud wipe failed — data will return on next sync. Retry Reset All Data.' });
   }
 }
 

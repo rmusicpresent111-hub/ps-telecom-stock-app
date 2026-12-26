@@ -71,7 +71,10 @@ export default function StockOperationScreen() {
     if (pre) {
       setProduct(pre);
       setProductName(pre.name);
-      setPrice(stockOperationType === 'STOCK_IN' ? String(pre.purchasePrice) : String(pre.sellingPrice));
+      // v2.55.0 audit — a legacy product without prices put the literal string
+      // "undefined" into the price input (save is still validated downstream;
+      // display-only fix).
+      setPrice(stockOperationType === 'STOCK_IN' ? String(pre.purchasePrice ?? '') : String(pre.sellingPrice ?? ''));
       lastMatchedIdRef.current = pre.id;
     }
     preselectedRef.current = true;
@@ -110,7 +113,7 @@ export default function StockOperationScreen() {
       return;
     }
     const matched = allProducts.find(
-      p => p.name.toLowerCase() === productName.trim().toLowerCase()
+      p => String(p.name || '').toLowerCase() === productName.trim().toLowerCase()
     );
     if (matched) {
       setProduct(matched);
@@ -125,9 +128,9 @@ export default function StockOperationScreen() {
       if (lastMatchedIdRef.current !== matched.id) {
         lastMatchedIdRef.current = matched.id;
         if (stockOperationType === 'STOCK_IN') {
-          setPrice(String(matched.purchasePrice));
+          setPrice(String(matched.purchasePrice ?? ''));
         } else if (stockOperationType === 'STOCK_OUT') {
-          setPrice(String(matched.sellingPrice));
+          setPrice(String(matched.sellingPrice ?? ''));
         }
       }
     } else {

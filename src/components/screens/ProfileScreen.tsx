@@ -173,7 +173,9 @@ export default function ProfileScreen() {
             p.purchasePrice,
             p.sellingPrice,
             p.lowStockThreshold,
-            p.quantity * p.purchasePrice,
+            // v2.55.0 audit — a legacy product without purchasePrice wrote a
+            // literal "NaN" cell into the export.
+            (Number(p.quantity) || 0) * (Number(p.purchasePrice) || 0),
           ].join(',') + '\n';
         }
       } else {
@@ -185,7 +187,9 @@ export default function ProfileScreen() {
             b.date,
             esc(b.customerName),
             esc(b.customerMobile),
-            esc(b.items.map(i => `${i.name} x${i.quantity}`).join('; ')),
+            // v2.55.0 audit — a legacy bill without items[] threw here and the
+            // WHOLE export aborted with a generic "Error" toast.
+            esc((Array.isArray(b.items) ? b.items : []).map(i => `${i?.name ?? ''} x${i?.quantity ?? 0}`).join('; ')),
             b.subtotal,
             b.discountAmount,
             b.gstAmount,

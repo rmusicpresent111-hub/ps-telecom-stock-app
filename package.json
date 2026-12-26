@@ -1,13 +1,13 @@
 {
   "name": "nextjs_tailwind_shadcn_ts",
-  "version": "2.54.0",
+  "version": "2.55.0",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000 2>&1 | tee dev.log",
     "build": "node scripts/build-apk.js",
     "build:apk": "node scripts/build-apk.js",
     "build:web": "node scripts/build-web-static.mjs",
-    "start": "NODE_ENV=production bun .next/standalone/server.js 2>&1 | tee server.log",
+    "start": "next start",
     "lint": "eslint .",
     "db:push": "echo '[ps-telecom] Offline-first app (IndexedDB) - no local DB push needed, skipping'",
     "cap:sync": "npx cap sync android",

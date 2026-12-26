@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * BluetoothPrinter — local Capacitor plugin (installed automatically by
@@ -186,13 +187,21 @@ public class BluetoothPrinter extends Plugin {
 
         // connect() blocks — run on a dedicated thread with a hard watchdog.
         final AtomicBoolean done = new AtomicBoolean(false);
-        final Thread worker = new Thread(() -> printWorker(call, adapter, device, payload, done));
+        // v2.55.0 audit — the watchdog resolved the timeout but had no way to
+        // close the in-flight socket: a hung socket.connect() kept the worker
+        // thread (and the socket) alive through all three strategies (~60s
+        // worst case), and repeated timeouts stacked blocked psa-bt-print
+        // threads. The socket reference is shared so the watchdog can close
+        // it — closing interrupts connect() immediately.
+        final AtomicReference<BluetoothSocket> sockRef = new AtomicReference<>(null);
+        final Thread worker = new Thread(() -> printWorker(call, adapter, device, payload, done, sockRef));
         worker.setName("psa-bt-print");
         worker.start();
 
         final Thread watchdog = new Thread(() -> {
             try { Thread.sleep(CONNECT_WATCHDOG_MS); } catch (InterruptedException ignored) { return; }
             if (done.compareAndSet(false, true)) {
+                closeQuietly(sockRef.get());
                 call.resolve(new JSObject().put("ok", false).put("error", "timeout"));
             }
         });
@@ -202,7 +211,7 @@ public class BluetoothPrinter extends Plugin {
     }
 
     private void printWorker(PluginCall call, BluetoothAdapter adapter, BluetoothDevice device,
-                             byte[] payload, AtomicBoolean done) {
+                             byte[] payload, AtomicBoolean done, AtomicReference<BluetoothSocket> sockRef) {
         BluetoothSocket socket = null;
         try {
             try {
@@ -212,6 +221,7 @@ public class BluetoothPrinter extends Plugin {
             // Strategy 1 — standard SDP record
             try {
                 socket = device.createRfcommSocketToServiceRecord(SPP_UUID);
+                sockRef.set(socket);
                 socket.connect();
             } catch (Exception first) {
                 closeQuietly(socket);
@@ -220,12 +230,14 @@ public class BluetoothPrinter extends Plugin {
                 try {
                     Method m = device.getClass().getMethod("createRfcommSocket", int.class);
                     socket = (BluetoothSocket) m.invoke(device, 1);
+                    sockRef.set(socket);
                     socket.connect();
                 } catch (Exception second) {
                     closeQuietly(socket);
                     socket = null;
                     // Strategy 3 — insecure SDP
                     socket = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID);
+                    sockRef.set(socket);
                     socket.connect();
                 }
             }

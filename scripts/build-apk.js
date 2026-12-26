@@ -307,8 +307,11 @@ console.log('\nStep 5: Syncing with Capacitor Android...');
 const syncSuccess = capCmd('sync android');
 
 if (!syncSuccess) {
-  console.log('\n⚠️  Capacitor sync failed. Try running manually:');
+  console.log('\n❌ Capacitor sync failed — ABORTING the APK build.');
+  console.log('   Building anyway would package the PREVIOUS build\'s web assets into a');
+  console.log('   fresh-looking APK (stale app code shipped silently). Try manually:');
   console.log('    bunx @capacitor/cli sync android');
+  process.exit(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -406,13 +409,20 @@ function ensureWhatsappQueries() {
       return;
     }
     let mf = fs.readFileSync(manifestPath, 'utf8');
-    if (mf.includes('com.whatsapp"')) {
+    // v2.55.0 audit — the old single `com.whatsapp"` check missed manifests
+    // that already declare ONLY the Business package (com.whatsapp.w4b"),
+    // re-injecting both <package> entries as duplicates. Check each package
+    // separately and inject only the missing ones.
+    const hasWhatsapp = mf.includes('com.whatsapp"');
+    const hasBusiness = mf.includes('com.whatsapp.w4b"');
+    if (hasWhatsapp && hasBusiness) {
       console.log('  ✓ <queries> already present.');
       return;
     }
-    const packages =
-      '<package android:name="com.whatsapp" />\n' +
-      '        <package android:name="com.whatsapp.w4b" />';
+    const packages = [
+      ...(hasWhatsapp ? [] : ['<package android:name="com.whatsapp" />']),
+      ...(hasBusiness ? [] : ['<package android:name="com.whatsapp.w4b" />']),
+    ].join('\n        ');
     const firstQueries = mf.indexOf('<queries');
     if (firstQueries !== -1) {
       // a <queries> block already exists → inject our packages inside it
@@ -877,7 +887,11 @@ function copyApkToRoot() {
       fs.copyFileSync(releaseBuilt, dest);
       copied.push(dest);
     }
-  } catch {}
+  } catch (e) {
+    // v2.55.0 audit — the copy failure used to be silently swallowed and the
+    // script STILL printed "APK READY!" pointing at a stale/absent root APK.
+    console.warn('⚠️  APK copy to project root failed:', e?.message || e);
+  }
   return copied.length > 0 ? copied : null;
 }
 
@@ -885,13 +899,17 @@ const gradleOk = buildApkWithGradle();
 
 if (gradleOk) {
   const apkPaths = copyApkToRoot();
-  console.log('\n🎉 APK READY! 🎉');
   if (apkPaths) {
+    console.log('\n🎉 APK READY! 🎉');
     for (const p of apkPaths) console.log('   📱 ' + p);
+    console.log('\n   Install: copy PS-TELECOM.apk (or PS-TELECOM-release.apk) to your phone → tap it → allow "Install unknown apps".');
   } else {
+    // v2.55.0 audit — no root copy: do NOT claim ready (the root APK could be
+    // stale); point at the built artifact instead.
+    console.log('\n⚠️  APK built, but the copy to the project root FAILED — the root');
+    console.log('   PS-TELECOM.apk may be STALE. Use the freshly built artifact directly:');
     console.log('   📱 ' + path.join(ANDROID_DIR, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'));
   }
-  console.log('\n   Install: copy PS-TELECOM.apk (or PS-TELECOM-release.apk) to your phone → tap it → allow "Install unknown apps".');
   process.exit(0);
 }
 

@@ -381,8 +381,11 @@ export default function AdminDueBook() {
       if (made > EPS) events.push({ date: b.date, dueMade: made, collected: 0 });
       // v2.45.0 — bill collections dated by their ledger timestamp's LOCAL day
       // (exact, even for back-filled installments); falls through for legacy bills.
+      // v2.55.0 audit — a payment without `at` fabricated an "undefined" day
+      // bucket at the top of the history chart; skip it (no date to place it on).
       for (const p of (b as Bill).duePayments || []) {
-        events.push({ date: dayOfIso(p.at), dueMade: 0, collected: Number(p.amount) || 0 });
+        const day = p.at ? dayOfIso(p.at) : '';
+        if (day) events.push({ date: day, dueMade: 0, collected: Number(p.amount) || 0 });
       }
     }
     // standalone due entries — full amount on creation date
@@ -390,7 +393,8 @@ export default function AdminDueBook() {
       if ((Number(e.amount) || 0) > 0) events.push({ date: e.date, dueMade: Number(e.amount) || 0, collected: 0 });
       // v2.45.0 — collections dated by the ledger's exact date+time (local day)
       for (const p of e.duePayments || []) {
-        events.push({ date: dayOfIso(p.at), dueMade: 0, collected: Number(p.amount) || 0 });
+        const day = p.at ? dayOfIso(p.at) : '';
+        if (day) events.push({ date: day, dueMade: 0, collected: Number(p.amount) || 0 });
       }
       // legacy fallback (pre-2.45 rows without a ledger): collections dated
       // by each installment's paidAt (exact when paid in one go)
@@ -1058,13 +1062,16 @@ export default function AdminDueBook() {
                       const itemKey = `${item.kind}-${item.id}`;
                       const pct = item.total > 0 ? Math.min(100, Math.round((item.paid / item.total) * 100)) : 0;
                       // history timeline — newest first + running balance after each kisti
-                      const ledger = [...item.payments].sort((a, b) => b.at.localeCompare(a.at));
+                      // v2.55.0 audit — a duePayments record without `at` (hand-edited
+                      // backup / newer-schema cloud row) TypeError'd the whole Due
+                      // Book render on expand (String guards).
+                      const ledger = [...item.payments].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
                       const ledgerTotal = item.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
                       const legacyPaid = Math.max(0, item.paid - ledgerTotal);
                       const runAfter = new Map<string, number>(); // paymentId → remaining after it
                       {
                         let acc = legacyPaid;
-                        for (const p of [...item.payments].sort((a, b) => a.at.localeCompare(b.at))) {
+                        for (const p of [...item.payments].sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))) {
                           acc += Number(p.amount) || 0;
                           runAfter.set(p.id, Math.max(0, item.total - acc));
                         }

@@ -80,9 +80,12 @@ export default function AddCategoryScreen() {
     setLoading(true);
     try {
       // Duplicate category name check (case-insensitive)
+      // v2.55.0 audit — a legacy nameless category made `.trim()` throw here:
+      // the raw TypeError surfaced as the toast and NO category could be
+      // created while that row existed (AddProductScreen already guards it).
       const existing = await getCategoriesOffline(user.id);
       const isDuplicate = existing.some(
-        c => c.name.trim().toLowerCase() === name.trim().toLowerCase()
+        c => String(c.name || '').trim().toLowerCase() === name.trim().toLowerCase()
       );
       if (isDuplicate) {
         toast.error(t('error', language), { description: 'A category with this name already exists' });

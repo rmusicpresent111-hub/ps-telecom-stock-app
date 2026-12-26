@@ -86,6 +86,14 @@ server.log
 /android/
 .api-routes-temp
 .api-routes-backup
+# v2.55.0 audit — crash-residue dirs from SIGKILLed build runs: a blanket
+# `git add -A` could have committed orphan copies of src/app/api or the
+# dead proxy/middleware from these temp dirs.
+.api-routes-pages-temp/
+.proxy-apk-temp/
+.middleware-apk-temp/
+.proxy-pages-temp/
+.middleware-pages-temp/
 # Firebase CLI
 out/
 .firebase/

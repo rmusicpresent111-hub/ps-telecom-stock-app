@@ -147,8 +147,11 @@ export default function ProductDetailScreen() {
               <Package size={14} className="text-white/40" />
               <div>
                 <p className="text-[10px] text-white/40">{t('quantity', language)}</p>
+                {/* v2.55.0 audit — legacy rows can lack these fields; the raw
+                    displays rendered "undefined"/"₹undefined" (the profit/low
+                    math above was guarded in v2.54.0, these displays were not). */}
                 <p className={`text-sm font-medium ${isLow ? 'text-orange-400' : 'text-green-400'}`}>
-                  {product.quantity}
+                  {Number(product.quantity) || 0}
                 </p>
               </div>
             </div>
@@ -163,14 +166,14 @@ export default function ProductDetailScreen() {
               <IndianRupee size={14} className="text-white/40" />
               <div>
                 <p className="text-[10px] text-white/40">{t('purchasePrice', language)}</p>
-                <p className="text-sm font-medium">₹{product.purchasePrice}</p>
+                <p className="text-sm font-medium">₹{Number(product.purchasePrice) || 0}</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
               <IndianRupee size={14} className="text-white/40" />
               <div>
                 <p className="text-[10px] text-white/40">{t('sellingPrice', language)}</p>
-                <p className="text-sm font-medium text-emerald-400">₹{product.sellingPrice}</p>
+                <p className="text-sm font-medium text-emerald-400">₹{Number(product.sellingPrice) || 0}</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -186,7 +189,7 @@ export default function ProductDetailScreen() {
           <div className="mt-4 pt-3 border-t border-white/10">
             <div className="flex justify-between items-center">
               <span className="text-xs text-white/40">{t('lowStock', language)} Threshold</span>
-              <span className="text-xs text-white/60">{product.lowStockThreshold}</span>
+              <span className="text-xs text-white/60">{Number(product.lowStockThreshold) || 0}</span>
             </div>
           </div>
         </div>

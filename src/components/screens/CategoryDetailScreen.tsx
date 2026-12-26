@@ -80,14 +80,20 @@ export default function CategoryDetailScreen() {
     const q = search.trim().toLowerCase();
     if (!q) return products;
     return products.filter((p) =>
-      p.name.toLowerCase().includes(q) ||
+      // v2.55.0 audit — a legacy product can lack `name`: any typed search
+      // crashed the whole category screen (ProductListScreen already guards
+      // this exact field).
+      String(p.name || '').toLowerCase().includes(q) ||
       (p.boxNumber ? p.boxNumber.toLowerCase().includes(q) : false)
     );
   }, [products, search]);
 
   const totalItems = products.length;
-  const lowStockCount = useMemo(() => products.filter((p) => p.quantity <= p.lowStockThreshold).length, [products]);
-  const totalValue = useMemo(() => products.reduce((sum, p) => sum + p.quantity * p.purchasePrice, 0), [products]);
+  // v2.55.0 audit — legacy rows can lack lowStockThreshold/purchasePrice:
+  // the card showed "₹NaN" and low-stock silently excluded rows (same
+  // Number||0 convention ProductListScreen shipped in v2.54.0).
+  const lowStockCount = useMemo(() => products.filter((p) => (p.quantity || 0) <= (p.lowStockThreshold ?? 0)).length, [products]);
+  const totalValue = useMemo(() => products.reduce((sum, p) => sum + (p.quantity || 0) * (p.purchasePrice || 0), 0), [products]);
 
   const handleProductTap = useCallback((product: Product) => {
     setSelectedProductId(product.id);
