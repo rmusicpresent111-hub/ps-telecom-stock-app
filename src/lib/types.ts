@@ -113,6 +113,13 @@ export interface Transaction {
    *  (full gross amount counted as collected cash) and re-entered every
    *  revenue/profit surface. Additive optional — old rows decode untouched. */
   billDeleted?: boolean;
+  /** v2.61.0 PRD Phase 8 (owner D7.2) — the bill this sale line belongs to
+ *  was CANCELLED: the bill row survives with billStatus 'cancelled', these
+ *  sale lines become bookkeeping (isRevenueSale → excluded from revenue/
+ *  profit/cash) and the goods come back via the reversal STOCK_IN rows.
+ *  History is never rewritten away — the row stays visible forever.
+ *  Additive optional — legacy rows decode untouched. */
+  billCancelled?: boolean;
   /** v2.56.0 PRD inventory — WHY the stock moved. For STOCK_OUT rows:
    *  'sale' (default when absent) | 'damaged' | 'lost' | 'internal-use' |
    *  'return-to-supplier' | 'other'. A non-sale reason marks the row as
@@ -366,6 +373,18 @@ export interface BillItem {
  *  exclusive: tax is added on top of the entered amount (legacy). */
 export type GstMode = 'inclusive' | 'exclusive';
 
+/** Lifecycle of a bill (v2.61.0 PRD Phase 8, owner decision D7.2):
+ *  - 'confirmed' — the live sale (stock deducted, revenue booked). Also the
+ *    decoded default for LEGACY rows that lack the field entirely.
+ *  - 'draft' — a saved-not-yet-sold invoice: deducts NOTHING, books NOTHING;
+ *    every money/stock surface must skip it. Confirm mints the sale once.
+ *  - 'cancelled' — a dead bill: kept forever (history is never deleted);
+ *    its sale lines are stamped billCancelled and the goods return via
+ *    reversal STOCK_IN rows. Legacy rows WITHOUT the field are real
+ *    confirmed bills (decode default) but are NOT cancellable in-place —
+ *    the cancel feature applies to NEW bills only (owner D7.2). */
+export type BillStatus = 'confirmed' | 'draft' | 'cancelled';
+
 export interface Bill {
   id: string;
   userId: string;
@@ -412,6 +431,15 @@ export interface Bill {
    *  book double-counted the sibling lines as standalone sales. Additive
    *  optional — old synced rows decode untouched. */
   transactionIds?: string[];
+  /** v2.61.0 PRD Phase 8 (owner D7.2) — lifecycle stamp. Undefined on
+   *  legacy rows ⇒ they decode as confirmed but are NOT cancellable.
+   *  New bills (createBillOffline / createCartBillOffline / drafts) always
+   *  carry an explicit value. */
+  billStatus?: BillStatus;
+  /** ISO timestamp when the bill was cancelled (reversal completed). */
+  cancelledAt?: string;
+  /** Free-text reason recorded at cancel time (max 200 chars). */
+  cancelReason?: string;
   shopSnapshot: { name: string; address: string; phone: string; gstNumber: string; proprietorName?: string };
   date: string;            // YYYY-MM-DD (local)
   createdAt: string;

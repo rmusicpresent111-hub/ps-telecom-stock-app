@@ -2,15 +2,27 @@
 
 /**
  * Admin Bills — sales register table with search, date filter,
- * bill detail dialog, mark-paid (full/partial) and delete.
+ * lifecycle status tabs (all / active / draft / cancelled), bill detail
+ * dialog, mark-paid (full/partial), draft-confirm, bill-cancel and delete.
+ *
+ * Phase 8 (owner D7.2): fetches the FULL lifecycle ({ status: 'all' }) and
+ * filters per tab; drafts and cancelled bills book no money — the StatCards
+ * and the sold-products print ALWAYS run over ACTIVE bills (isActiveBill).
+ * Cancel is offered only on NEW bills (billStatus present); legacy rows
+ * (field undefined) keep the classic mark-paid + delete behavior.
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Search, Trash2, Eye, BadgeIndianRupee, ReceiptText, Printer, Receipt } from 'lucide-react';
+import { Search, Trash2, Eye, BadgeIndianRupee, ReceiptText, Printer, Receipt, Check, Ban } from 'lucide-react';
 import {
   getBillsOffline,
   markBillPaidOffline,
   deleteBillOffline,
+  confirmDraftBillOffline,
+  cancelBillOffline,
+  isDraftBill,
+  isCancelledBill,
+  isActiveBill,
   getBillingSettingsOffline,
   localDateStr,
 } from '@/lib/offline-service';
@@ -46,6 +58,9 @@ import {
 import type { Bill } from '@/lib/types';
 
 type DateFilter = '' | 'today' | '7' | '30' | 'custom';
+/** Phase 8 lifecycle tab — 'active' is the default so the register looks
+ *  exactly like before until the owner goes hunting for drafts/cancelled. */
+type BillTab = 'all' | 'active' | 'draft' | 'cancelled';
 
 function rangeForFilter(f: DateFilter, cf: string, ct: string): { from?: string; to?: string } {
   const today = localDateStr();
@@ -90,6 +105,9 @@ export default function AdminBills() {
   const [thermalFor, setThermalFor] = useState<Bill | null>(null);
   const [payModal, setPayModal] = useState<{ bill: Bill; partial: boolean; amount: string } | null>(null);
   const [deleting, setDeleting] = useState<Bill | null>(null);
+  const [tab, setTab] = useState<BillTab>('active');
+  const [confirming, setConfirming] = useState<Bill | null>(null);
+  const [cancelling, setCancelling] = useState<{ bill: Bill; reason: string } | null>(null);
 
   const range = rangeForFilter(dateFilter, customFrom, customTo);
 
@@ -100,6 +118,9 @@ export default function AdminBills() {
         search: search.trim() || undefined,
         from: range.from,
         to: range.to,
+        // Phase 8 — the register manages the WHOLE lifecycle; the service's
+        // 'active' default would hide drafts + cancelled rows entirely.
+        status: 'all',
       });
       if (!alive) return;
       setBills(rows);
@@ -126,22 +147,42 @@ export default function AdminBills() {
   }, [tick]);
 
   const detailHtml = useMemo(
-    () => (detail ? buildBillReceiptHtml(detail, lang, billSettings) : ''),
+    () => (detail ? buildBillReceiptHtml(detail, lang, billSettings, { draft: isDraftBill(detail) }) : ''),
     [detail, lang, billSettings]
   );
 
+  const tabRows = useMemo(() => {
+    if (tab === 'draft') return bills.filter(isDraftBill);
+    if (tab === 'cancelled') return bills.filter(isCancelledBill);
+    if (tab === 'active') return bills.filter(isActiveBill);
+    return bills;
+  }, [bills, tab]);
+
+  const tabCounts = useMemo(
+    () => ({
+      all: bills.length,
+      active: bills.filter(isActiveBill).length,
+      draft: bills.filter(isDraftBill).length,
+      cancelled: bills.filter(isCancelledBill).length,
+    }),
+    [bills]
+  );
+
   const shown = useMemo(
-    () => (dueFilter === 'due' ? bills.filter((b) => (b.dueAmount || 0) > 0.009) : bills),
-    [bills, dueFilter]
+    () => (dueFilter === 'due' ? tabRows.filter((b) => (b.dueAmount || 0) > 0.009) : tabRows),
+    [tabRows, dueFilter]
   );
 
   const totals = useMemo(() => {
-    const sales = bills.reduce((s, b) => s + (b.total || 0), 0);
+    // Phase 8 — drafts/cancelled book NO money: the chips always describe the
+    // active register, whichever lifecycle tab is on screen.
+    const active = bills.filter(isActiveBill);
+    const sales = active.reduce((s, b) => s + (b.total || 0), 0);
     // v2.55.0 audit — a negative dueAmount (pre-clamp legacy row) silently
     // deflated this chip below the dashboard's To Collect; clamp like
     // getDashboardOffline does so both surfaces agree on the same definition.
-    const due = bills.reduce((s, b) => s + Math.max(0, Number(b.dueAmount) || 0), 0);
-    return { sales, due, count: bills.length };
+    const due = active.reduce((s, b) => s + Math.max(0, Number(b.dueAmount) || 0), 0);
+    return { sales, due, count: active.length };
   }, [bills]);
 
   const methodBadge = (m: string) => {
@@ -154,6 +195,15 @@ export default function AdminBills() {
     const label = m === 'cash' ? t('c.cash') : m === 'upi' ? 'UPI' : m === 'card' ? t('c.card') : t('c.due');
     return <Badge tone={map[m] || 'slate'}>{label}</Badge>;
   };
+
+  const statusBadge = (b: Bill) =>
+    isDraftBill(b) ? (
+      <Badge tone="amber">{t('bills.st.draft')}</Badge>
+    ) : isCancelledBill(b) ? (
+      <Badge tone="red">{t('bills.st.cancelled')}</Badge>
+    ) : (
+      <Badge tone="green">{t('bills.st.confirmed')}</Badge>
+    );
 
   const doMarkPaid = async () => {
     if (!payModal) return;
@@ -184,14 +234,56 @@ export default function AdminBills() {
     }
   };
 
-  /** Print / PDF — every sold product in the currently filtered register. */
+  // the offline-service fires notifyLocalDataChanged on success → the
+  // useAdminDataTick hook re-fetches, so no manual refresh is needed here
+  const doConfirmDraft = async () => {
+    if (!confirming) return;
+    setBusy(true);
+    try {
+      await confirmDraftBillOffline(confirming.id, DEFAULT_USER_ID);
+      adminToast(t('bills.confirmedToast'));
+      setConfirming(null);
+    } catch (err) {
+      adminToast((err as Error)?.message || t('c.error'), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doCancelBill = async () => {
+    if (!cancelling) return;
+    setBusy(true);
+    try {
+      await cancelBillOffline(cancelling.bill.id, DEFAULT_USER_ID, {
+        reason: cancelling.reason.trim() || undefined,
+      });
+      adminToast(t('bills.cancelledToast'));
+      setCancelling(null);
+    } catch (err) {
+      adminToast((err as Error)?.message || t('c.error'), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Print / PDF — every sold product in the currently filtered register.
+   *  Phase 8: only ACTIVE bills print — drafts book nothing and cancelled
+   *  sales were reversed, so neither may appear in a money report. */
   const printSold = () => {
-    if (shown.length === 0) {
+    const active = shown.filter(isActiveBill);
+    if (active.length === 0) {
       adminToast(t('bills.noBillsPrint'), 'err');
       return;
     }
-    void printSoldProductsReport(shown, { from: range.from, to: range.to, lang });
+    void printSoldProductsReport(active, { from: range.from, to: range.to, lang });
   };
+
+  const TAB_DEFS: Array<{ key: BillTab; label: string }> = [
+    { key: 'all', label: t('bills.tab.all') },
+    { key: 'active', label: t('bills.tab.active') },
+    { key: 'draft', label: t('bills.tab.draft') },
+    { key: 'cancelled', label: t('bills.tab.cancelled') },
+  ];
 
   return (
     <div>
@@ -235,11 +327,31 @@ export default function AdminBills() {
           </SelectInput>
         </div>
 
+        {/* Phase 8 — lifecycle tabs; date + search + due filters still apply
+         *  inside whichever tab is selected. Counts make stray drafts findable. */}
+        <div className="flex items-center gap-1.5 px-4 py-2.5 border-b border-[var(--psa-border)] overflow-x-auto">
+          {TAB_DEFS.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`h-8 shrink-0 px-3 rounded-full text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 ${
+                tab === key
+                  ? 'bg-[#1769FF] border-[#1769FF] text-white'
+                  : 'border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:bg-[var(--psa-hover)] hover:text-[var(--psa-ink)]'
+              }`}
+            >
+              {label}
+              <span className={`tabular-nums ${tab === key ? 'opacity-80' : 'opacity-50'}`}>{tabCounts[key]}</span>
+            </button>
+          ))}
+        </div>
+
         {shown.length === 0 ? (
           <EmptyState icon={<ReceiptText size={22} />} title={t('bills.noBills')} />
         ) : (
           <div className="overflow-x-auto max-h-[62vh] overflow-y-auto">
-            <table className="w-full min-w-[720px]">
+            <table className="w-full min-w-[800px]">
               <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
                 <tr>
                   <Th>{t('bills.billNo')}</Th>
@@ -249,6 +361,7 @@ export default function AdminBills() {
                   <Th className="text-right">{t('bills.paid')}</Th>
                   <Th className="text-right">{t('bills.due')}</Th>
                   <Th>{t('bills.method')}</Th>
+                  <Th>{t('bills.status')}</Th>
                   <Th className="text-right">{t('c.edit')}</Th>
                 </tr>
               </thead>
@@ -271,6 +384,7 @@ export default function AdminBills() {
                       )}
                     </Td>
                     <Td>{methodBadge(b.paymentMethod)}</Td>
+                    <Td>{statusBadge(b)}</Td>
                     <Td>
                       <div className="flex items-center justify-end gap-1">
                         <button
@@ -280,13 +394,36 @@ export default function AdminBills() {
                         >
                           <Eye size={15} />
                         </button>
-                        {(b.dueAmount || 0) > 0.009 && (
+                        {/* mark-paid only for ACTIVE rows — drafts/cancelled are
+                         *  rejected by markBillPaidOffline anyway (it throws) */}
+                        {(b.dueAmount || 0) > 0.009 && isActiveBill(b) && (
                           <button
                             onClick={() => setPayModal({ bill: b, partial: false, amount: '' })}
                             title={t('bills.markPaid')}
                             className="h-8 px-2.5 rounded-lg flex items-center gap-1 text-xs font-semibold text-[#10B981] hover:bg-[var(--psa-soft-green)]"
                           >
                             <BadgeIndianRupee size={13} /> {t('bills.markPaid')}
+                          </button>
+                        )}
+                        {isDraftBill(b) && (
+                          <button
+                            onClick={() => setConfirming(b)}
+                            title={t('c.confirm')}
+                            className="h-8 px-2.5 rounded-lg flex items-center gap-1 text-xs font-semibold text-[#10B981] hover:bg-[var(--psa-soft-green)]"
+                          >
+                            <Check size={13} /> {t('c.confirm')}
+                          </button>
+                        )}
+                        {/* cancel ONLY on lifecycle-tagged rows: drafts and
+                         *  confirmed new bills. Legacy rows (billStatus
+                         *  undefined) and cancelled rows never offer it. */}
+                        {(isDraftBill(b) || b.billStatus === 'confirmed') && (
+                          <button
+                            onClick={() => setCancelling({ bill: b, reason: '' })}
+                            title={t('c.cancel')}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#FF9B35] hover:bg-[var(--psa-soft-amber)]"
+                          >
+                            <Ban size={14} />
                           </button>
                         )}
                         <button
@@ -321,7 +458,17 @@ export default function AdminBills() {
               <Btn variant="outline" onClick={() => setThermalFor(detail)}>
                 <Receipt size={15} /> {t('bills.thermalPrint')}
               </Btn>
-              <Btn onClick={() => void printBillReceipt(detail, lang)}>
+              <Btn
+                onClick={() => {
+                  if (!detail) return;
+                  const draft = isDraftBill(detail);
+                  // informational (not an error): the owner must know the
+                  // printout carries the DRAFT watermark before it starts
+                  if (draft) adminToast(t('bills.draftPrintBlocked'), 'info');
+                  // cancelled bills print CLEAN — historical documents
+                  void printBillReceipt(detail, lang, { draft });
+                }}
+              >
                 <Printer size={15} /> {t('qsell.printReceipt')}
               </Btn>
             </>
@@ -330,7 +477,18 @@ export default function AdminBills() {
       >
         {detail && detailHtml && (
           <div>
-            {/* the bill, exactly as it prints on A4 */}
+            {isDraftBill(detail) && (
+              <div className="mb-3 rounded-lg bg-[var(--psa-soft-amber)] text-[#FF9B35] text-xs font-semibold px-3 py-2.5">
+                {t('bills.draftBanner')}
+              </div>
+            )}
+            {isCancelledBill(detail) && (
+              <div className="mb-3 rounded-lg bg-[var(--psa-soft-red)] text-[#F04458] text-xs font-semibold px-3 py-2.5">
+                {t('bills.cancelledBanner')}
+                {detail.cancelReason ? ` · ${detail.cancelReason}` : ''}
+              </div>
+            )}
+            {/* the bill, exactly as it prints on A4 (drafts show the watermark) */}
             <A4Preview html={detailHtml} ariaLabel={detail.billNumber || 'bill'} />
           </div>
         )}
@@ -420,6 +578,66 @@ export default function AdminBills() {
         <p className="text-sm text-[var(--psa-sub)]">
           <b>{deleting?.billNumber}</b> · {deleting?.customerName || t('due.walkIn')} — {fmtMoney(deleting?.total || 0)}
         </p>
+      </Modal>
+
+      {/* confirm draft (Phase 8) — the service re-validates stock here */}
+      <Modal
+        open={!!confirming}
+        onClose={() => setConfirming(null)}
+        title={t('bills.confirmDraftTitle')}
+        footer={
+          <>
+            <Btn variant="outline" onClick={() => setConfirming(null)}>
+              {t('c.cancel')}
+            </Btn>
+            <Btn variant="green" onClick={doConfirmDraft} disabled={busy}>
+              <Check size={15} /> {t('c.confirm')}
+            </Btn>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--psa-sub)]">
+          <b>{confirming?.billNumber}</b> · {confirming?.customerName || t('due.walkIn')} — {fmtMoney(confirming?.total || 0)}
+        </p>
+        <p className="text-xs text-[var(--psa-muted)] bg-[var(--psa-soft-green)] rounded-lg p-3 mt-3">
+          {t('bills.confirmDraftMsg')}
+        </p>
+      </Modal>
+
+      {/* cancel bill (Phase 8) — reverses the sale, restocks the goods,
+       *  keeps the bill row as history (service refuses legacy rows) */}
+      <Modal
+        open={!!cancelling}
+        onClose={() => setCancelling(null)}
+        title={t('bills.cancelTitle')}
+        footer={
+          <>
+            <Btn variant="outline" onClick={() => setCancelling(null)}>
+              {t('c.cancel')}
+            </Btn>
+            <Btn variant="danger" onClick={doCancelBill} disabled={busy}>
+              {t('c.confirm')}
+            </Btn>
+          </>
+        }
+      >
+        {cancelling && (
+          <div className="space-y-3">
+            <p className="text-sm text-[var(--psa-sub)]">
+              <b>{cancelling.bill.billNumber}</b> · {cancelling.bill.customerName || t('due.walkIn')} —{' '}
+              {fmtMoney(cancelling.bill.total || 0)}
+            </p>
+            <p className="text-xs text-[var(--psa-muted)] bg-[var(--psa-soft-red)] rounded-lg p-3">
+              {t('bills.cancelMsg')}
+            </p>
+            <TextInput
+              value={cancelling.reason}
+              onChange={(e) => setCancelling({ ...cancelling, reason: e.target.value })}
+              placeholder={t('bills.cancelReason')}
+              autoFocus
+            />
+          </div>
+        )}
       </Modal>
     </div>
   );

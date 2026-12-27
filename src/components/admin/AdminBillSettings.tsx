@@ -271,7 +271,7 @@ export default function AdminBillSettings() {
   useEffect(() => {
     if (!previewOpen) return;
     let alive = true;
-    getBillsOffline(DEFAULT_USER_ID)
+    getBillsOffline(DEFAULT_USER_ID, { status: 'all' }) // v2.61.0: drafts reserve numbers — the preview must see them
       .then((rows) => {
         if (!alive) return;
         const sorted = [...rows].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));

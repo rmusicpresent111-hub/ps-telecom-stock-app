@@ -577,13 +577,32 @@ table.items { width:100%; border-collapse:collapse; }
 .footband { margin-top:auto; background:#1D4E77; min-height:12.5mm; display:flex; align-items:center; justify-content:center; gap:5mm; padding:2mm 4mm; }
 .footband .ln { flex:0 0 30mm; border-top:0.45mm solid rgba(255,255,255,.9); }
 .footband .tx { font-family:Georgia,'Times New Roman',serif; font-style:italic; font-weight:700; font-size:16px; color:#FFFFFF; letter-spacing:.2px; white-space:nowrap; }
+
+/* DRAFT watermark + banner (Phase 8 — rendered ONLY when opts.draft is set;
+ * cancelled bills print clean, they are historical documents). z-index 0 on
+ * .sheet.draft creates a stacking context so the watermark paints above the
+ * white paper but behind all content; content is lifted to z-index 1. */
+.sheet.draft { position:relative; z-index:0; }
+.sheet.draft > .inner, .sheet.draft > .footband { position:relative; z-index:1; }
+.wm { position:absolute; inset:0; z-index:0; display:flex; align-items:center; justify-content:center; pointer-events:none; overflow:hidden; }
+.wm span { font-size:108px; font-weight:900; color:rgba(100,116,139,.14); transform:rotate(-30deg); letter-spacing:14px; white-space:nowrap; font-family:Arial,'Helvetica Neue',Helvetica,sans-serif; }
+.draftline { margin-top:2.8mm; border:0.35mm dashed #B45309; background:#FFFBEB; color:#B45309; font-size:12px; font-weight:800; text-align:center; padding:1.8mm 3mm; border-radius:1.6mm; letter-spacing:.3px; }
 `;
 
 function billShell(title: string, body: string): string {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${BILL_CSS}</style></head><body>${body}</body></html>`;
 }
 
-export function buildBillReceiptHtml(bill: Bill, _lang: AdminLang, settings?: BillingSettings | null): string {
+/** Phase 8 — opts.draft prints the diagonal DRAFT watermark + bilingual
+ *  "not confirmed yet" banner line under the header. Omit for confirmed,
+ *  legacy and cancelled bills (they print clean, like before). */
+export function buildBillReceiptHtml(
+  bill: Bill,
+  _lang: AdminLang,
+  settings?: BillingSettings | null,
+  opts?: { draft?: boolean }
+): string {
+  const draft = !!opts?.draft;
   const shop = resolveShop(bill, settings);
 
   const gstOn = (bill.gstAmount || 0) > 0;
@@ -751,7 +770,8 @@ export function buildBillReceiptHtml(bill: Bill, _lang: AdminLang, settings?: Bi
   const sig = safeImgDataUrl(shop.signature);
 
   const body = `
-<div class="sheet">
+<div class="sheet${draft ? ' draft' : ''}">
+  ${draft ? '<div class="wm" aria-hidden="true"><span>DRAFT</span></div>' : ''}
   <div class="inner">
     <div class="head">
       <div class="bag"><img src="${psBillLogoUrl()}" alt="PS Telecom logo"></div>
@@ -765,6 +785,8 @@ export function buildBillReceiptHtml(bill: Bill, _lang: AdminLang, settings?: Bi
       </div>
       <div class="dup">Original Invoice</div>
     </div>
+
+    ${draft ? '<div class="draftline">DRAFT — স্টক ও হিসাবে পড়েনি / not confirmed yet</div>' : ''}
 
     <div class="mid">
       <div class="colL">
@@ -1130,15 +1152,17 @@ export async function printGenericReport(
 
 // ── one-call printers (load Bill Settings, then print) ─────────
 
-/** Print the A4 invoice for one bill, using the CURRENT bill settings header. */
-export async function printBillReceipt(bill: Bill, lang: AdminLang): Promise<void> {
+/** Print the A4 invoice for one bill, using the CURRENT bill settings header.
+ *  Phase 8 — pass { draft: true } for unconfirmed drafts (adds the DRAFT
+ *  watermark); every existing 2-arg caller compiles and prints unchanged. */
+export async function printBillReceipt(bill: Bill, lang: AdminLang, opts?: { draft?: boolean }): Promise<void> {
   let settings: BillingSettings | null = null;
   try {
     settings = await getBillingSettingsOffline(DEFAULT_USER_ID);
   } catch {
     /* settings unavailable — fall back to the bill's own snapshot */
   }
-  printHtml(buildBillReceiptHtml(bill, lang, settings));
+  printHtml(buildBillReceiptHtml(bill, lang, settings, opts));
 }
 
 /** Print the sold-products report for the given bills (A4, with shop header + signature). */

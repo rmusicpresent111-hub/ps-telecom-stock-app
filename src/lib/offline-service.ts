@@ -171,7 +171,7 @@ export function isNonSaleStockOut(t: Pick<Transaction, 'type' | 'reason'>): bool
  * corrected 10→9 used to book a ₹10,000 phantom LOSS on the dashboard,
  * Profit tab, reports and the cash book).
  */
-export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction' | 'billDeleted' | 'reason'>): boolean {
+export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction' | 'billDeleted' | 'billCancelled' | 'reason'>): boolean {
   // v2.52.0 audit: a transaction whose BILL was deleted (voided) is no longer a
   // sale either — before this guard the voided lines silently turned into
   // "standalone sales" the moment the bill row disappeared: the cash book
@@ -181,7 +181,30 @@ export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction' | 'bill
   // the goods did physically leave (re-add via Stock-In to correct).
   // v2.56.0: a STOCK_OUT with a non-sale reason (damaged/lost/internal-use/
   // return-to-supplier/other) is stock bookkeeping, not revenue (owner Q1).
-  return isSaleType(t.type) && !t.correction && !t.billDeleted && !isNonSaleStockOut(t);
+  // v2.61.0 Phase 8 (owner D7.2): a sale line whose bill was CANCELLED is no
+  // longer revenue either — the bill row survives (history never deleted),
+  // the goods physically returned via the reversal STOCK_IN rows, so the
+  // revenue/profit/cash bookkeeping must reverse too. The stamp (not a row
+  // rewrite) keeps the history honest and visible forever.
+  return isSaleType(t.type) && !t.correction && !t.billDeleted && !t.billCancelled && !isNonSaleStockOut(t);
+}
+
+// ── v2.61.0 PRD Phase 8 (owner D7.2) — bill lifecycle helpers ──────────────
+/** A saved-not-yet-sold invoice: deducts nothing, books nothing, appears in
+ *  NO money/stock/due surface. Only the Bills register (status:'all') shows it. */
+export function isDraftBill(b: Pick<Bill, 'billStatus'>): boolean {
+  return b.billStatus === 'draft';
+}
+/** A cancelled bill: kept forever (history never deleted) but excluded from
+ *  every money surface — its sale lines were stamped billCancelled and the
+ *  goods returned via reversal STOCK_IN rows. */
+export function isCancelledBill(b: Pick<Bill, 'billStatus'>): boolean {
+  return b.billStatus === 'cancelled';
+}
+/** Bills that count toward money/stock surfaces: legacy rows (no field) AND
+ *  explicitly-confirmed new bills. Drafts and cancelled bills never count. */
+export function isActiveBill(b: Pick<Bill, 'billStatus'>): boolean {
+  return b.billStatus !== 'draft' && b.billStatus !== 'cancelled';
 }
 
 /**
@@ -1233,10 +1256,11 @@ export async function getDashboardOffline(userId: string) {
     // v2.52.0 audit — clamp per-bill dues at 0 like the entry side does: one
     // corrupt/edited negative dueAmount used to silently DEFLATE the banner
     // (a −₹5,000 row hid ₹5,000 of real receivables).
-    localBills.reduce((sum, b) => sum + Math.max(0, round2(Number(b.dueAmount) || 0)), 0) + entryDue
+    // v2.61.0 Phase 8 — drafts/cancelled bills carry no real receivable.
+    localBills.filter(b => isActiveBill(b)).reduce((sum, b) => sum + Math.max(0, round2(Number(b.dueAmount) || 0)), 0) + entryDue
   );
   const dueBills =
-    localBills.filter(b => (b.dueAmount || 0) > 0.009).length +
+    localBills.filter(b => isActiveBill(b) && (b.dueAmount || 0) > 0.009).length +
     localDueEntries.filter(e => (Number(e.amount) || 0) - (Number(e.paidAmount) || 0) > 0.009).length;
 
   return {
@@ -2016,6 +2040,8 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   //    recorded kisti becomes its own entry dated by the payment's `at`.
   //    Legacy rows (pre-2.45, no duePayments) keep the old single-entry shape.
   for (const b of localBills) {
+    // v2.61.0 Phase 8 — drafts book nothing; cancelled bills were reversed.
+    if (!isActiveBill(b)) continue;
     const paid = round2(Number(b.paidAmount) || 0);
     if (paid <= 0) continue; // pure-due bill — nothing in cash yet
     // v2.47.0 audit fix: the profit line must cover EVERY documented txn —
@@ -3185,6 +3211,9 @@ export async function createBillOffline(data: {
     // the cash book and profit surfaces can trust the set without legacy
     // special-casing.
     transactionIds: [data.transactionId],
+    // v2.61.0 Phase 8 (owner D7.2): every NEW bill carries an explicit
+    // lifecycle stamp — it decodes as a live, cancellable bill.
+    billStatus: 'confirmed' as const,
     date,
     shopSnapshot: {
       name: settings.shopName,
@@ -3482,6 +3511,9 @@ export async function createCartBillOffline(data: {
     // standalone sale (balance inflated by the extra line totals). All ids
     // now ride on the bill.
     transactionIds: [...createdTxnIds],
+    // v2.61.0 Phase 8 (owner D7.2): every NEW bill carries an explicit
+    // lifecycle stamp — it decodes as a live, cancellable bill.
+    billStatus: 'confirmed' as const,
     shopSnapshot: {
       name: settings.shopName,
       proprietorName: settings.proprietorName,
@@ -3505,10 +3537,15 @@ export async function createCartBillOffline(data: {
   return { bill: bill as unknown as Bill };
 }
 
-export async function getBillsOffline(userId: string, options?: { from?: string; to?: string; search?: string }): Promise<Bill[]> {
+export async function getBillsOffline(userId: string, options?: { from?: string; to?: string; search?: string; /** v2.61.0 Phase 8 — 'active' (default) hides drafts + cancelled bills from every money surface; the Bills register passes 'all' to show the full lifecycle. */ status?: 'active' | 'all' }): Promise<Bill[]> {
   let rows = await offlineBills.getAll(userId);
   if (options?.from) rows = rows.filter(b => b.date >= options.from!);
   if (options?.to) rows = rows.filter(b => b.date <= options.to!);
+  // v2.61.0 Phase 8 (owner D7.2) — drafts book nothing and cancelled bills
+  // were reversed, so EVERY existing consumer (due books, customer dues,
+  // dashboard, cash, parties, sync counts) now skips them by default. The
+  // Bills register opts into the full lifecycle with status:'all'.
+  if ((options?.status ?? 'active') === 'active') rows = rows.filter(b => isActiveBill(b));
   if (options?.search) {
     const q = options.search.toLowerCase();
     // v2.52.0 audit — guard the string reads: legacy/cloud-synced bills can
@@ -3593,6 +3630,548 @@ export async function deleteBillOffline(id: string, userId: string): Promise<{ s
   return { success: true };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// v2.61.0 PRD PHASE 8 — DRAFT / CONFIRM / CANCEL (owner decision D7.2)
+//
+// - A DRAFT is a saved-not-yet-sold invoice: it deducts NO stock, mints NO
+//   transactions, books NO revenue/cash/due. It reserves its bill/invoice
+//   number at creation (real POS behaviour) and carries the payment info the
+//   seller entered, so confirming reproduces the intended bill exactly.
+// - CONFIRMING a draft validates stock (and serials) FRESH inside the atomic
+//   write transaction and mints the sale exactly once (idempotent by the
+//   in-tx status re-check — a double-tap can never deduct twice).
+// - CANCELLING a confirmed bill creates REVERSING transactions (the sale
+//   lines are stamped `billCancelled` — excluded from revenue/profit/cash by
+//   isRevenueSale — and per-line STOCK_IN reversal rows bring the goods back
+//   with the original FIFO cost). The bill row itself is KEPT forever with
+//   billStatus 'cancelled' — history is never deleted. Drafts cancel with
+//   no stock side-effects (they never had any).
+// - LEGACY bills (rows without billStatus) decode as confirmed but are NOT
+//   cancellable in-place — the draft/cancel feature applies to NEW bills
+//   only, exactly per the owner's D7.2 decision. Legacy bills keep the
+//   existing delete flow.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Save the current cart as a DRAFT invoice (PRD Phase 8, owner D7.2).
+ * Deducts NOTHING — stock is only validated loosely here (product must
+ * exist + belong to the shop); the real stock/serial validation happens at
+ * confirm time, so a draft can be written today and confirmed tomorrow when
+ * the goods arrived. Every money surface (cash book, dashboard, due book,
+ * reports) skips drafts automatically (getBillsOffline default 'active').
+ */
+export async function createDraftBillOffline(data: {
+  userId: string;
+  entries: Array<{
+    productId: string;
+    quantity: number;
+    unitPrice: number;
+    /** Serial(s) intended for THIS line — re-validated against stock at confirm. */
+    soldSerials?: string[];
+  }>;
+  customerName?: string;
+  customerMobile?: string;
+  customerAddress?: string;
+  paymentMethod?: PaymentMethod;
+  /** Payment intent stored for confirm time — a draft books NO cash. */
+  paidAmount?: number;
+  note?: string;
+  date?: string;
+}): Promise<{ bill: Bill }> {
+  if (!data.entries.length) throw new Error('Cart is empty');
+
+  const entries = data.entries.map((e) => ({
+    productId: String(e.productId),
+    quantity: Math.floor(Number(e.quantity)),
+    unitPrice: Number(e.unitPrice) || 0,
+    soldSerials: normalizeSerialList(e.soldSerials),
+  }));
+  for (const e of entries) {
+    if (!Number.isFinite(e.quantity) || e.quantity <= 0) throw new Error('Quantity must be a positive whole number');
+    if (!Number.isFinite(e.unitPrice) || e.unitPrice < 0) throw new Error('Price cannot be negative');
+  }
+  // The same physical unit can never appear on two draft lines.
+  const seenSerial = new Set<string>();
+  for (const e of entries) {
+    for (const s of e.soldSerials) {
+      const k = s.toLowerCase();
+      if (seenSerial.has(k)) throw new Error(`Serial "${s}" is selected more than once`);
+      seenSerial.add(k);
+    }
+  }
+
+  const settings = await getBillingSettingsOffline(data.userId);
+  const db = await getOfflineDB();
+
+  // Light validation — products must exist and belong to this shop. NO stock
+  // requirement: a draft is an intent, not a sale (PRD Phase 8 / owner D7.2).
+  const prods = new Map<string, OfflineDBSchema['products']['value']>();
+  const catNames = new Map<string, string>();
+  const byProduct = new Map<string, typeof entries>();
+  for (const e of entries) {
+    const list = byProduct.get(e.productId) || [];
+    list.push(e);
+    byProduct.set(e.productId, list);
+  }
+  for (const productId of byProduct.keys()) {
+    const product = await db.get('products', productId);
+    if (!product || product.userId !== data.userId) throw new Error('Product not found');
+    if (product.categoryId) {
+      const cat = await db.get('categories', product.categoryId);
+      if (cat && cat.userId === data.userId && String(cat.name || '').trim()) {
+        catNames.set(productId, String(cat.name).trim());
+      }
+    }
+    prods.set(productId, product);
+  }
+
+  const items: BillItem[] = [];
+  for (const [productId, lines] of byProduct) {
+    const product = prods.get(productId)!;
+    for (const e of lines) {
+      items.push({
+        productId,
+        name: product.name,
+        ...(catNames.get(productId) ? { categoryName: catNames.get(productId) } : {}),
+        quantity: e.quantity,
+        unitPrice: e.unitPrice,
+        total: round2(e.quantity * e.unitPrice),
+        ...(e.soldSerials.length ? { serialNumbers: e.soldSerials } : {}),
+      });
+    }
+  }
+
+  const subtotal = round2(items.reduce((s, it) => s + it.total, 0));
+  const gstEnabled = !!settings.gstEnabled && !!settings.gstNumber.trim() && settings.gstRate > 0;
+  const gstMode = normalizeGstMode(settings.gstMode);
+  const breakup = gstEnabled
+    ? computeGst(subtotal, settings.gstRate, gstMode)
+    : { taxable: subtotal, gstAmount: 0, cgst: 0, sgst: 0, total: subtotal };
+  const total = breakup.total;
+
+  const paymentMethod: PaymentMethod = data.paymentMethod ?? 'cash';
+  let paidAmount = data.paidAmount === undefined ? total : Math.max(0, Number(data.paidAmount) || 0);
+  if (paymentMethod === 'due') paidAmount = 0;
+  paidAmount = round2(Math.min(paidAmount, total));
+  const dueAmount = round2(total - paidAmount);
+
+  const now = new Date().toISOString();
+  const dbTx = db.transaction('bills', 'readwrite');
+  const billsOs = dbTx.objectStore('bills');
+  const existingBills = await billsOs.index('by-userId').getAll(data.userId);
+  // Number reservation happens NOW — a printed draft carries its real number
+  // and confirming never re-allocates (real POS behaviour; a cancelled draft
+  // burns its number, history stays gapless and honest).
+  const billNumber = nextBillNumberFromRows(existingBills, settings.billPrefix.trim() || 'PS');
+  const date = data.date || localDateStr();
+  const invoiceNumber = nextInvoiceNumberFromRows(existingBills, settings.billPrefix.trim() || 'PS', date);
+  const orderId = nextOrderIdFromRows(existingBills);
+
+  const bill: OfflineDBSchema['bills']['value'] = {
+    id: generateRecordId(),
+    userId: data.userId,
+    billNumber,
+    invoiceNumber,
+    orderId,
+    customerName: (data.customerName ?? '').trim() || 'Walk-in Customer',
+    customerMobile: (data.customerMobile ?? '').replace(/[^\d+]/g, ''),
+    ...((data.customerAddress ?? '').trim() ? { customerAddress: (data.customerAddress ?? '').trim() } : {}),
+    items,
+    subtotal,
+    discountValue: 0,
+    discountType: 'amount',
+    discountAmount: 0,
+    gstEnabled,
+    gstRate: gstEnabled ? settings.gstRate : 0,
+    gstAmount: breakup.gstAmount,
+    ...(gstEnabled
+      ? { gstMode, taxableValue: breakup.taxable, cgstAmount: breakup.cgst, sgstAmount: breakup.sgst }
+      : {}),
+    total,
+    paymentMethod,
+    paidAmount,
+    dueAmount,
+    note: (data.note ?? '').trim(),
+    // A draft documents NOTHING yet — confirming fills these in.
+    transactionId: '',
+    transactionIds: [],
+    billStatus: 'draft',
+    shopSnapshot: {
+      name: settings.shopName,
+      proprietorName: settings.proprietorName,
+      address: settings.shopAddress,
+      phone: settings.shopPhone,
+      gstNumber: settings.gstNumber,
+    },
+    date,
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  };
+  void billsOs.put(bill);
+  await dbTx.done;
+
+  notifyLocalDataChanged(data.userId);
+  void appendAuditLog({
+    userId: data.userId,
+    action: 'bill.draft',
+    entityType: 'bill',
+    entityId: bill.id,
+    summary: `${billNumber} draft (${items.length} item, ₹${total})`,
+  });
+  return { bill: bill as unknown as Bill };
+}
+
+/**
+ * CONFIRM a draft invoice — the moment the sale actually happens (PRD Phase
+ * 8, owner D7.2). Everything runs in ONE atomic IndexedDB transaction: the
+ * bill's status is re-checked inside the tx (idempotency — a double-tap or
+ * racing call can never mint the sale twice), stock and serials are
+ * re-validated against FRESH product rows (v2.35.0 lost-update pattern), one
+ * SELL transaction per line is minted with FIFO costing, stock is deducted,
+ * and the bill flips to 'confirmed'. Insufficient stock → the whole thing
+ * aborts and the draft survives untouched for when the goods arrive.
+ */
+export async function confirmDraftBillOffline(
+  id: string,
+  userId: string,
+  opts?: { actor?: string }
+): Promise<{ bill: Bill }> {
+  const db = await getOfflineDB();
+  const tx = db.transaction(['transactions', 'products', 'bills'], 'readwrite');
+  const billsOs = tx.objectStore('bills');
+  const productsStore = tx.objectStore('products');
+  const transactionsStore = tx.objectStore('transactions');
+
+  const row = await billsOs.get(id);
+  if (!row || row.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Bill not found');
+  }
+  // Idempotency guard INSIDE the write tx: only a draft can confirm.
+  if (row.billStatus && row.billStatus !== 'draft') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error(row.billStatus === 'cancelled' ? 'This bill was cancelled — drafts only' : 'This bill is already confirmed');
+  }
+
+  // NOTE: every await between here and tx.done MUST be an IndexedDB
+  // operation on THIS transaction — an awaited non-IDB promise (e.g. a
+  // settings read) lets the IDB tx auto-commit and every later store call
+  // throws TransactionInactiveError (the same rule createCartBillOffline
+  // follows: settings are read BEFORE the write tx opens).
+
+  const now = new Date().toISOString();
+  const date = String(row.date || '') || localDateStr();
+
+  // Group the draft's items per product (same shape as cart checkout).
+  const items = Array.isArray(row.items) ? row.items : [];
+  if (!items.length) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Draft has no items');
+  }
+  const byProduct = new Map<string, BillItem[]>();
+  for (const it of items) {
+    const list = byProduct.get(it.productId) || [];
+    list.push(it);
+    byProduct.set(it.productId, list);
+  }
+
+  // FIFO history is read once per confirm; minted rows are appended as they
+  // are created so sibling lines replay consumption (v2.52.0 cart pattern).
+  const fifoHistory = await transactionsStore.index('by-userId').getAll(userId);
+
+  const createdTxnIds: string[] = [];
+  const touched = new Map<string, OfflineDBSchema['products']['value']>();
+
+  for (const [productId, lines] of byProduct) {
+    // Re-read FRESH inside the write tx — the validation snapshot can never
+    // race a concurrent checkout/stock op (v2.35.0 lost-update pattern).
+    const fresh = (await productsStore.get(productId)) as
+      | OfflineDBSchema['products']['value']
+      | undefined;
+    if (!fresh || fresh.userId !== userId) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('Product not found — the stock situation changed since the draft');
+    }
+    const totalQty = lines.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+    if (fresh.quantity < totalQty) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error(`Insufficient stock — ${fresh.name}: only ${fresh.quantity} left`);
+    }
+    const requested = lines.flatMap((it) => normalizeSerialList(it.serialNumbers));
+    const freshStock = new Set(normalizeSerialList(fresh.serialNumbers).map((x) => x.toLowerCase()));
+    for (const sl of requested) {
+      if (!freshStock.has(sl.toLowerCase())) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new Error(`Serial "${sl}" is not in stock for ${fresh.name}`);
+      }
+    }
+    if (normalizeSerialList(fresh.serialNumbers).length > 0 && requested.length !== Math.min(totalQty, normalizeSerialList(fresh.serialNumbers).length)) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error(`Select serial numbers for ${fresh.name}`);
+    }
+
+    let remaining = normalizeSerialList(fresh.serialNumbers);
+    for (const it of lines) {
+      const qty = Math.floor(Number(it.quantity) || 0);
+      const unitPrice = Number(it.unitPrice) || 0;
+      const fifoUnitCost = computeFifoUnitCost(fresh, fifoHistory, qty);
+      const lineTotal = round2(qty * unitPrice);
+      const soldSerials = normalizeSerialList(it.serialNumbers);
+
+      const txnRow: OfflineDBSchema['transactions']['value'] = {
+        id: generateRecordId(),
+        productId,
+        type: 'SELL',
+        quantity: qty,
+        unitPrice,
+        totalAmount: lineTotal,
+        date,
+        userId,
+        createdAt: now,
+        product: {
+          id: fresh.id,
+          name: fresh.name,
+          purchasePrice: fifoUnitCost,
+          sellingPrice: fresh.sellingPrice,
+        },
+        ...(soldSerials.length ? { note: `S/N: ${soldSerials.join(', ')}` } : {}),
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      };
+      void transactionsStore.put(txnRow);
+      createdTxnIds.push(txnRow.id);
+      fifoHistory.push(txnRow);
+    }
+
+    const soldSerials = lines.flatMap((it) => normalizeSerialList(it.serialNumbers));
+    if (soldSerials.length) {
+      remaining = remaining.filter((s) => !soldSerials.some((x) => x.toLowerCase() === s.toLowerCase()));
+    }
+    touched.set(productId, {
+      ...fresh,
+      quantity: fresh.quantity - totalQty,
+      ...(soldSerials.length ? { serialNumbers: remaining, serialNumber: remaining[0] ?? '' } : {}),
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    });
+  }
+  for (const p of touched.values()) void productsStore.put(p);
+
+  // Flip the draft to a live, confirmed bill — the numbers stay as reserved.
+  const confirmed: OfflineDBSchema['bills']['value'] = {
+    ...row,
+    billStatus: 'confirmed',
+    transactionId: createdTxnIds[0] || '',
+    transactionIds: [...createdTxnIds],
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  };
+  void billsOs.put(confirmed);
+
+  await tx.done;
+
+  notifyLocalDataChanged(userId);
+  void appendAuditLog({
+    userId,
+    ...(opts?.actor ? { actor: opts.actor } : {}),
+    action: 'bill.confirm',
+    entityType: 'bill',
+    entityId: id,
+    summary: `${row.billNumber || ''} confirmed (${createdTxnIds.length} sale line, ₹${row.total})`,
+  });
+  return { bill: confirmed as unknown as Bill };
+}
+
+/**
+ * CANCEL a bill (PRD Phase 8, owner decision D7.2) — history is NEVER
+ * deleted. A CONFIRMED bill's sale lines are stamped `billCancelled` (so
+ * isRevenueSale removes them from every revenue/profit/cash surface) and
+ * per-line reversal STOCK_IN rows bring the goods back at the ORIGINAL FIFO
+ * cost with a `CANCEL-<billNumber>` reference. The bill row survives with
+ * billStatus 'cancelled'. A DRAFT cancels with zero side-effects (it never
+ * touched stock). LEGACY bills (no billStatus field) are refused — the
+ * feature applies to NEW bills only per the owner's decision.
+ */
+export async function cancelBillOffline(
+  id: string,
+  userId: string,
+  opts?: { reason?: string; actor?: string }
+): Promise<{ bill: Bill; restockedLines: number }> {
+  const db = await getOfflineDB();
+  const tx = db.transaction(['bills', 'transactions', 'products'], 'readwrite');
+  const billsOs = tx.objectStore('bills');
+  const txnsOs = tx.objectStore('transactions');
+  const productsStore = tx.objectStore('products');
+
+  const row = await billsOs.get(id);
+  if (!row || row.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Bill not found');
+  }
+  // Owner D7.2 — NEW bills only: legacy rows (no field) keep the delete flow.
+  if (!row.billStatus) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Purano bill cancel kora jay na — delete use korun');
+  }
+  if (row.billStatus === 'cancelled') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('This bill is already cancelled');
+  }
+
+  const reason = String(opts?.reason ?? '').trim().slice(0, 200);
+  const now = new Date().toISOString();
+  let restockedLines = 0;
+
+  if (row.billStatus === 'draft') {
+    // A draft never touched stock or money — cancelling is a pure stamp.
+    void billsOs.put({
+      ...row,
+      billStatus: 'cancelled',
+      ...(reason ? { cancelReason: reason } : {}),
+      cancelledAt: now,
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    } as OfflineDBSchema['bills']['value']);
+    await tx.done;
+    notifyLocalDataChanged(userId);
+    void appendAuditLog({
+      userId,
+      ...(opts?.actor ? { actor: opts.actor } : {}),
+      action: 'bill.cancel',
+      entityType: 'bill',
+      entityId: id,
+      summary: `${row.billNumber || ''} draft cancelled${reason ? `: ${reason}` : ''}`,
+    });
+    return { bill: row as unknown as Bill, restockedLines: 0 };
+  }
+
+  // ── confirmed bill: reverse everything, keep every row visible ──
+  const documented = new Set<string>([
+    ...(typeof row.transactionId === 'string' && row.transactionId ? [row.transactionId] : []),
+    ...((Array.isArray(row.transactionIds) ? row.transactionIds : []) as string[]),
+  ]);
+
+  // Stamp the sale lines as bill-cancelled bookkeeping. The FIFO cost
+  // snapshots on them stay EXACTLY as captured — reversal rows read them.
+  const costByProduct = new Map<string, number>();
+  for (const txnId of documented) {
+    const t = (await txnsOs.get(txnId)) as OfflineDBSchema['transactions']['value'] | undefined;
+    if (!t || t.userId !== userId) continue;
+    if (!isSaleType(t.type) || t.correction || t.billCancelled || t.billDeleted) continue;
+    void txnsOs.put({
+      ...t,
+      billCancelled: true,
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    });
+    if (typeof t.product?.purchasePrice === 'number' && Number.isFinite(t.product.purchasePrice)) {
+      costByProduct.set(t.productId, t.product.purchasePrice);
+    }
+  }
+
+  // Per-line reversal: goods return to stock + a visible STOCK_IN row
+  // documents the restock at the original FIFO cost (never the sale price —
+  // stock valuation must survive the cancel unchanged).
+  const items = Array.isArray(row.items) ? row.items : [];
+  for (const it of items) {
+    const qty = Math.floor(Number(it.quantity) || 0);
+    if (qty <= 0) continue;
+    const productId = String(it.productId || '');
+    const fresh = (await productsStore.get(productId)) as
+      | OfflineDBSchema['products']['value']
+      | undefined;
+    const cost = costByProduct.get(productId)
+      ?? (fresh && Number.isFinite(Number(fresh.purchasePrice)) ? Number(fresh.purchasePrice) : 0);
+    if (fresh && fresh.userId === userId) {
+      const current = normalizeSerialList(fresh.serialNumbers);
+      const returned = normalizeSerialList(it.serialNumbers);
+      const have = new Set(current.map((s) => s.toLowerCase()));
+      const merged = [...current];
+      for (const s of returned) {
+        if (!have.has(s.toLowerCase())) {
+          merged.push(s);
+          have.add(s.toLowerCase());
+        }
+      }
+      const prevQty = fresh.quantity;
+      void productsStore.put({
+        ...fresh,
+        quantity: fresh.quantity + qty,
+        ...(merged.length ? { serialNumbers: merged, serialNumber: merged[0] ?? '' } : {}),
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['products']['value']);
+      restockedLines += 1;
+      // The visible reversing transaction (D7.2): history shows exactly what
+      // came back, when, and why — nothing was rewritten or deleted.
+      const reversal: OfflineDBSchema['transactions']['value'] = {
+        id: generateRecordId(),
+        productId,
+        type: 'STOCK_IN',
+        quantity: qty,
+        unitPrice: round2(cost),
+        totalAmount: round2(qty * cost),
+        date: localDateStr(),
+        userId,
+        createdAt: now,
+        product: {
+          id: fresh.id,
+          name: fresh.name,
+          purchasePrice: round2(cost),
+          sellingPrice: fresh.sellingPrice,
+        },
+        referenceNo: `CANCEL-${String(row.billNumber || id)}`,
+        note: `Bill cancel restock${reason ? `: ${reason}` : ''}` + (returned.length ? ` · S/N: ${returned.join(', ')}` : ''),
+        previousStock: prevQty,
+        newStock: prevQty + qty,
+        supplier: '—',
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      };
+      void txnsOs.put(reversal);
+    }
+  }
+
+  void billsOs.put({
+    ...row,
+    billStatus: 'cancelled',
+    ...(reason ? { cancelReason: reason } : {}),
+    cancelledAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['bills']['value']);
+
+  await tx.done;
+  notifyLocalDataChanged(userId);
+  void appendAuditLog({
+    userId,
+    ...(opts?.actor ? { actor: opts.actor } : {}),
+    action: 'bill.cancel',
+    entityType: 'bill',
+    entityId: id,
+    summary: `${row.billNumber || ''} cancelled — ₹${row.total} reversed, ${restockedLines} line(s) restocked${reason ? `: ${reason}` : ''}`,
+  });
+  return { bill: row as unknown as Bill, restockedLines };
+}
+
 /**
  * Record a payment against a bill's due (Due Book). Passing no amount clears
  * the ENTIRE due (full settlement); a partial amount reduces the due by that
@@ -3619,6 +4198,14 @@ export async function markBillPaidOffline(
     tx.abort();
     try { await tx.done; } catch { /* aborted as intended */ }
     throw new Error('Bill not found');
+  }
+  // v2.61.0 Phase 8 — dead bills can never take money: a DRAFT books nothing
+  // and a CANCELLED bill was reversed; collecting on either would silently
+  // re-mint phantom cash the ledger already removed.
+  if (row.billStatus === 'draft' || row.billStatus === 'cancelled') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error(row.billStatus === 'draft' ? 'Draft bill — confirm age korun' : 'Cancelled bill — payment nished');
   }
 
   const total = Number(row.total) || 0;

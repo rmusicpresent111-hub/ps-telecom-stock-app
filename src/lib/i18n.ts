@@ -531,6 +531,13 @@ export type TranslationKeys = {
   labelsSkipped: string;
   labelsPreview: string;
   labelsPrintFor: string;
+  // v2.61.0 PRD Phase 8 — scan-into-invoice + draft/cancel bills
+  scanPick: string;
+  scanPickShort: string;
+  scanPickFound: string;
+  scanPickNotFound: string;
+  scanPickHint: string;
+  scanPickZero: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -1035,6 +1042,13 @@ const translations: Record<Language, TranslationKeys> = {
     labelsSkipped: 'টি বাদ গেছে (২০০ লেবেল সীমা)',
     labelsPreview: 'প্রিভিউ',
     labelsPrintFor: 'এই প্রোডাক্টের লেবেল প্রিন্ট করুন',
+    // v2.61.0 PRD Phase 8 — scan-into-invoice + draft/cancel bills
+    scanPick: 'স্ক্যান করে বাছুন',
+    scanPickShort: 'স্ক্যান',
+    scanPickFound: 'পাওয়া গেছে',
+    scanPickNotFound: 'এই কোডে কোনো প্রোডাক্ট পাওয়া যায়নি',
+    scanPickHint: 'স্ক্যানার দিয়ে কোড স্ক্যান করুন — অথবা নিচে হাতে লিখুন',
+    scanPickZero: 'স্টক শেষ — তবু যোগ করা হলো, চেকআউটে আবার যাচাই হবে',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1537,6 +1551,13 @@ const translations: Record<Language, TranslationKeys> = {
     labelsSkipped: ' skipped (200 label limit)',
     labelsPreview: 'Preview',
     labelsPrintFor: 'Print label for this product',
+    // v2.61.0 PRD Phase 8 — scan-into-invoice + draft/cancel bills
+    scanPick: 'Scan to pick',
+    scanPickShort: 'Scan',
+    scanPickFound: 'Found',
+    scanPickNotFound: 'No product found for this code',
+    scanPickHint: 'Scan a code with the scanner — or type it below',
+    scanPickZero: 'Out of stock — added anyway, checkout will re-validate',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -2039,6 +2060,13 @@ const translations: Record<Language, TranslationKeys> = {
     labelsSkipped: ' छूट गए (200 लेबल सीमा)',
     labelsPreview: 'प्रीव्यू',
     labelsPrintFor: 'इस प्रोडक्ट का लेबल प्रिंट करें',
+    // v2.61.0 PRD Phase 8 — scan-into-invoice + draft/cancel bills
+    scanPick: 'स्कैन करके चुनें',
+    scanPickShort: 'स्कैन',
+    scanPickFound: 'मिल गया',
+    scanPickNotFound: 'इस कोड का कोई प्रोडक्ट नहीं मिला',
+    scanPickHint: 'स्कैनर से कोड स्कैन करें — या नीचे टाइप करें',
+    scanPickZero: 'स्टॉक खत्म — फिर भी जोड़ा गया, चेकआउट में दोबारा जांच होगी',
   },
 };
 

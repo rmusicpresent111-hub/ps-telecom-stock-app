@@ -112,9 +112,11 @@ export default function AdminSync() {
 
   const exportBillsCsv = async () => {
     try {
-      const bills = await getBillsOffline(DEFAULT_USER_ID);
+      // v2.61.0 Phase 8 — full lifecycle export (drafts/cancelled included,
+      // with a Status column) so an accountant can see the reversals too.
+      const bills = await getBillsOffline(DEFAULT_USER_ID, { status: 'all' });
       let csv = '\uFEFF';
-      csv += 'Bill No,Date,Customer,Mobile,Items,Subtotal,Discount,GST,Total,Paid,Due,Payment\n';
+      csv += 'Bill No,Date,Customer,Mobile,Items,Subtotal,Discount,GST,Total,Paid,Due,Payment,Status\n';
       for (const b of bills) {
         // v2.47.0 audit: legacy/imported rows can lack numeric fields —
         // `b.subtotal.toFixed(2)` threw and the user got NOTHING (unhandled
@@ -133,6 +135,8 @@ export default function AdminSync() {
           num(b.paidAmount),
           num(b.dueAmount),
           b.paymentMethod,
+          // v2.61.0 Phase 8 — lifecycle stamp (legacy rows = confirmed)
+          b.billStatus || 'confirmed',
         ].join(',') + '\n';
       }
       downloadBlob(csv, `ps-admin-bills-${localDateStr()}.csv`, 'text/csv;charset=utf-8');

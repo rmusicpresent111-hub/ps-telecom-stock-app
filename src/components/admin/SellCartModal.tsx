@@ -18,6 +18,14 @@
  *   5. "Complete Sale" → ONE atomic multi-item bill → done screen with
  *                     receipt print, new sale, view bills.
  *
+ * PRD Phase 8 additions:
+ *   - SCAN INTO INVOICE: the Scan button, a hardware scanner gun (keyboard
+ *     wedge, ON for the modal's open lifetime) or the camera resolves a
+ *     code → product and opens the same qty/price sheet prefilled. A
+ *     zero-stock hit still opens — checkout's atomic validation gates.
+ *   - SAVE AS DRAFT: checkout can park the cart as a DRAFT bill — number
+ *     reserved, stock/money untouched, no receipt; confirm later in Bills.
+ *
  * The cart survives closing/reopening the dialog (so a stray tap never
  * wipes a half-built bill); it is cleared only after a successful sale or
  * an explicit "clear cart". Checkout re-validates stock + serials inside
@@ -28,6 +36,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShoppingCart,
   Search,
+  ScanLine,
+  Save,
   CheckCircle2,
   Printer,
   RotateCcw,
@@ -46,6 +56,8 @@ import {
   getProductsOffline,
   getCategoriesOffline,
   createCartBillOffline,
+  createDraftBillOffline,
+  findProductByCodeOffline,
   getBillingSettingsOffline,
   getBillsOffline,
   getDueEntriesOffline,
@@ -53,6 +65,14 @@ import {
 } from '@/lib/offline-service';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { computeGst, normalizeGstMode, round2, halfRate } from '@/lib/gst';
+import {
+  onDeviceScan,
+  playScanHitFeedback,
+  playScanNotFoundFeedback,
+  setWedgeCapture,
+  startCameraScan,
+} from '@/lib/scanner-service';
+import type { CameraScanHandle, ScanHit } from '@/lib/scanner-service';
 import { useAdminStore } from '@/store/adminStore';
 import { ta, taf } from '@/lib/admin-i18n';
 import { Badge, Btn, Field, Modal, TextInput, adminToast, fmtMoney } from './admin-ui';
@@ -138,10 +158,27 @@ export default function SellCartModal({
   const [note, setNote] = useState('');
 
   const [busy, setBusy] = useState(false);
+  /** True while a Save-as-Draft is in flight (its own button spinner). */
+  const [draftBusy, setDraftBusy] = useState(false);
   const [done, setDone] = useState<Bill | null>(null);
 
   // open dues (bills + বাকি এন্ট্রি) — powers the "this customer owes" card
   const [openDues, setOpenDues] = useState<{ bills: Bill[]; entries: DueEntry[] }>({ bills: [], entries: [] });
+
+  // PRD Phase 8 — scan-into-invoice: dialog + camera/wedge plumbing
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanCode, setScanCode] = useState('');
+  const [scanCamOn, setScanCamOn] = useState(false);
+  const [scanCamStarting, setScanCamStarting] = useState(false);
+  const scanVideoRef = useRef<HTMLVideoElement | null>(null);
+  const scanCamHandleRef = useRef<CameraScanHandle | null>(null);
+  /** Bumped on every stop — a camera open that lands late gets killed. */
+  const scanCamEpochRef = useRef(0);
+  /** Last accepted hit — the same code twice inside 1.5s is one intent. */
+  const scanLastRef = useRef<{ code: string; at: number } | null>(null);
+  const scanLookupBusyRef = useRef(false);
+  /** Always-latest scan handler — wedge/camera/manual all route through it. */
+  const scanHitRef = useRef<(hit: ScanHit) => void>(() => undefined);
 
   // report the pending cart count upward (header cart badge) — ref keeps the
   // effect stable even though the parent passes a fresh callback each render
@@ -203,6 +240,131 @@ export default function SellCartModal({
       editIndex: -1,
     });
   }, [open, prefill]);
+
+  // ── PRD Phase 8 · scan-into-invoice ──────────────────────────
+  // ONE handler for every source (hardware wedge, camera, manual). The
+  // wedge subscription below is bound ONCE for the modal's open lifetime —
+  // the scan dialog never re-binds it, so a gun burst can only ever route
+  // through here exactly once.
+  const stopScanCamera = () => {
+    scanCamEpochRef.current += 1;
+    scanCamHandleRef.current?.stop();
+    scanCamHandleRef.current = null;
+    setScanCamOn(false);
+    setScanCamStarting(false);
+  };
+
+  const startScanCamera = async () => {
+    const video = scanVideoRef.current;
+    if (!video || scanCamHandleRef.current) return;
+    const epoch = ++scanCamEpochRef.current;
+    setScanCamStarting(true);
+    try {
+      const handle = await startCameraScan(video, (hit) => {
+        void scanHitRef.current(hit);
+      });
+      if (epoch !== scanCamEpochRef.current) {
+        // the dialog/modal closed while the camera was still opening
+        handle.stop();
+        return;
+      }
+      scanCamHandleRef.current = handle;
+      setScanCamOn(true);
+    } catch (err) {
+      // permission denial (or no camera) — graceful toast; an AbortError is
+      // our own stop() winning the race, never the user's fault
+      if (epoch === scanCamEpochRef.current && (err as DOMException)?.name !== 'AbortError') {
+        adminToast(t('bills.camPerm'), 'err');
+      }
+    } finally {
+      if (epoch === scanCamEpochRef.current) setScanCamStarting(false);
+    }
+  };
+
+  const openScanDialog = () => {
+    setScanCode('');
+    setScanOpen(true);
+  };
+
+  const closeScanDialog = () => {
+    setScanOpen(false);
+    setScanCode('');
+    stopScanCamera();
+  };
+
+  const submitScanCode = () => {
+    const code = scanCode.trim();
+    if (!code) return;
+    void scanHitRef.current({ code, source: 'manual', at: Date.now() });
+  };
+
+  const handleScanHit = async (hit: ScanHit) => {
+    const code = String(hit.code || '').trim();
+    if (!code) return;
+    const now = Date.now();
+    const last = scanLastRef.current;
+    // duplicate-scan dedupe: the same code inside 1.5s is ONE intent
+    // (camera bounce, gun double-fire, manual double-tap)
+    if (last && last.code === code && now - last.at < 1500) return;
+    scanLastRef.current = { code, at: now };
+    // a hardware hit opens the dialog too (camera/manual are already inside)
+    setScanOpen(true);
+    if (scanLookupBusyRef.current) return;
+    scanLookupBusyRef.current = true;
+    try {
+      const product = await findProductByCodeOffline(DEFAULT_USER_ID, code);
+      if (!product) {
+        playScanNotFoundFeedback();
+        adminToast(t('bills.scanNotFound'), 'err');
+        return;
+      }
+      playScanHitFeedback();
+      closeScanDialog();
+      // zero stock still opens the sheet — checkout's atomic validation is the real gate
+      if (product.quantity <= 0) adminToast(t('bills.scanZero'), 'info');
+      // prefill EXACTLY like the Products-page prefill effect above
+      setStep('shop');
+      setCategoryId(product.categoryId);
+      setEditing({
+        product,
+        qty: '1',
+        rate: String(product.sellingPrice || ''),
+        serials: [],
+        editIndex: -1,
+      });
+    } catch (err) {
+      playScanNotFoundFeedback();
+      adminToast((err as Error)?.message || t('c.error'), 'err');
+    } finally {
+      scanLookupBusyRef.current = false;
+    }
+  };
+  // always-latest handler — the wedge/camera callbacks capture this ref, not
+  // a stale closure (same pattern as onCartChangeRef above)
+  scanHitRef.current = handleScanHit;
+
+  // hardware scanner gun — wedge capture ON for the whole open lifetime of
+  // this modal, ONE subscription (closed/unmounted → capture OFF)
+  useEffect(() => {
+    if (!open) return;
+    setWedgeCapture(true);
+    const off = onDeviceScan((hit) => {
+      void scanHitRef.current(hit);
+    });
+    return () => {
+      off();
+      setWedgeCapture(false);
+    };
+  }, [open]);
+
+  // modal closed → dialog gone + camera stream dead (never leak)
+  useEffect(() => {
+    if (open) return;
+    stopScanCamera();
+    setScanOpen(false);
+  }, [open]);
+  // unmount (defensive) → the stream dies with the component
+  useEffect(() => () => stopScanCamera(), []);
 
   const catNameOf = (id: string) => categories.find((c) => c.id === id)?.name || '';
 
@@ -383,11 +545,30 @@ export default function SellCartModal({
   };
 
   // ── checkout ─────────────────────────────────────────────────
+  // ONE payload collector shared by Complete Sale AND Save as Draft (PRD
+  // Phase 8) — the draft carries exactly the same entries/serials/customer/
+  // payment data the confirm flow books, so the two paths never drift.
+  const checkoutPayload = () => ({
+    userId: DEFAULT_USER_ID,
+    entries: cart.map((l) => ({
+      productId: l.productId,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      soldSerials: l.serials,
+    })),
+    customerName,
+    customerMobile,
+    customerAddress,
+    paymentMethod: method,
+    paidAmount: method === 'due' ? 0 : paidNow.trim() === '' ? undefined : Math.max(0, Number(paidNow) || 0),
+    note,
+  });
+
   // v2.35.0 audit: same-frame double-tap guard — two clicks before setBusy
   // commits used to create TWO bills and deduct stock twice.
   const completeSaleBusyRef = useRef(false);
   const completeSale = async () => {
-    if (completeSaleBusyRef.current) return;
+    if (completeSaleBusyRef.current || busy) return; // busy also covers a draft save in flight
     if (cart.length === 0) {
       adminToast(t('qsell.cartEmptyErr'), 'err');
       return;
@@ -395,21 +576,7 @@ export default function SellCartModal({
     completeSaleBusyRef.current = true;
     setBusy(true);
     try {
-      const { bill } = await createCartBillOffline({
-        userId: DEFAULT_USER_ID,
-        entries: cart.map((l) => ({
-          productId: l.productId,
-          quantity: l.quantity,
-          unitPrice: l.unitPrice,
-          soldSerials: l.serials,
-        })),
-        customerName,
-        customerMobile,
-        customerAddress,
-        paymentMethod: method,
-        paidAmount: method === 'due' ? 0 : paidNow.trim() === '' ? undefined : Math.max(0, Number(paidNow) || 0),
-        note,
-      });
+      const { bill } = await createCartBillOffline(checkoutPayload());
       setDone(bill);
       setCart([]);
       setConfirmClear(false);
@@ -429,6 +596,46 @@ export default function SellCartModal({
     }
   };
 
+  // PRD Phase 8 — park the cart as a DRAFT bill: number reserved, NO stock
+  // moved, NO money booked, no receipt. Same guards + same payload as the
+  // confirm flow; createDraftBillOffline fires notifyLocalDataChanged →
+  // every admin page's useAdminDataTick reloads (the same data-tick refresh
+  // path a completed sale uses).
+  const saveDraftBusyRef = useRef(false);
+  const saveDraft = async () => {
+    if (saveDraftBusyRef.current || busy) return;
+    if (cart.length === 0) {
+      adminToast(t('qsell.cartEmptyErr'), 'err');
+      return;
+    }
+    saveDraftBusyRef.current = true;
+    setDraftBusy(true);
+    setBusy(true);
+    try {
+      await createDraftBillOffline(checkoutPayload());
+      // post-success reset — the confirm flow's reset minus the done screen/
+      // print (a draft has no receipt): clear cart + checkout fields, then
+      // the same startNewSale reset lands back on the shop step
+      setCart([]);
+      setConfirmClear(false);
+      setCustomerName('');
+      setCustomerMobile('');
+      setCustomerAddress('');
+      setMethod('cash');
+      setPaidNow('');
+      setNote('');
+      startNewSale();
+      onCartChangeRef.current?.(0);
+      adminToast(t('bills.draftSaved'));
+    } catch (err) {
+      adminToast((err as Error)?.message || t('c.error'), 'err');
+    } finally {
+      saveDraftBusyRef.current = false;
+      setDraftBusy(false);
+      setBusy(false);
+    }
+  };
+
   const startNewSale = () => {
     setDone(null);
     setStep('shop');
@@ -443,6 +650,82 @@ export default function SellCartModal({
     // after a completed sale the whole flow resets (after the animation frame)
     if (done) window.setTimeout(startNewSale, 50);
   };
+
+  // ── the scan dialog (PRD Phase 8) — rendered as a sibling of EVERY step
+  // view below, so a hardware scan works from anywhere in the flow ──
+  const scanDialog = (
+    <Modal
+      open={scanOpen}
+      onClose={closeScanDialog}
+      title={
+        <span className="flex items-center gap-2">
+          <ScanLine size={17} className="text-[#258BFF]" /> {t('bills.scanTitle')}
+        </span>
+      }
+      footer={
+        <Btn variant="outline" onClick={closeScanDialog}>
+          {t('c.close')}
+        </Btn>
+      }
+    >
+      <div className="space-y-3.5">
+        <p className="flex items-start gap-1.5 rounded-lg bg-[var(--psa-hover)] px-3 py-2 text-[11px] leading-snug text-[var(--psa-muted)]">
+          <ScanLine size={12} className="mt-0.5 shrink-0 text-[#1769FF]" />
+          {t('bills.scanHint')}
+        </p>
+
+        {/* manual entry — a scanner gun burst never lands here (the wedge
+            listener consumes it), so human typing stays untouched */}
+        <Field label={t('bills.scanManual')}>
+          <div className="flex items-center gap-2">
+            <TextInput
+              value={scanCode}
+              onChange={(e) => setScanCode(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitScanCode();
+              }}
+              autoFocus
+            />
+            <Btn onClick={submitScanCode} disabled={!scanCode.trim()} className="shrink-0">
+              {t('c.confirm')}
+            </Btn>
+          </div>
+        </Field>
+
+        {/* camera area — started/stopped explicitly; the stream dies with the
+            dialog close, the modal close and the unmount (never leaks) */}
+        <div>
+          <span className="block text-xs font-semibold text-[var(--psa-sub)] mb-1.5">{t('bills.scanCamera')}</span>
+          <div className="relative overflow-hidden rounded-xl border border-[var(--psa-border)] bg-[#061638] aspect-[4/3]">
+            <video ref={scanVideoRef} muted playsInline aria-hidden="true" className={`h-full w-full object-cover ${scanCamOn ? '' : 'opacity-0'}`} />
+            {!scanCamOn && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
+                {scanCamStarting ? (
+                  <>
+                    <span className="inline-block w-5 h-5 rounded-full border-2 border-white/25 border-t-white animate-spin" />
+                    <span className="text-xs font-semibold text-white/80">{t('bills.startingCam')}</span>
+                  </>
+                ) : (
+                  <ScanLine size={26} className="text-white/30" />
+                )}
+              </div>
+            )}
+          </div>
+          <div className="mt-2">
+            {scanCamOn ? (
+              <Btn variant="outline" size="sm" onClick={stopScanCamera}>
+                {t('bills.stopCam')}
+              </Btn>
+            ) : (
+              <Btn variant="soft" size="sm" onClick={() => void startScanCamera()} disabled={scanCamStarting}>
+                {t('bills.scanCamera')}
+              </Btn>
+            )}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
 
   const cartBar = cart.length > 0 && (
     <button
@@ -465,7 +748,9 @@ export default function SellCartModal({
   // ══════════════════════════════════════════════════════════════
   if (step === 'done' && done) {
     const b = done;
+    // fragment: the scan dialog rides along as a sibling of every step view
     return (
+      <>
       <Modal
         open={open}
         onClose={close}
@@ -528,6 +813,8 @@ export default function SellCartModal({
           </Btn>
         </div>
       </Modal>
+      {scanDialog}
+      </>
     );
   }
 
@@ -537,6 +824,7 @@ export default function SellCartModal({
   if (editing && editProduct) {
     const isNew = editing.editIndex < 0;
     return (
+      <>
       <Modal
         open={open}
         onClose={close}
@@ -654,6 +942,8 @@ export default function SellCartModal({
           </div>
         </div>
       </Modal>
+      {scanDialog}
+      </>
     );
   }
 
@@ -662,6 +952,7 @@ export default function SellCartModal({
   // ══════════════════════════════════════════════════════════════
   if (step === 'cart') {
     return (
+      <>
       <Modal
         open={open}
         onClose={close}
@@ -798,6 +1089,8 @@ export default function SellCartModal({
           </div>
         )}
       </Modal>
+      {scanDialog}
+      </>
     );
   }
 
@@ -806,6 +1099,7 @@ export default function SellCartModal({
   // ══════════════════════════════════════════════════════════════
   if (step === 'checkout') {
     return (
+      <>
       <Modal
         open={open}
         onClose={close}
@@ -818,6 +1112,11 @@ export default function SellCartModal({
           <>
             <Btn variant="outline" onClick={() => setStep('cart')} disabled={busy}>
               <ArrowLeft size={15} /> {t('qsell.changeCategory')}
+            </Btn>
+            {/* PRD Phase 8 — the cart parks as a DRAFT: no stock, no money */}
+            <Btn variant="soft" onClick={saveDraft} disabled={busy || cart.length === 0}>
+              {draftBusy ? <span className="inline-block w-4 h-4 rounded-full border-2 border-[#1769FF]/30 border-t-[#1769FF] animate-spin" /> : <Save size={15} />}
+              {t('bills.saveDraft')}
             </Btn>
             <Btn variant="green" onClick={completeSale} disabled={busy || cart.length === 0}>
               {busy ? <span className="inline-block w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin" /> : <CheckCircle2 size={15} />}
@@ -984,6 +1283,8 @@ export default function SellCartModal({
           </p>
         </div>
       </Modal>
+      {scanDialog}
+      </>
     );
   }
 
@@ -991,6 +1292,7 @@ export default function SellCartModal({
   // SHOP — category → product (the default view)
   // ══════════════════════════════════════════════════════════════
   return (
+    <>
     <Modal
       open={open}
       onClose={close}
@@ -1062,9 +1364,14 @@ export default function SellCartModal({
           </button>
 
           <Field label={t('qsell.pickProduct')}>
-            <div className="relative">
-              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--psa-faint)]" />
-              <TextInput value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('qsell.searchProduct')} className="!pl-9" autoFocus />
+            <div className="flex items-center gap-2">
+              <div className="relative grow">
+                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--psa-faint)]" />
+                <TextInput value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('qsell.searchProduct')} className="!pl-9" autoFocus />
+              </div>
+              <Btn variant="soft" onClick={openScanDialog} title={t('bills.scan')} aria-label={t('bills.scan')} className="!px-3 shrink-0">
+                <ScanLine size={17} />
+              </Btn>
             </div>
           </Field>
 
@@ -1119,5 +1426,7 @@ export default function SellCartModal({
         </>
       )}
     </Modal>
+    {scanDialog}
+    </>
   );
 }

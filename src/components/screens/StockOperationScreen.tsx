@@ -4,11 +4,21 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product, Transaction, StockOutReason } from '@/lib/types';
-import { getProductsOffline, createTransactionOffline } from '@/lib/offline-service';
+import { getProductsOffline, createTransactionOffline, findProductByCodeOffline } from '@/lib/offline-service';
 import { round2 } from '@/lib/gst';
 import { registerBackModal } from '@/lib/modal-back';
 import { playStockOutSound, playSellSound, playStockInSound } from '@/lib/sound-service';
-import { ArrowLeft, Search, X, TrendingUp, TrendingDown, ShoppingBag, ReceiptText, AlertTriangle } from 'lucide-react';
+// v2.61.0 PRD Phase 8 — scan-into-invoice: scan-to-pick plumbing only. The
+// service never mutates data — it hands us a plain code string (PRD §3.2).
+import {
+  setWedgeCapture,
+  onDeviceScan,
+  startCameraScan,
+  CameraScanHandle,
+  playScanHitFeedback,
+  playScanNotFoundFeedback,
+} from '@/lib/scanner-service';
+import { ArrowLeft, Search, X, TrendingUp, TrendingDown, ShoppingBag, ReceiptText, AlertTriangle, ScanLine, Camera, CameraOff, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -62,9 +72,27 @@ export default function StockOperationScreen() {
   const [note, setNote] = useState('');
   const [stockOutReason, setStockOutReason] = useState<StockOutReason>('sale');
   const isNonSaleOut = isStockOut && stockOutReason !== 'sale';
+  // v2.61.0 Phase 8 — scan-to-pick lives in the SELLING flows only (SELL, and
+  // STOCK_OUT with reason 'sale') — the flows that end in revenue / e-Bill.
+  const isSellingFlow = isSell || (isStockOut && stockOutReason === 'sale');
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const lastMatchedIdRef = useRef<string | null>(null);
   const preselectedRef = useRef(false);
+
+  // v2.61.0 PRD Phase 8 — scan-into-invoice: resolve a product code (hardware
+  // scanner gun, camera, or typed) straight into the product picker. Purely a
+  // selection accelerator — stock math / validation untouched.
+  const [scanPickOpen, setScanPickOpen] = useState(false);
+  const [scanPickError, setScanPickError] = useState<string | null>(null);
+  const [manualCode, setManualCode] = useState('');
+  const [camOn, setCamOn] = useState(false);
+  const [camStarting, setCamStarting] = useState(false);
+  const [camError, setCamError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const camHandleRef = useRef<CameraScanHandle | null>(null);
+  const lastScanPickRef = useRef<{ code: string; at: number } | null>(null);
+  // Ref mirror so the camera/wedge subscriptions never hold a stale handler.
+  const scanPickRef = useRef<(code: string) => void>(() => {});
 
   // Always search across ALL products — a stale global category filter used to
   // make stock ops fail with "Product not found" for products of other categories.
@@ -208,6 +236,148 @@ export default function StockOperationScreen() {
       }
     }
   };
+
+  // ---------- v2.61.0 Phase 8 — scan-to-pick (scan-into-invoice) ----------
+
+  const stopScanCamera = useCallback(() => {
+    camHandleRef.current?.stop();
+    camHandleRef.current = null;
+    setCamOn(false);
+    setCamStarting(false);
+  }, []);
+
+  const closeScanPick = useCallback(() => {
+    setScanPickOpen(false);
+    stopScanCamera();
+    setScanPickError(null);
+    setManualCode('');
+  }, [stopScanCamera]);
+
+  const openScanPick = useCallback(() => {
+    setScanPickError(null);
+    setManualCode('');
+    setCamError(null);
+    setScanPickOpen(true);
+  }, []);
+
+  const startScanCamera = useCallback(async () => {
+    if (!videoRef.current || camStarting) return;
+    camHandleRef.current?.stop();
+    camHandleRef.current = null;
+    setCamError(null);
+    setCamStarting(true);
+    try {
+      const handle = await startCameraScan(videoRef.current, (hit) => scanPickRef.current(hit.code));
+      camHandleRef.current = handle;
+      setCamOn(true);
+    } catch {
+      // Permission denied / no camera — gentle generic message; the manual
+      // input below stays usable either way.
+      setCamOn(false);
+      setCamError(t('error', language));
+    } finally {
+      setCamStarting(false);
+    }
+  }, [camStarting, language]);
+
+  // Resolve a code (camera hit, hardware wedge, manual submit) into the SAME
+  // product selection as picking from the list. Selling flows only.
+  const handleScanPickCode = useCallback(async (rawCode: string) => {
+    if (!isSellingFlow) return;
+    // Never mutate the selection beneath a blocking dialog.
+    if (showConfirmDialog || billPrompt) return;
+    const code = String(rawCode || '').trim();
+    if (!code) return;
+    const now = Date.now();
+    const last = lastScanPickRef.current;
+    // Same code within 1500ms = one intent (double Enter / camera bounce).
+    if (last && last.code === code && now - last.at < 1500) return;
+    lastScanPickRef.current = { code, at: now };
+
+    let picked: Product | null = null;
+    try {
+      picked = user?.id ? await findProductByCodeOffline(user.id, code) : null;
+    } catch {
+      picked = null;
+    }
+    if (!picked) {
+      playScanNotFoundFeedback();
+      setScanPickError(t('scanPickNotFound', language));
+      return;
+    }
+    const found = picked;
+    playScanHitFeedback();
+    closeScanPick();
+    if (isSell) {
+      // SELL — pick exactly like tapping a suggestion row.
+      handleSelectSuggestion(found);
+    } else {
+      // STOCK_OUT (reason 'sale') — the typed-name auto-match IS the pick
+      // path: it selects the product and prefills the selling price when the
+      // product changes. A scan is a fresh pick, so quantity/optional fields
+      // start clean (a scanner burst typed into a focused qty field must not
+      // leak into the entry). Merging into allProducts keeps the name
+      // auto-match exact even if the mounted list is stale.
+      setAllProducts((prev) => (prev.some((p) => p.id === found.id) ? prev : [...prev, found]));
+      setProduct(found);
+      setProductName(String(found.name || ''));
+      setQuantity('');
+      setSupplier('');
+      setReferenceNo('');
+      setNote('');
+    }
+    // Out of stock is a NON-blocking warning — confirm-time validation guards.
+    if ((Number(found.quantity) || 0) <= 0) {
+      toast.warning(t('scanPickZero', language));
+    }
+  }, [isSellingFlow, showConfirmDialog, billPrompt, user?.id, language, isSell, closeScanPick, handleSelectSuggestion]);
+
+  // Latest-handler mirror: the wedge/camera subscriptions are mount-scoped,
+  // the handler is not (mode, reason and dialogs change while mounted).
+  useEffect(() => {
+    scanPickRef.current = (code) => { void handleScanPickCode(code); };
+  }, [handleScanPickCode]);
+
+  // Hardware wedge ON while this screen is mounted, OFF on unmount (mirrors
+  // ScannerScreen). In selling flows a scan resolves straight into the picker
+  // — scan on the counter, product appears. Works overlay open OR closed.
+  useEffect(() => {
+    setWedgeCapture(true);
+    const off = onDeviceScan((hit) => { scanPickRef.current(hit.code); });
+    return () => {
+      off();
+      setWedgeCapture(false);
+    };
+  }, []);
+
+  // Release the camera if the screen unmounts with the overlay open.
+  useEffect(() => () => { camHandleRef.current?.stop(); }, []);
+
+  // Hardware/browser back closes the scan overlay (same convention as the
+  // confirm dialog / e-Bill prompt above).
+  useEffect(() => {
+    if (!scanPickOpen) return;
+    return registerBackModal(closeScanPick);
+  }, [scanPickOpen, closeScanPick]);
+
+  const handleManualScanSubmit = useCallback(() => {
+    const code = manualCode.trim();
+    if (!code) return;
+    void handleScanPickCode(code);
+  }, [manualCode, handleScanPickCode]);
+
+  // Compact scan chip beside the product-name input (selling flows only).
+  const scanPickButton = isSellingFlow ? (
+    <button
+      type="button"
+      onClick={openScanPick}
+      className="shrink-0 glass-card px-3.5 py-3 text-xs font-semibold text-emerald-400 flex items-center gap-1.5 active:scale-95 transition-transform"
+      aria-label={t('scanPick', language)}
+    >
+      <ScanLine size={16} />
+      {t('scanPickShort', language)}
+    </button>
+  ) : null;
 
   const getTitle = () => {
     switch (stockOperationType) {
@@ -397,17 +567,21 @@ export default function StockOperationScreen() {
               {/* Step 1: Product name with suggestion dropdown */}
               <div className="relative" ref={suggestionsRef}>
                 <label className="text-xs text-white/60 mb-1 block">{t('productName', language)}</label>
-                <div className="relative">
-                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
-                  <input
-                    type="text"
-                    value={productName}
-                    onChange={(e) => handleProductNameChange(e.target.value)}
-                    onFocus={() => setShowSuggestions(true)}
-                    placeholder={t('searchProducts', language)}
-                    className="glass-input w-full pl-10 pr-4 py-3 text-sm"
-                    autoFocus
-                  />
+                {/* v2.61.0 Phase 8 — scan chip beside the picker (scan-into-invoice) */}
+                <div className="flex gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
+                    <input
+                      type="text"
+                      value={productName}
+                      onChange={(e) => handleProductNameChange(e.target.value)}
+                      onFocus={() => setShowSuggestions(true)}
+                      placeholder={t('searchProducts', language)}
+                      className="glass-input w-full pl-10 pr-4 py-3 text-sm"
+                      autoFocus
+                    />
+                  </div>
+                  {scanPickButton}
                 </div>
 
                 {/* Suggestion dropdown */}
@@ -528,14 +702,18 @@ export default function StockOperationScreen() {
               {/* Product name */}
               <div>
                 <label className="text-xs text-white/60 mb-1 block">{t('productName', language)}</label>
-                <input
-                  type="text"
-                  value={productName}
-                  onChange={(e) => setProductName(e.target.value)}
-                  placeholder={t('productName', language)}
-                  className="glass-input w-full px-4 py-3 text-sm"
-                  autoFocus
-                />
+                {/* v2.61.0 Phase 8 — scan chip for STOCK_OUT reason 'sale' (revenue flow) */}
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={productName}
+                    onChange={(e) => setProductName(e.target.value)}
+                    placeholder={t('productName', language)}
+                    className="glass-input flex-1 min-w-0 px-4 py-3 text-sm"
+                    autoFocus
+                  />
+                  {scanPickButton}
+                </div>
                 {productName.trim() && (
                   product ? (
                     <p className="text-[11px] text-green-400 mt-1">✓ {product.name} — Stock: {product.quantity}</p>
@@ -877,6 +1055,125 @@ export default function StockOperationScreen() {
                 >
                   <ReceiptText size={15} />
                   {t('createEBill', language)}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {/* v2.61.0 Phase 8 — scan-to-pick overlay (SELL / STOCK_OUT reason 'sale'):
+          camera decode + hardware wedge + manual code entry, one resolver. */}
+      <AnimatePresence>
+        {scanPickOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-6"
+            onClick={closeScanPick}
+          >
+            <div className="absolute inset-0 bg-black/60" />
+
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              onClick={(e) => e.stopPropagation()}
+              className="glass-card-strong p-5 w-full max-w-sm relative z-10"
+            >
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-base font-bold text-emerald-400 flex items-center gap-2">
+                  <ScanLine size={18} />
+                  {t('scanPick', language)}
+                </h3>
+                <button
+                  onClick={closeScanPick}
+                  className="p-1.5 rounded-full hover:bg-white/10 transition-colors"
+                  aria-label={t('cancel', language)}
+                >
+                  <X size={16} className="text-white/40" />
+                </button>
+              </div>
+
+              {/* Camera preview */}
+              <div className="relative bg-black/60 aspect-[4/3] rounded-xl overflow-hidden mb-2">
+                <video
+                  ref={videoRef}
+                  className="w-full h-full object-cover"
+                  muted
+                  playsInline
+                  aria-label={t('scanPick', language)}
+                />
+                {!camOn && !camStarting && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+                    <ScanLine size={32} className="text-white/25" />
+                    <button
+                      onClick={() => void startScanCamera()}
+                      className="neon-btn-solid px-4 py-2 text-xs font-semibold rounded-xl flex items-center gap-2"
+                    >
+                      <Camera size={14} /> {t('scannerStartCam', language)}
+                    </button>
+                  </div>
+                )}
+                {camStarting && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Loader2 size={24} className="animate-spin text-emerald-400" />
+                  </div>
+                )}
+                {camOn && (
+                  <div className="absolute inset-3 border-2 border-emerald-400/60 rounded-lg pointer-events-none">
+                    <div className="absolute inset-x-0 top-1/2 h-0.5 bg-emerald-400/70 scanline" />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] text-white/40 flex items-center gap-1.5">
+                  <Camera size={12} className={camOn ? 'text-emerald-400' : 'text-white/30'} />
+                  {camStarting ? t('scannerStarting', language) : camOn ? t('scannerCamera', language) : t('scanPickHint', language)}
+                </span>
+                {camOn && (
+                  <button
+                    onClick={stopScanCamera}
+                    className="glass-card px-3 py-1.5 text-[11px] font-semibold text-red-400 flex items-center gap-1"
+                    aria-label={t('scannerStopCam', language)}
+                  >
+                    <CameraOff size={12} /> {t('scannerStopCam', language)}
+                  </button>
+                )}
+              </div>
+
+              {camError && (
+                <p className="text-[11px] text-orange-400 mb-2 flex items-start gap-1.5">
+                  <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                  {camError}
+                </p>
+              )}
+              {scanPickError && (
+                <p className="text-[11px] text-orange-400 mb-2 flex items-start gap-1.5">
+                  <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                  {scanPickError}
+                </p>
+              )}
+
+              {/* Manual code entry fallback (t('scanPickHint')) */}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={manualCode}
+                  onChange={(e) => setManualCode(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleManualScanSubmit(); }}
+                  placeholder={t('scanPickHint', language)}
+                  aria-label={t('scanPickHint', language)}
+                  className="glass-input flex-1 min-w-0 px-3 py-2.5 text-sm"
+                />
+                <button
+                  onClick={handleManualScanSubmit}
+                  className="neon-btn-solid px-4 py-2.5 text-sm font-semibold rounded-xl flex items-center"
+                  aria-label={t('scanPick', language)}
+                >
+                  <Search size={15} />
                 </button>
               </div>
             </motion.div>

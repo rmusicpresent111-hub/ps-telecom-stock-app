@@ -103,6 +103,10 @@ export interface OfflineDBSchema {
       /** v2.52.0 audit — the bill created for this sale was voided: the row
        *  keeps its stock movement but is no longer a revenue sale. */
       billDeleted?: boolean;
+      /** v2.61.0 PRD Phase 8 (owner D7.2) — the bill was CANCELLED (not
+       *  deleted): the row stays in history, revenue/profit/cash skip it,
+       *  and the goods returned via the reversal STOCK_IN rows. */
+      billCancelled?: boolean;
       /** v2.56.0 PRD — stock-out reason / reference / note / stock-level
        *  audit trail / reversal link / acting user (mirror of the Transaction
        *  type additions; legacy rows lack them → old semantics). */
