@@ -5,7 +5,7 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product } from '@/lib/types';
 import { getProductsOffline } from '@/lib/offline-service';
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, ScanLine } from 'lucide-react';
 import { toast } from 'sonner';
 
 // Memoized product item — onTap receives the product so the callback itself
@@ -144,8 +144,16 @@ export default function ProductListScreen() {
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
             placeholder={t('searchProducts', language)}
-            className="glass-input w-full pl-11 pr-4 py-3 text-sm"
+            className="glass-input w-full pl-11 pr-14 py-3 text-sm"
           />
+          {/* v2.57.0 — Scanner shortcut (PRD Phase 4) */}
+          <button
+            onClick={() => navigateTo('scanner')}
+            className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-full glass-card"
+            aria-label={t('scanner', language)}
+          >
+            <ScanLine size={18} className="text-emerald-400" />
+          </button>
         </div>
 
         {/* Product list — spinner ONLY on first load; typing never shows it */}

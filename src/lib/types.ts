@@ -21,7 +21,8 @@ export type Screen =
   | 'daily-book'
   | 'due-book'
   | 'service-category'
-  | 'extra-income';
+  | 'extra-income'
+  | 'scanner';
 
 /** Extra Income (v2.38.0) — one-off income entries (commission, scrap sale,
  *  old-device resale…) that are added DIRECTLY to the displayed profit. */

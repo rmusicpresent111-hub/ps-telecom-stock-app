@@ -554,6 +554,41 @@ installBluetoothPrinterPlugin();
 ensureBluetoothPermissions();
 
 // ---------------------------------------------------------------------------
+// STEP 5.7g — CAMERA permission for the in-app barcode scanner (PRD Phase 4).
+// The camera scan runs inside the Capacitor WebView via getUserMedia; the
+// WebView's WebChromeClient auto-requests the runtime dialog only when the
+// native CAMERA permission is declared in the manifest. Idempotent, fail-soft.
+// ---------------------------------------------------------------------------
+function ensureCameraPermission() {
+  console.log('\nStep 5.7g: Ensuring CAMERA permission in AndroidManifest...');
+  try {
+    const manifestPath = path.join(ANDROID_DIR, 'app', 'src', 'main', 'AndroidManifest.xml');
+    if (!exists(manifestPath)) {
+      console.log('  ⚠️  AndroidManifest.xml not found — skipping.');
+      return;
+    }
+    let mf = fs.readFileSync(manifestPath, 'utf8');
+    if (mf.includes('android.permission.CAMERA')) {
+      console.log('  ✓ CAMERA permission already present.');
+      return;
+    }
+    const perms = '<uses-permission android:name="android.permission.CAMERA" />';
+    const appIdx = mf.indexOf('<application');
+    if (appIdx === -1) {
+      console.log('  ⚠️  Could not find <application> in the manifest — skipping.');
+      return;
+    }
+    mf = mf.slice(0, appIdx) + perms + '\n    ' + mf.slice(appIdx);
+    fs.writeFileSync(manifestPath, mf);
+    console.log('  ✅ CAMERA permission injected — barcode scanning works in the APK.');
+  } catch (err) {
+    console.log(`  ⚠️  Manifest patch failed (${(err && err.message) || err}) — continuing.`);
+  }
+}
+
+ensureCameraPermission();
+
+// ---------------------------------------------------------------------------
 // STEP 5.8 — App version stamp. Writes the version from package.json into
 // android/app/build.gradle (versionName "2.8.0" style) and derives a
 // monotonically increasing versionCode (major*10000 + minor*100 + patch →

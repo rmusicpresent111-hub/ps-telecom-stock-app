@@ -6,7 +6,7 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { getDashboard } from '@/lib/offline-service';
 import { DashboardStats, Category, Product } from '@/lib/types';
-import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins } from 'lucide-react';
+import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine } from 'lucide-react';
 import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
 
@@ -352,8 +352,16 @@ export default function DashboardScreen() {
             onChange={(e) => handleSearch(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSearchSubmit()}
             placeholder={labels.searchProducts}
-            className="glass-input w-full pl-11 pr-4 py-3 text-sm"
+            className="glass-input w-full pl-11 pr-14 py-3 text-sm"
           />
+          {/* v2.57.0 — Scanner shortcut (PRD Phase 4) */}
+          <button
+            onClick={() => navigateTo('scanner')}
+            className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-full glass-card"
+            aria-label={t('scanner', language)}
+          >
+            <ScanLine size={18} className="text-emerald-400" />
+          </button>
         </div>
 
         {/* Stats section */}

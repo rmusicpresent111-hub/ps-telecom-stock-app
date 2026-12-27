@@ -130,6 +130,28 @@ export function playStockOutSound(): void {
 }
 
 /**
+ * Play a short scanner beep — classic single-tone "hit" blip.
+ * Used after: barcode scan decoded (camera / hardware device / manual hit)
+ */
+export function playScanBeep(): void {
+  playNotes([
+    { freq: 1046.5, start: 0, duration: 0.09, gain: 1, type: 'square' },
+    { freq: 2093.0, start: 0, duration: 0.04, gain: 0.15, type: 'square' },
+  ], 0.1);
+}
+
+/**
+ * Play a low "not found" buzz — descending two-tone, unmistakably negative.
+ * Used after: scanned code matched no product
+ */
+export function playScanNotFoundSound(): void {
+  playNotes([
+    { freq: 220, start: 0, duration: 0.14, gain: 1, type: 'sawtooth' },
+    { freq: 180, start: 0.12, duration: 0.18, gain: 0.9, type: 'sawtooth' },
+  ], 0.08);
+}
+
+/**
  * Play a stock-in sound — ascending, positive
  * Used after: stock in
  */

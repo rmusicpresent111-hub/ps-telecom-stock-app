@@ -417,6 +417,38 @@ export type TranslationKeys = {
   lockNowDesc: string;
   lockNowToast: string;
   lockNowFailToast: string;
+  // Scanner (v2.57.0 PRD Phase 4)
+  scanner: string;
+  scannerSubtitle: string;
+  scannerCamera: string;
+  scannerDevice: string;
+  scannerStartCam: string;
+  scannerStopCam: string;
+  scannerStarting: string;
+  scannerCamPerm: string;
+  scannerNoCamera: string;
+  scannerTorch: string;
+  scannerFlipCam: string;
+  scannerManual: string;
+  scannerManualPh: string;
+  scannerFound: string;
+  scannerNotFound: string;
+  scannerSell: string;
+  scannerDetails: string;
+  scannerAddWithCode: string;
+  scannerAttach: string;
+  scannerAttachPh: string;
+  scannerAttachBtn: string;
+  scannerAttachOk: string;
+  scannerSession: string;
+  scannerSessionEmpty: string;
+  scannerDeviceTest: string;
+  scannerDeviceOk: string;
+  scannerDeviceHint: string;
+  scannerSearching: string;
+  barcodeLabel: string;
+  barcodeScanBtn: string;
+  barcodeScanOk: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -808,6 +840,38 @@ const translations: Record<Language, TranslationKeys> = {
     lockNowDesc: 'অ্যাপ সাথে সাথে লক হবে — স্ক্রিন লক দিয়ে খুলবেন',
     lockNowToast: 'অ্যাপ লক হয়ে গেছে — ফিরে এসে আনলক করুন',
     lockNowFailToast: 'লক করা যায়নি — ফোনে স্ক্রিন লক সেট করুন',
+    // Scanner (v2.57.0 PRD Phase 4)
+    scanner: 'স্ক্যানার',
+    scannerSubtitle: 'প্রোডাক্ট খুঁজতে স্ক্যান করুন',
+    scannerCamera: 'ক্যামেরা',
+    scannerDevice: 'ডিভাইস',
+    scannerStartCam: 'ক্যামেরা চালু করুন',
+    scannerStopCam: 'ক্যামেরা বন্ধ করুন',
+    scannerStarting: 'ক্যামেরা চালু হচ্ছে…',
+    scannerCamPerm: 'ক্যামেরার অনুমতি দরকার — ব্রাউজার সেটিংসে অনুমতি দিন',
+    scannerNoCamera: 'কোনো ক্যামেরা পাওয়া যায়নি',
+    scannerTorch: 'টর্চ',
+    scannerFlipCam: 'ক্যামেরা বদলান',
+    scannerManual: 'ম্যানুয়াল এন্ট্রি',
+    scannerManualPh: 'কোড লিখুন বা পেস্ট করুন',
+    scannerFound: 'প্রোডাক্ট পাওয়া গেছে',
+    scannerNotFound: 'প্রোডাক্ট পাওয়া যায়নি',
+    scannerSell: 'বিক্রি করুন',
+    scannerDetails: 'ডিটেইলস',
+    scannerAddWithCode: 'এই কোড দিয়ে প্রোডাক্ট যোগ করুন',
+    scannerAttach: 'অন্য কোনো প্রোডাক্টে এই কোড জুড়ুন',
+    scannerAttachPh: 'প্রোডাক্টের নাম লিখে খুঁজুন',
+    scannerAttachBtn: 'কোড জুড়ুন',
+    scannerAttachOk: 'কোড জুড়ে দেওয়া হয়েছে',
+    scannerSession: 'এই সেশনের স্ক্যান',
+    scannerSessionEmpty: 'এখনো কিছু স্ক্যান হয়নি',
+    scannerDeviceTest: 'ডিভাইস টেস্ট',
+    scannerDeviceOk: 'স্ক্যানার ডিভাইস কাজ করছে',
+    scannerDeviceHint: 'USB/ব্লুটুথ স্ক্যানার কানেক্ট করে এই স্ক্রিনে স্ক্যান করুন — কোড নিজেই ধরা পড়বে',
+    scannerSearching: 'খোঁজা হচ্ছে…',
+    barcodeLabel: 'বারকোড (স্ক্যান করে দিন)',
+    barcodeScanBtn: 'স্ক্যান',
+    barcodeScanOk: 'বারকোড যোগ হয়েছে',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1197,6 +1261,38 @@ const translations: Record<Language, TranslationKeys> = {
     lockNowDesc: 'Lock the app instantly — unlock with your screen lock',
     lockNowToast: 'App locked — unlock when you return',
     lockNowFailToast: 'Could not lock — set up a screen lock on this phone first',
+    // Scanner (v2.57.0 PRD Phase 4)
+    scanner: 'Scanner',
+    scannerSubtitle: 'Scan a barcode to find a product',
+    scannerCamera: 'Camera',
+    scannerDevice: 'Device',
+    scannerStartCam: 'Start Camera',
+    scannerStopCam: 'Stop Camera',
+    scannerStarting: 'Starting camera…',
+    scannerCamPerm: 'Camera permission needed — allow it in browser settings',
+    scannerNoCamera: 'No camera found',
+    scannerTorch: 'Torch',
+    scannerFlipCam: 'Switch camera',
+    scannerManual: 'Manual entry',
+    scannerManualPh: 'Type or paste a code',
+    scannerFound: 'Product found',
+    scannerNotFound: 'Product not found',
+    scannerSell: 'Sell',
+    scannerDetails: 'Details',
+    scannerAddWithCode: 'Add product with this code',
+    scannerAttach: 'Attach this code to a product',
+    scannerAttachPh: 'Search product by name',
+    scannerAttachBtn: 'Attach code',
+    scannerAttachOk: 'Code attached',
+    scannerSession: 'This session\u2019s scans',
+    scannerSessionEmpty: 'Nothing scanned yet',
+    scannerDeviceTest: 'Device test',
+    scannerDeviceOk: 'Scanner device is working',
+    scannerDeviceHint: 'Connect a USB/Bluetooth scanner and scan on this screen — the code is detected automatically',
+    scannerSearching: 'Looking up…',
+    barcodeLabel: 'Barcode (scan it in)',
+    barcodeScanBtn: 'Scan',
+    barcodeScanOk: 'Barcode filled',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -1586,6 +1682,38 @@ const translations: Record<Language, TranslationKeys> = {
     lockNowDesc: 'ऐप तुरंत लॉक होगा — स्क्रीन लॉक से खोलें',
     lockNowToast: 'ऐप लॉक हो गया — वापस आकर अनलॉक करें',
     lockNowFailToast: 'लॉक नहीं हो सका — पहले फ़ोन में स्क्रीन लॉक सेट करें',
+    // Scanner (v2.57.0 PRD Phase 4)
+    scanner: 'स्कैनर',
+    scannerSubtitle: 'प्रोडक्ट खोजने के लिए स्कैन करें',
+    scannerCamera: 'कैमरा',
+    scannerDevice: 'डिवाइस',
+    scannerStartCam: 'कैमरा चालू करें',
+    scannerStopCam: 'कैमरा बंद करें',
+    scannerStarting: 'कैमरा चालू हो रहा है…',
+    scannerCamPerm: 'कैमरे की अनुमति चाहिए — ब्राउज़र सेटिंग्स में अनुमति दें',
+    scannerNoCamera: 'कोई कैमरा नहीं मिला',
+    scannerTorch: 'टॉर्च',
+    scannerFlipCam: 'कैमरा बदलें',
+    scannerManual: 'मैनुअल एंट्री',
+    scannerManualPh: 'कोड लिखें या पेस्ट करें',
+    scannerFound: 'प्रोडक्ट मिल गया',
+    scannerNotFound: 'प्रोडक्ट नहीं मिला',
+    scannerSell: 'बिक्री करें',
+    scannerDetails: 'डिटेल्स',
+    scannerAddWithCode: 'इस कोड से प्रोडक्ट जोड़ें',
+    scannerAttach: 'इस कोड को किसी प्रोडक्ट से जोड़ें',
+    scannerAttachPh: 'नाम से प्रोडक्ट खोजें',
+    scannerAttachBtn: 'कोड जोड़ें',
+    scannerAttachOk: 'कोड जुड़ गया',
+    scannerSession: 'इस सेशन के स्कैन',
+    scannerSessionEmpty: 'अभी कुछ स्कैन नहीं हुआ',
+    scannerDeviceTest: 'डिवाइस टेस्ट',
+    scannerDeviceOk: 'स्कैनर डिवाइस काम कर रहा है',
+    scannerDeviceHint: 'USB/ब्लूटूथ स्कैनर जोड़कर इस स्क्रीन पर स्कैन करें — कोड अपने आप पकड़ में आएगा',
+    scannerSearching: 'खोजा जा रहा है…',
+    barcodeLabel: 'बारकोड (स्कैन करके भरें)',
+    barcodeScanBtn: 'स्कैन',
+    barcodeScanOk: 'बारकोड भर दिया गया',
   },
 };
 

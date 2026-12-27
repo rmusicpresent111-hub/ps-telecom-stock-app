@@ -5,10 +5,11 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product, Category } from '@/lib/types';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Check, Plus } from 'lucide-react';
+import { ArrowLeft, Check, Plus, ScanLine, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { createProductOffline, updateProductOffline, getProductByIdOffline, getProductsOffline, getCategoriesOffline, ensureCategoryOffline } from '@/lib/offline-service';
 import { playSuccessSound } from '@/lib/sound-service';
+import { startCameraScan, CameraScanHandle, playScanHitFeedback } from '@/lib/scanner-service';
 
 /**
  * Type-to-create category field (v2.14.0) — replaces the old fixed <select>.
@@ -117,6 +118,8 @@ export default function AddProductScreen() {
   const [catName, setCatName] = useState('');
   const [quantity, setQuantity] = useState('');
   const [boxNumber, setBoxNumber] = useState('');
+  const [barcode, setBarcode] = useState('');
+  const [scanOpen, setScanOpen] = useState(false);
   const [purchasePrice, setPurchasePrice] = useState('');
   const [sellingPrice, setSellingPrice] = useState('');
   const [lowStockThreshold, setLowStockThreshold] = useState('5');
@@ -141,6 +144,7 @@ export default function AddProductScreen() {
             // v2.54.0 audit — String(undefined) → "undefined" poisoned every numeric input
             setQuantity(String(product.quantity ?? ''));
             setBoxNumber(product.boxNumber ?? '');
+            setBarcode(product.barcode ?? '');
             setPurchasePrice(String(product.purchasePrice ?? ''));
             setSellingPrice(String(product.sellingPrice ?? ''));
             setLowStockThreshold(String(product.lowStockThreshold ?? ''));
@@ -183,6 +187,16 @@ export default function AddProductScreen() {
       })
       .catch(() => {});
   }, [selectedCategoryId, selectedProductId, user?.id]);
+
+  // v2.57.0 — Scanner handoff: a "Not Found" scan on the Scanner screen
+  // opens THIS form with the scanned code pre-filled as its barcode.
+  const scannerPrefillCode = useAppStore(s => s.scannerPrefillCode);
+  const setScannerPrefillCode = useAppStore(s => s.setScannerPrefillCode);
+  useEffect(() => {
+    if (!scannerPrefillCode) return;
+    setBarcode(scannerPrefillCode);
+    setScannerPrefillCode(null);
+  }, [scannerPrefillCode, setScannerPrefillCode]);
 
   const handleSave = async () => {
     // v2.54.0 audit — ref-level double-submit guard (see saveBusyRef above)
@@ -267,6 +281,7 @@ export default function AddProductScreen() {
           categoryId: finalCategoryId,
           quantity: qty,
           boxNumber: boxNumber.trim(),
+          barcode: barcode.trim(),
           purchasePrice: purchase,
           sellingPrice: selling,
           lowStockThreshold: Number.isFinite(threshold) ? threshold : 5,
@@ -278,6 +293,7 @@ export default function AddProductScreen() {
           categoryId: finalCategoryId,
           quantity: qty,
           boxNumber: boxNumber.trim(),
+          ...(barcode.trim() ? { barcode: barcode.trim() } : {}),
           purchasePrice: purchase,
           sellingPrice: selling,
           lowStockThreshold: Number.isFinite(threshold) ? threshold : 5,
@@ -307,6 +323,37 @@ export default function AddProductScreen() {
     setSelectedProductId(null);
     goBack();
   };
+
+  // v2.57.0 — inline barcode camera scan (Add/Edit Product)
+  const scanVideoRef = useRef<HTMLVideoElement | null>(null);
+  const scanHandleRef = useRef<CameraScanHandle | null>(null);
+  useEffect(() => {
+    if (!scanOpen) return;
+    let cancelled = false;
+    // Wait one paint so the modal's <video> element exists before getUserMedia.
+    const id = window.setTimeout(() => {
+      if (cancelled || !scanVideoRef.current) return;
+      startCameraScan(scanVideoRef.current, (hit) => {
+        const code = String(hit.code || '').trim();
+        if (!code) return;
+        playScanHitFeedback();
+        setBarcode(code);
+        setScanOpen(false);
+        toast.success(t('barcodeScanOk', language));
+      })
+        .then((handle) => { scanHandleRef.current = handle; })
+        .catch(() => {
+          setScanOpen(false);
+          toast.error(t('scannerCamPerm', language));
+        });
+    }, 80);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(id);
+      scanHandleRef.current?.stop();
+      scanHandleRef.current = null;
+    };
+  }, [scanOpen, language]);
 
   const handlePickCategory = (cat: Category) => {
     setCategoryId(cat.id);
@@ -408,6 +455,28 @@ export default function AddProductScreen() {
             />
           </div>
 
+          {/* Barcode (v2.57.0 — scan-to-fill, PRD Phase 4) */}
+          <div>
+            <label className="text-xs text-white/60 mb-1 block">{t('barcodeLabel', language)}</label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                placeholder="8901234567890"
+                className="glass-input flex-1 px-4 py-3 text-sm font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => setScanOpen(true)}
+                aria-label={t('barcodeScanBtn', language)}
+                className="neon-btn px-4 rounded-xl flex items-center gap-1.5 text-sm font-semibold shrink-0"
+              >
+                <ScanLine size={16} /> {t('barcodeScanBtn', language)}
+              </button>
+            </div>
+          </div>
+
           {/* Purchase Price */}
           <div>
             <label className="text-xs text-white/60 mb-1 block">{t('purchasePrice', language)}</label>
@@ -466,6 +535,40 @@ export default function AddProductScreen() {
             {t('cancel', language)}
           </button>
         </motion.div>
+
+        {/* Inline barcode scan modal (v2.57.0 — PRD Phase 4) */}
+        {scanOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setScanOpen(false)}
+          >
+            <div
+              className="glass-card-strong w-full max-w-sm p-4 relative"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                onClick={() => setScanOpen(false)}
+                aria-label={t('cancel', language)}
+                className="absolute top-3 right-3 z-10 p-1.5 rounded-full glass-card"
+              >
+                <X size={16} className="text-white/60" />
+              </button>
+              <p className="text-sm font-semibold mb-3 flex items-center gap-2">
+                <ScanLine size={16} className="text-emerald-400" /> {t('barcodeLabel', language)}
+              </p>
+              <div className="relative bg-black/70 rounded-xl overflow-hidden aspect-[4/3]">
+                <video ref={scanVideoRef} className="w-full h-full object-cover" muted playsInline aria-hidden="true" />
+                <div className="absolute inset-4 border-2 border-emerald-400/60 rounded-lg pointer-events-none">
+                  <div className="absolute inset-x-0 top-1/2 h-0.5 bg-emerald-400/70 scanline" />
+                </div>
+              </div>
+              <p className="text-[11px] text-white/40 text-center mt-3">{t('scannerSubtitle', language)}</p>
+            </div>
+          </motion.div>
+        )}
       </div>
     </div>
   );

@@ -71,6 +71,12 @@ interface AppState {
   // History view (transactions | bills)
   historyView: 'transactions' | 'bills';
   setHistoryView: (view: 'transactions' | 'bills') => void;
+
+  // Scanner (v2.57.0 PRD Phase 4) — a scanned "Not Found" code handed to the
+  // Add-Product screen so the new product is born with that barcode attached.
+  // Ephemeral (NOT persisted) — a stale prefill must never outlive the flow.
+  scannerPrefillCode: string | null;
+  setScannerPrefillCode: (code: string | null) => void;
 }
 
 export interface PendingBillData {
@@ -185,6 +191,10 @@ export const useAppStore = create<AppState>()(
       // History view
       historyView: 'transactions' as const,
       setHistoryView: (view) => set({ historyView: view }),
+
+      // Scanner prefill (ephemeral — see interface note)
+      scannerPrefillCode: null,
+      setScannerPrefillCode: (code) => set({ scannerPrefillCode: code }),
     }),
     {
       name: 'ps-telecom-store',
