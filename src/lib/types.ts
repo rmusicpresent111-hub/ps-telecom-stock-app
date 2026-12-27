@@ -23,7 +23,8 @@ export type Screen =
   | 'service-category'
   | 'extra-income'
   | 'adjustments'
-  | 'scanner';
+  | 'scanner'
+  | 'labels';
 
 /** Extra Income (v2.38.0) — one-off income entries (commission, scrap sale,
  *  old-device resale…) that are added DIRECTLY to the displayed profit. */

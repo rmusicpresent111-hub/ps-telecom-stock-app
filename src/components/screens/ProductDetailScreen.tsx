@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product, Transaction } from '@/lib/types';
-import { ArrowLeft, Edit, Trash2, Package, Archive, IndianRupee, Tag, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, Edit, Trash2, Package, Archive, IndianRupee, Tag, SlidersHorizontal, Tags } from 'lucide-react';
 import { toast } from 'sonner';
 import { deleteProductOffline, getProductByIdOffline, getTransactionsOffline } from '@/lib/offline-service';
 import { registerBackModal } from '@/lib/modal-back';
@@ -19,6 +19,7 @@ export default function ProductDetailScreen() {
   const setSelectedProductId = useAppStore(s => s.setSelectedProductId);
   const setStockOperationType = useAppStore(s => s.setStockOperationType);
   const setAdjustmentPrefillProductId = useAppStore(s => s.setAdjustmentPrefillProductId);
+  const setLabelPrefillProductId = useAppStore(s => s.setLabelPrefillProductId);
   const categories = useAppStore(s => s.categories);
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -101,6 +102,15 @@ export default function ProductDetailScreen() {
     setAdjustmentPrefillProductId(product.id);
     navigateTo('adjustments');
   }, [product, setAdjustmentPrefillProductId, navigateTo]);
+
+  // v2.60.0 PRD Phase 7 — hand this product to the Labels screen so the
+  // generator opens with it already in the batch (same ephemeral prefill
+  // pattern as the scanner/adjustment handoffs).
+  const handlePrintLabel = useCallback(() => {
+    if (!product) return;
+    setLabelPrefillProductId(product.id);
+    navigateTo('labels');
+  }, [product, setLabelPrefillProductId, navigateTo]);
 
   if (loading) {
     return (
@@ -231,9 +241,17 @@ export default function ProductDetailScreen() {
         {/* v2.59.0 Phase 6 — Stock Adjustment request (PRD §7) */}
         <button
           onClick={handleRequestAdjustment}
-          className="neon-btn w-full py-2.5 mb-6 text-xs font-semibold flex items-center justify-center gap-2 text-center"
+          className="neon-btn w-full py-2.5 mb-3 text-xs font-semibold flex items-center justify-center gap-2 text-center"
         >
           <SlidersHorizontal size={14} /> {t('adjRequestFor', language)}
+        </button>
+
+        {/* v2.60.0 Phase 7 — Label generator for THIS product (PRD §8) */}
+        <button
+          onClick={handlePrintLabel}
+          className="neon-btn w-full py-2.5 mb-6 text-xs font-semibold flex items-center justify-center gap-2 text-center"
+        >
+          <Tags size={14} /> {t('labelsPrintFor', language)}
         </button>
 
         {/* Transaction history */}

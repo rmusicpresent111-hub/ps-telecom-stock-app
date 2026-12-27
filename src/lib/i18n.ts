@@ -500,6 +500,37 @@ export type TranslationKeys = {
   printLabel: string;
   csvLabel: string;
   typeLabel: string;
+  // v2.60.0 PRD Phase 7 — label generator (Code128/QR + sheet/PDF)
+  labels: string;
+  labelsDesc: string;
+  labelsSearchPh: string;
+  labelsBatch: string;
+  labelsCopies: string;
+  labelsSize: string;
+  labelsSizeSmall: string;
+  labelsSizeMedium: string;
+  labelsSizeLarge: string;
+  labelsShowPrice: string;
+  labelsShowShop: string;
+  labelsPrint: string;
+  labelsPdf: string;
+  labelsEmpty: string;
+  labelsEmptyHint: string;
+  labelsNoCode: string;
+  labelsGenQr: string;
+  labelsAdded: string;
+  labelsRemoved: string;
+  labelsQrOk: string;
+  labelsPrintOk: string;
+  labelsPdfOk: string;
+  labelsPreparing: string;
+  labelsCodeBarcode: string;
+  labelsCodeQr: string;
+  labelsTotal: string;
+  labelsTooMany: string;
+  labelsSkipped: string;
+  labelsPreview: string;
+  labelsPrintFor: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -974,6 +1005,36 @@ const translations: Record<Language, TranslationKeys> = {
     printLabel: 'প্রিন্ট',
     csvLabel: 'CSV',
     typeLabel: 'ধরন',
+    labels: 'লেবেল',
+    labelsDesc: 'Code128/QR লেবেল — শিট প্রিন্ট ও PDF',
+    labelsSearchPh: 'প্রোডাক্ট খুঁজুন (নাম/বক্স/কোড)...',
+    labelsBatch: 'ব্যাচ',
+    labelsCopies: 'কপি',
+    labelsSize: 'লেবেল সাইজ',
+    labelsSizeSmall: 'ছোট',
+    labelsSizeMedium: 'মাঝারি',
+    labelsSizeLarge: 'বড়',
+    labelsShowPrice: 'দাম দেখাও',
+    labelsShowShop: 'দোকানের নাম',
+    labelsPrint: 'শিট প্রিন্ট',
+    labelsPdf: 'PDF নামাও',
+    labelsEmpty: 'ব্যাচ খালি',
+    labelsEmptyHint: 'উপরে সার্চ করে প্রোডাক্ট যোগ করুন',
+    labelsNoCode: 'কোড নেই',
+    labelsGenQr: 'QR তৈরি করুন',
+    labelsAdded: 'ব্যাচে যোগ হয়েছে',
+    labelsRemoved: 'ব্যাচ থেকে বাদ',
+    labelsQrOk: 'ইন্টার্নাল QR তৈরি ও যুক্ত হয়েছে',
+    labelsPrintOk: 'টি লেবেল প্রিন্ট হচ্ছে',
+    labelsPdfOk: 'টি লেবেল PDF সেভ হয়েছে',
+    labelsPreparing: 'তৈরি হচ্ছে...',
+    labelsCodeBarcode: 'বারকোড',
+    labelsCodeQr: 'QR কোড',
+    labelsTotal: 'মোট লেবেল',
+    labelsTooMany: 'সর্বোচ্চ ৬০টি প্রোডাক্ট যোগ করা যায়',
+    labelsSkipped: 'টি বাদ গেছে (২০০ লেবেল সীমা)',
+    labelsPreview: 'প্রিভিউ',
+    labelsPrintFor: 'এই প্রোডাক্টের লেবেল প্রিন্ট করুন',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1446,6 +1507,36 @@ const translations: Record<Language, TranslationKeys> = {
     printLabel: 'Print',
     csvLabel: 'CSV',
     typeLabel: 'Type',
+    labels: 'Labels',
+    labelsDesc: 'Code128/QR labels — sheet print & PDF',
+    labelsSearchPh: 'Search product (name/box/code)...',
+    labelsBatch: 'Batch',
+    labelsCopies: 'Copies',
+    labelsSize: 'Label size',
+    labelsSizeSmall: 'Small',
+    labelsSizeMedium: 'Medium',
+    labelsSizeLarge: 'Large',
+    labelsShowPrice: 'Show price',
+    labelsShowShop: 'Shop name',
+    labelsPrint: 'Print sheet',
+    labelsPdf: 'Download PDF',
+    labelsEmpty: 'Batch is empty',
+    labelsEmptyHint: 'Search above and add products to the batch',
+    labelsNoCode: 'No code',
+    labelsGenQr: 'Generate QR',
+    labelsAdded: 'Added to batch',
+    labelsRemoved: 'Removed from batch',
+    labelsQrOk: 'Internal QR generated & attached',
+    labelsPrintOk: ' labels printing',
+    labelsPdfOk: ' labels saved as PDF',
+    labelsPreparing: 'Preparing...',
+    labelsCodeBarcode: 'Barcode',
+    labelsCodeQr: 'QR code',
+    labelsTotal: 'Total labels',
+    labelsTooMany: 'Maximum 60 products can be batched',
+    labelsSkipped: ' skipped (200 label limit)',
+    labelsPreview: 'Preview',
+    labelsPrintFor: 'Print label for this product',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -1918,6 +2009,36 @@ const translations: Record<Language, TranslationKeys> = {
     printLabel: 'प्रिंट',
     csvLabel: 'CSV',
     typeLabel: 'प्रकार',
+    labels: 'लेबल',
+    labelsDesc: 'Code128/QR लेबल — शीट प्रिंट और PDF',
+    labelsSearchPh: 'प्रोडक्ट खोजें (नाम/बॉक्स/कोड)...',
+    labelsBatch: 'बैच',
+    labelsCopies: 'कॉपी',
+    labelsSize: 'लेबल साइज़',
+    labelsSizeSmall: 'छोटा',
+    labelsSizeMedium: 'मध्यम',
+    labelsSizeLarge: 'बड़ा',
+    labelsShowPrice: 'कीमत दिखाएं',
+    labelsShowShop: 'दुकान का नाम',
+    labelsPrint: 'शीट प्रिंट',
+    labelsPdf: 'PDF डाउनलोड',
+    labelsEmpty: 'बैच खाली है',
+    labelsEmptyHint: 'ऊपर खोजें और प्रोडक्ट जोड़ें',
+    labelsNoCode: 'कोड नहीं',
+    labelsGenQr: 'QR बनाएं',
+    labelsAdded: 'बैच में जोड़ा गया',
+    labelsRemoved: 'बैच से हटाया गया',
+    labelsQrOk: 'इंटर्नल QR बनाया और जोड़ा गया',
+    labelsPrintOk: ' लेबल प्रिंट हो रहे हैं',
+    labelsPdfOk: ' लेबल PDF सेव हुए',
+    labelsPreparing: 'तैयार हो रहा है...',
+    labelsCodeBarcode: 'बारकोड',
+    labelsCodeQr: 'QR कोड',
+    labelsTotal: 'कुल लेबल',
+    labelsTooMany: 'अधिकतम 60 प्रोडक्ट जोड़े जा सकते हैं',
+    labelsSkipped: ' छूट गए (200 लेबल सीमा)',
+    labelsPreview: 'प्रीव्यू',
+    labelsPrintFor: 'इस प्रोडक्ट का लेबल प्रिंट करें',
   },
 };
 

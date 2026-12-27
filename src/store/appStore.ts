@@ -84,6 +84,13 @@ interface AppState {
   // persisted) — same no-stale-prefill rule as scannerPrefillCode.
   adjustmentPrefillProductId: string | null;
   setAdjustmentPrefillProductId: (id: string | null) => void;
+
+  // Label generator (v2.60.0 PRD Phase 7) — product handed to the Labels
+  // screen so "Print Label" from a product detail page opens the generator
+  // with that product already in the batch. Ephemeral (NOT persisted) —
+  // same no-stale-prefill rule as scannerPrefillCode.
+  labelPrefillProductId: string | null;
+  setLabelPrefillProductId: (id: string | null) => void;
 }
 
 export interface PendingBillData {
@@ -206,6 +213,10 @@ export const useAppStore = create<AppState>()(
       // Adjustment prefill (ephemeral — see interface note)
       adjustmentPrefillProductId: null,
       setAdjustmentPrefillProductId: (id) => set({ adjustmentPrefillProductId: id }),
+
+      // Label prefill (ephemeral — see interface note)
+      labelPrefillProductId: null,
+      setLabelPrefillProductId: (id) => set({ labelPrefillProductId: id }),
     }),
     {
       name: 'ps-telecom-store',

@@ -6,7 +6,7 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { getDashboard, listStockAdjustmentsOffline } from '@/lib/offline-service';
 import { DashboardStats, Category, Product } from '@/lib/types';
-import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal } from 'lucide-react';
+import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags } from 'lucide-react';
 import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
 
@@ -492,6 +492,24 @@ export default function DashboardScreen() {
             )}
             <ChevronRight size={18} className="text-white/40" />
           </div>
+        </button>
+
+        {/* v2.60.0 Phase 7 — Label Generator entry (Code128/QR + sheet/PDF) */}
+        <button
+          onClick={() => navigateTo('labels')}
+          className="glass-card p-4 mb-4 w-full flex items-center justify-between hover:border-emerald-500/40 transition-colors"
+          aria-label={t('labels', language)}
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-emerald-500/15 flex items-center justify-center">
+              <Tags size={18} className="text-emerald-400" />
+            </div>
+            <div className="text-left">
+              <p className="text-sm font-semibold text-white/90">{t('labels', language)}</p>
+              <p className="text-xs text-white/50">{t('labelsDesc', language)}</p>
+            </div>
+          </div>
+          <ChevronRight size={18} className="text-white/40" />
         </button>
 
         {/* Categories section */}

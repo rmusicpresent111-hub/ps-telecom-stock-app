@@ -36,6 +36,7 @@ const DueBookScreen = lazy(() => import('@/components/screens/DueBookScreen'));
 const ExtraIncomeScreen = lazy(() => import('@/components/screens/ExtraIncomeScreen'));
 const ScannerScreen = lazy(() => import('@/components/screens/ScannerScreen'));
 const AdjustmentsScreen = lazy(() => import('@/components/screens/AdjustmentsScreen'));
+const LabelsScreen = lazy(() => import('@/components/screens/LabelsScreen'));
 
 const screenComponents: Record<Screen, React.ComponentType> = {
   splash: SplashScreen,
@@ -58,6 +59,7 @@ const screenComponents: Record<Screen, React.ComponentType> = {
   'extra-income': ExtraIncomeScreen,
   'service-category': ServiceCategoryScreen,
   adjustments: AdjustmentsScreen,
+  labels: LabelsScreen,
   invoice: InvoiceScreen,
   'billing-settings': BillingSettingsScreen,
   welcome: WelcomeScreen,
