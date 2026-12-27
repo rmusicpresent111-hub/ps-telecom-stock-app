@@ -108,6 +108,8 @@ export interface OfflineDBSchema {
        *  type additions; legacy rows lack them → old semantics). */
       reason?: string;
       referenceNo?: string;
+      /** v2.58.0 PRD Phase 5 — supplier name on STOCK_IN rows. */
+      supplier?: string;
       note?: string;
       previousStock?: number;
       newStock?: number;

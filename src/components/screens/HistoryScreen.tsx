@@ -80,6 +80,25 @@ const TransactionItem = memo(function TransactionItem({ txn, typeColor, typeLabe
   canBill: boolean;
   onMakeBill: (txn: Transaction) => void;
 }) {
+  // v2.58.0 PRD Phase 5 — display the new optional fields: stock-out reason
+  // (non-sale reasons are bookkeeping — flagged in orange), supplier,
+  // reference no and the free-form note. Legacy rows lack them → chips
+  // simply don't render.
+  const nonSaleReason = txn.type === 'STOCK_OUT'
+    && typeof txn.reason === 'string'
+    && txn.reason !== 'sale'
+    ? txn.reason : null;
+  const REASON_KEY: Record<string, 'reasonDamaged' | 'reasonLost' | 'reasonInternalUse' | 'reasonReturnSupplier' | 'reasonOther'> = {
+    damaged: 'reasonDamaged',
+    lost: 'reasonLost',
+    'internal-use': 'reasonInternalUse',
+    'return-to-supplier': 'reasonReturnSupplier',
+    other: 'reasonOther',
+  };
+  const noteText = typeof txn.note === 'string' ? txn.note.trim() : '';
+  const refText = typeof txn.referenceNo === 'string' ? txn.referenceNo.trim() : '';
+  const supplierText = typeof txn.supplier === 'string' ? txn.supplier.trim() : '';
+  const hasMeta = Boolean(nonSaleReason || supplierText || refText || noteText);
   return (
     <div className="glass-card p-4">
       <div className="flex items-start justify-between">
@@ -95,6 +114,31 @@ const TransactionItem = memo(function TransactionItem({ txn, typeColor, typeLabe
               <span className="text-xs text-white/50">×{txn.quantity}</span>
               <span className="text-xs text-white/50">₹{txn.unitPrice}/unit</span>
             </div>
+            {/* v2.58.0 Phase 5 — reason / supplier / reference / note chips */}
+            {hasMeta && (
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                {nonSaleReason && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/30 text-orange-400 font-semibold">
+                    {t(REASON_KEY[nonSaleReason] || 'reasonOther', language)}
+                  </span>
+                )}
+                {supplierText && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-white/60">
+                    {t('supplier', language)}: {supplierText}
+                  </span>
+                )}
+                {refText && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-white/60">
+                    #{refText}
+                  </span>
+                )}
+                {noteText && (
+                  <span className="text-[10px] text-white/40 italic w-full truncate" title={noteText}>
+                    “{noteText}”
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
         <div className="text-right ml-3">
@@ -429,7 +473,12 @@ export default function HistoryScreen() {
                         // so a second bill would take real money and diverge the books.
                         // Correction mirror rows (quantity edits) are not real sales
                         // either — a bill against one would be a phantom ₹0 invoice.
-                        canBill={(txn.type === 'SELL' || txn.type === 'STOCK_OUT') && !txn.billDeleted && !txn.correction && !billedTxnIds.has(txn.id)}
+                        // v2.58.0 Phase 5: a NON-SALE stock out (damaged/lost/
+                        // internal-use/return-to-supplier/other) is bookkeeping, not a
+                        // sale — isRevenueSale is already false for it (v2.56 Q1),
+                        // so no e-Bill can be made (same predicate the revenue
+                        // surfaces already trust).
+                        canBill={isRevenueSale(txn) && !billedTxnIds.has(txn.id)}
                         onMakeBill={handleMakeBillFromTxn}
                       />
                     ))}

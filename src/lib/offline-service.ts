@@ -918,6 +918,9 @@ export async function createTransactionOffline(transactionData: {
   reason?: StockOutReason | string;
   /** Supplier invoice / voucher reference (PRD §5/§6). */
   referenceNo?: string;
+  /** v2.58.0 PRD Phase 5 — supplier name (Stock In, PRD §4). Stored only
+   *  when the caller sent it → legacy-shaped rows stay byte-identical. */
+  supplier?: string;
   note?: string;
   /** Display name of the acting user (staff RBAC, PRD §14). */
   createdBy?: string;
@@ -1037,6 +1040,7 @@ export async function createTransactionOffline(transactionData: {
     // caller sent them, so legacy-shaped rows stay byte-identical.
     ...(transactionData.reason ? { reason: String(transactionData.reason).trim().slice(0, 60) } : {}),
     ...(transactionData.referenceNo ? { referenceNo: String(transactionData.referenceNo).trim().slice(0, 100) } : {}),
+    ...(transactionData.supplier ? { supplier: String(transactionData.supplier).trim().slice(0, 100) } : {}),
     ...(transactionData.note ? { note: String(transactionData.note).trim().slice(0, 500) } : {}),
     ...(transactionData.createdBy ? { createdBy: String(transactionData.createdBy).trim().slice(0, 100) } : {}),
     // Snapshot the prices at transaction time — historical profit must

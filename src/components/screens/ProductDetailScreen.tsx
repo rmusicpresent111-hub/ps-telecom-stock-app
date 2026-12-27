@@ -228,7 +228,7 @@ export default function ProductDetailScreen() {
             ) : (
               transactions.map((txn) => (
                 <div key={txn.id} className="glass-card p-3 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
                       txn.type === 'STOCK_IN' ? 'bg-green-500/20 text-green-400' :
                       txn.type === 'STOCK_OUT' ? 'bg-orange-500/20 text-orange-400' :
@@ -239,6 +239,22 @@ export default function ProductDetailScreen() {
                        t('sellLabel', language)}
                     </span>
                     <span className="text-xs text-white/60">×{txn.quantity}</span>
+                    {/* v2.58.0 Phase 5 — non-sale stock-out reason chip */}
+                    {txn.type === 'STOCK_OUT' && typeof txn.reason === 'string' && txn.reason !== 'sale' && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/30 text-orange-400 font-semibold shrink-0">
+                        {txn.reason === 'damaged' ? t('reasonDamaged', language) :
+                         txn.reason === 'lost' ? t('reasonLost', language) :
+                         txn.reason === 'internal-use' ? t('reasonInternalUse', language) :
+                         txn.reason === 'return-to-supplier' ? t('reasonReturnSupplier', language) :
+                         t('reasonOther', language)}
+                      </span>
+                    )}
+                    {/* v2.58.0 Phase 5 — supplier chip (Stock In) */}
+                    {txn.type === 'STOCK_IN' && typeof txn.supplier === 'string' && txn.supplier.trim() && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-white/50 truncate max-w-[100px]">
+                        {txn.supplier.trim()}
+                      </span>
+                    )}
                   </div>
                   <div className="text-right">
                     <p className="text-xs font-medium">₹{Number(txn.totalAmount) || 0}</p>

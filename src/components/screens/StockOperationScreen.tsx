@@ -3,12 +3,12 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
-import { Product, Transaction } from '@/lib/types';
+import { Product, Transaction, StockOutReason } from '@/lib/types';
 import { getProductsOffline, createTransactionOffline } from '@/lib/offline-service';
 import { round2 } from '@/lib/gst';
 import { registerBackModal } from '@/lib/modal-back';
 import { playStockOutSound, playSellSound, playStockInSound } from '@/lib/sound-service';
-import { ArrowLeft, Search, X, TrendingUp, TrendingDown, ShoppingBag, ReceiptText } from 'lucide-react';
+import { ArrowLeft, Search, X, TrendingUp, TrendingDown, ShoppingBag, ReceiptText, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -16,6 +16,19 @@ const stockOpMeta: Record<string, { icon: React.ElementType; confirmLabel: strin
   STOCK_IN: { icon: TrendingUp, confirmLabel: 'Stock In' },
   STOCK_OUT: { icon: TrendingDown, confirmLabel: 'Stock Out' },
   SELL: { icon: ShoppingBag, confirmLabel: 'Sell' },
+};
+
+// v2.58.0 PRD Phase 5 — stock-out reason taxonomy (PRD §6). 'sale' keeps
+// today's exact semantics (price > 0, revenue, e-Bill prompt); the other
+// five are bookkeeping moves — service excludes them from revenue/profit.
+const STOCK_OUT_REASONS: StockOutReason[] = ['sale', 'damaged', 'lost', 'internal-use', 'return-to-supplier', 'other'];
+const REASON_LABEL_KEY: Record<StockOutReason, 'reasonSale' | 'reasonDamaged' | 'reasonLost' | 'reasonInternalUse' | 'reasonReturnSupplier' | 'reasonOther'> = {
+  sale: 'reasonSale',
+  damaged: 'reasonDamaged',
+  lost: 'reasonLost',
+  'internal-use': 'reasonInternalUse',
+  'return-to-supplier': 'reasonReturnSupplier',
+  other: 'reasonOther',
 };
 
 export default function StockOperationScreen() {
@@ -28,6 +41,8 @@ export default function StockOperationScreen() {
   const stockOperationType = useAppStore(s => s.stockOperationType);
 
   const isSell = stockOperationType === 'SELL';
+  const isStockOut = stockOperationType === 'STOCK_OUT';
+  const isStockIn = stockOperationType === 'STOCK_IN';
 
   const [product, setProduct] = useState<Product | null>(null);
   const [productName, setProductName] = useState('');
@@ -39,6 +54,14 @@ export default function StockOperationScreen() {
   const [fetching, setFetching] = useState(true);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [billPrompt, setBillPrompt] = useState<Transaction | null>(null);
+  // v2.58.0 PRD Phase 5 — supplier / invoice no / note (Stock In) and the
+  // stock-out reason taxonomy (owner-approved Q1: non-sale reasons are
+  // bookkeeping — excluded from revenue/profit, no price, no e-Bill).
+  const [supplier, setSupplier] = useState('');
+  const [referenceNo, setReferenceNo] = useState('');
+  const [note, setNote] = useState('');
+  const [stockOutReason, setStockOutReason] = useState<StockOutReason>('sale');
+  const isNonSaleOut = isStockOut && stockOutReason !== 'sale';
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const lastMatchedIdRef = useRef<string | null>(null);
   const preselectedRef = useRef(false);
@@ -52,6 +75,11 @@ export default function StockOperationScreen() {
       const products = await getProductsOffline(user.id);
       setAllProducts(products || []);
       setProductName('');
+      // v2.58.0 — Phase 5 fields reset with the product entry
+      setSupplier('');
+      setReferenceNo('');
+      setNote('');
+      setStockOutReason('sale');
     } catch {
       toast.error(t('error', language));
     } finally {
@@ -162,6 +190,11 @@ export default function StockOperationScreen() {
     setShowSuggestions(false);
     setPrice(String(p.sellingPrice));
     setQuantity('');
+    // v2.58.0 — a fresh product selection starts the optional fields clean
+    setSupplier('');
+    setReferenceNo('');
+    setNote('');
+    setStockOutReason('sale');
   };
 
   const handleProductNameChange = (val: string) => {
@@ -213,6 +246,14 @@ export default function StockOperationScreen() {
       toast.error(t('enterQuantity', language));
       return;
     }
+    // v2.58.0 Phase 5 — a NON-SALE stock out (damaged/lost/internal-use/
+    // return-to-supplier/other) is bookkeeping: no price involved, service
+    // records ₹0 and excludes the row from revenue/profit (owner Q1).
+    // Everything else keeps today's validation byte-for-byte.
+    if (isNonSaleOut) {
+      setShowConfirmDialog(true);
+      return;
+    }
     const unitPrice = Number(price);
     if (!Number.isFinite(unitPrice) || unitPrice < 0) {
       toast.error(t('error', language), { description: 'Price cannot be negative' });
@@ -258,9 +299,16 @@ export default function StockOperationScreen() {
         type: stockOperationType,
         productId: product.id,
         quantity: qty,
-        unitPrice,
-        totalAmount,
+        unitPrice: isNonSaleOut ? 0 : unitPrice,
+        totalAmount: isNonSaleOut ? 0 : totalAmount,
         userId: user.id,
+        // v2.58.0 Phase 5 — new optional fields (stored only when filled;
+        // legacy-shaped rows stay byte-identical). A non-sale stock out
+        // records the reason so isRevenueSale excludes it from revenue.
+        ...(isStockOut ? { reason: stockOutReason } : {}),
+        ...(supplier.trim() ? { supplier: supplier.trim() } : {}),
+        ...(referenceNo.trim() ? { referenceNo: referenceNo.trim() } : {}),
+        ...(note.trim() ? { note: note.trim() } : {}),
       });
 
       // Play success sound based on operation type
@@ -274,7 +322,11 @@ export default function StockOperationScreen() {
 
       toast.success(t('success', language));
 
-      if (stockOperationType === 'STOCK_OUT' || stockOperationType === 'SELL') {
+      // v2.58.0 — the e-Bill prompt is a SALES feature: a damaged/lost/
+      // return/internal-use out has no bill to make. Only revenue moves
+      // (SELL, or STOCK_OUT with reason 'sale') open the prompt.
+      const isRevenueMove = stockOperationType === 'SELL' || (isStockOut && stockOutReason === 'sale');
+      if (isRevenueMove) {
         // Ask for e-Bill BEFORE leaving the screen (user can skip)
         setBillPrompt(transaction);
       } else {
@@ -495,8 +547,46 @@ export default function StockOperationScreen() {
 
               {product && (
                 <>
+                  {/* v2.58.0 Phase 5 — stock-out reason taxonomy (PRD §6).
+                      'sale' = today's revenue sale; the rest are bookkeeping
+                      moves (owner Q1: excluded from revenue/profit). */}
+                  {isStockOut && (
+                    <div>
+                      <label className="text-xs text-white/60 mb-1.5 block">{t('reasonLabel', language)}</label>
+                      <div className="flex flex-wrap gap-2">
+                        {STOCK_OUT_REASONS.map((r) => {
+                          const active = stockOutReason === r;
+                          return (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => setStockOutReason(r)}
+                              aria-pressed={active}
+                              className={`px-3 py-2 rounded-full text-xs font-semibold transition-all border ${active ? 'text-white' : 'glass-card text-white/60 hover:text-white/90'}`}
+                              style={active ? {
+                                background: `linear-gradient(135deg, ${accent}55, ${accent}aa)`,
+                                borderColor: `${accent}88`,
+                              } : undefined}
+                            >
+                              {t(REASON_LABEL_KEY[r], language)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {isNonSaleOut && (
+                        <p className="text-[11px] text-orange-400/80 mt-2 flex items-start gap-1.5">
+                          <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                          {t('nonSaleInfo', language)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div>
-                    <label className="text-xs text-white/60 mb-1 block">{t('quantity', language)}</label>
+                    {/* Phase 5 — unit-aware quantity label (product.unit, default pcs) */}
+                    <label className="text-xs text-white/60 mb-1 block">
+                      {t('quantity', language)}{(product.unit && product.unit !== 'pcs') ? ` (${product.unit})` : ''}
+                    </label>
                     <input
                       type="number"
                       value={quantity}
@@ -506,18 +596,81 @@ export default function StockOperationScreen() {
                     />
                   </div>
 
-                  <div>
-                    <label className="text-xs text-white/60 mb-1 block">{getPriceLabel()}</label>
-                    <input
-                      type="number"
-                      value={price}
-                      onChange={(e) => setPrice(e.target.value)}
-                      placeholder="₹0"
-                      className="glass-input w-full px-4 py-3 text-sm"
-                    />
-                  </div>
+                  {/* Price — only for money moves: Stock In and SALE stock
+                      outs. Non-sale outs (damaged/lost/…) carry ₹0 by design
+                      (owner Q1) so the field would only mislead. */}
+                  {!isNonSaleOut && (
+                    <div>
+                      <label className="text-xs text-white/60 mb-1 block">{getPriceLabel()}</label>
+                      <input
+                        type="number"
+                        value={price}
+                        onChange={(e) => setPrice(e.target.value)}
+                        placeholder="₹0"
+                        className="glass-input w-full px-4 py-3 text-sm"
+                      />
+                    </div>
+                  )}
 
-                  {quantity && price && (
+                  {/* v2.58.0 Phase 5 — supplier + invoice no (Stock In, PRD §4) */}
+                  {isStockIn && (
+                    <>
+                      <div>
+                        <label className="text-xs text-white/60 mb-1 block">{t('supplier', language)} <span className="text-white/30">({t('optionalLabel', language)})</span></label>
+                        <input
+                          type="text"
+                          value={supplier}
+                          onChange={(e) => setSupplier(e.target.value)}
+                          placeholder={t('supplier', language)}
+                          maxLength={100}
+                          className="glass-input w-full px-4 py-3 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-white/60 mb-1 block">{t('supplierInvoiceNo', language)} <span className="text-white/30">({t('optionalLabel', language)})</span></label>
+                        <input
+                          type="text"
+                          value={referenceNo}
+                          onChange={(e) => setReferenceNo(e.target.value)}
+                          placeholder={t('supplierInvoiceNo', language)}
+                          maxLength={100}
+                          className="glass-input w-full px-4 py-3 text-sm"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {/* v2.58.0 Phase 5 — reference no for bookkeeping outs */}
+                  {isNonSaleOut && (
+                    <div>
+                      <label className="text-xs text-white/60 mb-1 block">{t('referenceLabel', language)} <span className="text-white/30">({t('optionalLabel', language)})</span></label>
+                      <input
+                        type="text"
+                        value={referenceNo}
+                        onChange={(e) => setReferenceNo(e.target.value)}
+                        placeholder={t('referenceLabel', language)}
+                        maxLength={100}
+                        className="glass-input w-full px-4 py-3 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  {/* v2.58.0 Phase 5 — free-form note (Stock In / Stock Out) */}
+                  {(isStockIn || isStockOut) && (
+                    <div>
+                      <label className="text-xs text-white/60 mb-1 block">{t('notesLabel', language)} <span className="text-white/30">({t('optionalLabel', language)})</span></label>
+                      <textarea
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        placeholder={t('notesLabel', language)}
+                        maxLength={500}
+                        rows={2}
+                        className="glass-input w-full px-4 py-3 text-sm resize-none"
+                      />
+                    </div>
+                  )}
+
+                  {!isNonSaleOut && quantity && price && (
                     <div className="pt-2 border-t border-white/10">
                       <div className="flex justify-between items-center">
                         <span className="text-xs text-white/60">Total Amount</span>
@@ -586,23 +739,58 @@ export default function StockOperationScreen() {
                 {meta.confirmLabel}?
               </h3>
 
-              <div className="space-y-2 mb-5">
+              <div className="space-y-2 mb-5 max-h-72 overflow-y-auto">
                 <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.04)' }}>
                   <span className="text-xs text-white/50">Product</span>
                   <span className="text-sm font-medium text-white/90">{product.name}</span>
                 </div>
                 <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.04)' }}>
                   <span className="text-xs text-white/50">{t('quantity', language)}</span>
-                  <span className="text-sm font-medium text-white/90">{quantity} pcs</span>
+                  {/* v2.58.0 — unit-aware qty display (product.unit, default pcs) */}
+                  <span className="text-sm font-medium text-white/90">{quantity} {product.unit || 'pcs'}</span>
                 </div>
-                <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.04)' }}>
-                  <span className="text-xs text-white/50">{getPriceLabel()}</span>
-                  <span className="text-sm font-medium text-white/90">₹{parseFloat(price || '0').toLocaleString()}</span>
-                </div>
-                {totalAmount > 0 && (
+                {isStockOut && (
+                  <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.04)' }}>
+                    <span className="text-xs text-white/50">{t('reasonLabel', language)}</span>
+                    <span className={`text-sm font-medium ${isNonSaleOut ? 'text-orange-400' : 'text-white/90'}`}>
+                      {t(REASON_LABEL_KEY[stockOutReason], language)}
+                    </span>
+                  </div>
+                )}
+                {!isNonSaleOut && (
+                  <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.04)' }}>
+                    <span className="text-xs text-white/50">{getPriceLabel()}</span>
+                    <span className="text-sm font-medium text-white/90">₹{parseFloat(price || '0').toLocaleString()}</span>
+                  </div>
+                )}
+                {isStockIn && supplier.trim() && (
+                  <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.04)' }}>
+                    <span className="text-xs text-white/50">{t('supplier', language)}</span>
+                    <span className="text-sm font-medium text-white/90">{supplier.trim()}</span>
+                  </div>
+                )}
+                {referenceNo.trim() && (
+                  <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.04)' }}>
+                    <span className="text-xs text-white/50">{isStockIn ? t('supplierInvoiceNo', language) : t('referenceLabel', language)}</span>
+                    <span className="text-sm font-medium text-white/90">{referenceNo.trim()}</span>
+                  </div>
+                )}
+                {note.trim() && (
+                  <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.04)' }}>
+                    <span className="text-xs text-white/50">{t('notesLabel', language)}</span>
+                    <span className="text-sm font-medium text-white/90 truncate max-w-[55%]" title={note.trim()}>{note.trim()}</span>
+                  </div>
+                )}
+                {!isNonSaleOut && totalAmount > 0 && (
                   <div className="flex justify-between items-center py-2 px-3 rounded-lg" style={{ background: `${accent}10`, border: `1px solid ${accent}30` }}>
                     <span className="text-xs text-white/50">Total</span>
                     <span className="text-sm font-bold" style={{ color: accent }}>₹{totalAmount.toLocaleString()}</span>
+                  </div>
+                )}
+                {isNonSaleOut && (
+                  <div className="py-2 px-3 rounded-lg flex items-center gap-2" style={{ background: 'rgba(255,107,0,0.08)', border: '1px solid rgba(255,107,0,0.25)' }}>
+                    <AlertTriangle size={13} className="text-orange-400 shrink-0" />
+                    <span className="text-[11px] text-orange-400/90">{t('nonSaleInfo', language)}</span>
                   </div>
                 )}
               </div>

@@ -449,6 +449,20 @@ export type TranslationKeys = {
   barcodeLabel: string;
   barcodeScanBtn: string;
   barcodeScanOk: string;
+  // Stock op fields — PRD Phase 5 (v2.58.0)
+  supplier: string;
+  supplierInvoiceNo: string;
+  notesLabel: string;
+  reasonLabel: string;
+  reasonSale: string;
+  reasonDamaged: string;
+  reasonLost: string;
+  reasonInternalUse: string;
+  reasonReturnSupplier: string;
+  reasonOther: string;
+  nonSaleInfo: string;
+  optionalLabel: string;
+  referenceLabel: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -872,6 +886,20 @@ const translations: Record<Language, TranslationKeys> = {
     barcodeLabel: 'বারকোড (স্ক্যান করে দিন)',
     barcodeScanBtn: 'স্ক্যান',
     barcodeScanOk: 'বারকোড যোগ হয়েছে',
+    // Stock op fields — PRD Phase 5 (v2.58.0)
+    supplier: 'সাপ্লায়ার',
+    supplierInvoiceNo: 'সাপ্লায়ার ইনভয়েস নং',
+    notesLabel: 'নোট',
+    reasonLabel: 'স্টক আউটের কারণ',
+    reasonSale: 'বিক্রি',
+    reasonDamaged: 'নষ্ট',
+    reasonLost: 'হারানো',
+    reasonInternalUse: 'নিজের ব্যবহার',
+    reasonReturnSupplier: 'সাপ্লায়ারকে ফেরত',
+    reasonOther: 'অন্যান্য',
+    nonSaleInfo: 'এই এন্ট্রি রেভিনিউ/লাভের হিসাবে যাবে না — শুধু স্টক থেকে কমবে',
+    optionalLabel: 'ঐচ্ছিক',
+    referenceLabel: 'রেফারেন্স নং',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1293,6 +1321,20 @@ const translations: Record<Language, TranslationKeys> = {
     barcodeLabel: 'Barcode (scan it in)',
     barcodeScanBtn: 'Scan',
     barcodeScanOk: 'Barcode filled',
+    // Stock op fields — PRD Phase 5 (v2.58.0)
+    supplier: 'Supplier',
+    supplierInvoiceNo: 'Supplier Invoice No',
+    notesLabel: 'Note',
+    reasonLabel: 'Stock Out Reason',
+    reasonSale: 'Sale',
+    reasonDamaged: 'Damaged',
+    reasonLost: 'Lost',
+    reasonInternalUse: 'Internal Use',
+    reasonReturnSupplier: 'Return to Supplier',
+    reasonOther: 'Other',
+    nonSaleInfo: 'This entry is excluded from revenue & profit — stock decreases only',
+    optionalLabel: 'optional',
+    referenceLabel: 'Reference No',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -1714,6 +1756,20 @@ const translations: Record<Language, TranslationKeys> = {
     barcodeLabel: 'बारकोड (स्कैन करके भरें)',
     barcodeScanBtn: 'स्कैन',
     barcodeScanOk: 'बारकोड भर दिया गया',
+    // Stock op fields — PRD Phase 5 (v2.58.0)
+    supplier: 'सप्लायर',
+    supplierInvoiceNo: 'सप्लायर इनवॉइस नं',
+    notesLabel: 'नोट',
+    reasonLabel: 'स्टॉक आउट का कारण',
+    reasonSale: 'बिक्री',
+    reasonDamaged: 'खराब',
+    reasonLost: 'खोया',
+    reasonInternalUse: 'स्वयं का उपयोग',
+    reasonReturnSupplier: 'सप्लायर को वापसी',
+    reasonOther: 'अन्य',
+    nonSaleInfo: 'यह एंट्री राजस्व/लाभ में नहीं गिनी जाएगी — केवल स्टॉक घटेगा',
+    optionalLabel: 'वैकल्पिक',
+    referenceLabel: 'रेफरेंस नं',
   },
 };
 

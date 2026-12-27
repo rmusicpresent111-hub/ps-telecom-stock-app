@@ -119,6 +119,9 @@ export interface Transaction {
   reason?: string;
   /** Reference / supplier invoice / voucher number (PRD §5/§6/§10). */
   referenceNo?: string;
+  /** v2.58.0 PRD Phase 5 — supplier name on STOCK_IN rows (PRD §4).
+   *  Additive optional — legacy rows lack it → decode untouched. */
+  supplier?: string;
   note?: string;
   /** Stock level before / after this movement — audit trail (PRD §10).
    *  Absent on legacy rows. */
