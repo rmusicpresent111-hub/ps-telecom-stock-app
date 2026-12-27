@@ -7,6 +7,7 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import { Bill, BillingSettings } from './types';
 import type { DuePaymentPlan, DuePaymentRecord } from './types';
+import type { AuditLog, ProductCode, StaffUser, StockAdjustment } from './types';
 
 const DB_NAME = 'ps-telecom-offline';
 // v10 (v2.23.0): + 'dueEntries' — custom due ledger (customer/product photos,
@@ -14,7 +15,10 @@ const DB_NAME = 'ps-telecom-offline';
 // v11 (v2.38.0): + 'extraIncome' — extra income entries added to profit.
 // v12 (v2.46.0): + 'duePlans' — per-customer payment schedule (kisti plan)
 // for the Due Book সব বাকি tab.
-const DB_VERSION = 12;
+// v13 (v2.56.0): + 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers'
+// — PRD Smart Scanner & Inventory Management. ADDITIVE ONLY: existing stores
+// and rows are untouched; the upgrade only creates the four new stores.
+const DB_VERSION = 13;
 
 // ============ LOCAL USERS (authentication) ============
 
@@ -62,6 +66,16 @@ export interface OfflineDBSchema {
       purchasePrice: number;
       sellingPrice: number;
       lowStockThreshold: number;
+      /** v2.56.0 PRD — additive optional catalog fields (mirror of the
+       *  Product type additions; legacy rows lack them). */
+      sku?: string;
+      barcode?: string;
+      brand?: string;
+      modelNumber?: string;
+      unit?: string;
+      imageUrl?: string;
+      status?: 'active' | 'archived';
+      internalCode?: string;
       userId: string;
       createdAt: string;
       updatedAt: string;
@@ -89,6 +103,16 @@ export interface OfflineDBSchema {
       /** v2.52.0 audit — the bill created for this sale was voided: the row
        *  keeps its stock movement but is no longer a revenue sale. */
       billDeleted?: boolean;
+      /** v2.56.0 PRD — stock-out reason / reference / note / stock-level
+       *  audit trail / reversal link / acting user (mirror of the Transaction
+       *  type additions; legacy rows lack them → old semantics). */
+      reason?: string;
+      referenceNo?: string;
+      note?: string;
+      previousStock?: number;
+      newStock?: number;
+      reversedTxId?: string;
+      createdBy?: string;
       _synced: number;
       _dirty: number;
     };
@@ -283,6 +307,38 @@ export interface OfflineDBSchema {
     };
     indexes: { 'by-userId': string; 'by-dirty': number };
   };
+  productCodes: {
+    key: string;
+    value: ProductCode & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-code': string; 'by-productId': string; 'by-dirty': number };
+  };
+  adjustments: {
+    key: string;
+    value: StockAdjustment & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-status': string; 'by-dirty': number };
+  };
+  auditLogs: {
+    key: string;
+    value: AuditLog & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-dirty': number };
+  };
+  staffUsers: {
+    key: string;
+    value: StaffUser & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-dirty': number };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<OfflineDBSchema>> | null = null;
@@ -384,6 +440,31 @@ function getDB(): Promise<IDBPDatabase<OfflineDBSchema>> {
           const planStore = db.createObjectStore('duePlans', { keyPath: 'id' });
           planStore.createIndex('by-userId', 'userId');
           planStore.createIndex('by-dirty', '_dirty');
+        }
+        // v13 (v2.56.0): PRD Smart Scanner & Inventory — four additive stores.
+        // Safe on every existing device: nothing existing is touched.
+        if (!db.objectStoreNames.contains('productCodes')) {
+          const pcStore = db.createObjectStore('productCodes', { keyPath: 'id' });
+          pcStore.createIndex('by-userId', 'userId');
+          pcStore.createIndex('by-code', 'code');
+          pcStore.createIndex('by-productId', 'productId');
+          pcStore.createIndex('by-dirty', '_dirty');
+        }
+        if (!db.objectStoreNames.contains('adjustments')) {
+          const adjStore = db.createObjectStore('adjustments', { keyPath: 'id' });
+          adjStore.createIndex('by-userId', 'userId');
+          adjStore.createIndex('by-status', 'status');
+          adjStore.createIndex('by-dirty', '_dirty');
+        }
+        if (!db.objectStoreNames.contains('auditLogs')) {
+          const logStore = db.createObjectStore('auditLogs', { keyPath: 'id' });
+          logStore.createIndex('by-userId', 'userId');
+          logStore.createIndex('by-dirty', '_dirty');
+        }
+        if (!db.objectStoreNames.contains('staffUsers')) {
+          const suStore = db.createObjectStore('staffUsers', { keyPath: 'id' });
+          suStore.createIndex('by-userId', 'userId');
+          suStore.createIndex('by-dirty', '_dirty');
         }
       },
     }).catch((err) => {
@@ -574,6 +655,74 @@ export const offlineDuePlans = {
   delete: (id: string) => deleteItem('duePlans', id),
 };
 
+// ============ PRODUCT BARCODE / QR MAP (v2.56.0 — Smart Scanner) ============
+
+export const offlineProductCodes = {
+  getAll: (userId: string) => getAllByUser('productCodes', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('productCodes', id);
+  },
+  /** All codes with this exact value (any user) — the caller filters by
+   *  userId. O(1) index read, powers the duplicate guard + scan lookup. */
+  getAllByCode: async (code: string) => {
+    const db = await getDB();
+    return db.getAllFromIndex('productCodes', 'by-code', code);
+  },
+  getByProduct: async (userId: string, productId: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('productCodes', 'by-productId', productId);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['productCodes']['value']) => putItem('productCodes', row),
+  putBulk: (rows: OfflineDBSchema['productCodes']['value'][]) => putBulk('productCodes', rows),
+  delete: (id: string) => deleteItem('productCodes', id),
+};
+
+// ============ STOCK ADJUSTMENT REQUESTS (v2.56.0) ============
+
+export const offlineAdjustments = {
+  getAll: (userId: string) => getAllByUser('adjustments', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('adjustments', id);
+  },
+  getByStatus: async (userId: string, status: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('adjustments', 'by-status', status);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['adjustments']['value']) => putItem('adjustments', row),
+  putBulk: (rows: OfflineDBSchema['adjustments']['value'][]) => putBulk('adjustments', rows),
+  delete: (id: string) => deleteItem('adjustments', id),
+};
+
+// ============ INVENTORY AUDIT LOG (v2.56.0) ============
+
+export const offlineAuditLogs = {
+  getAll: (userId: string) => getAllByUser('auditLogs', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('auditLogs', id);
+  },
+  put: (row: OfflineDBSchema['auditLogs']['value']) => putItem('auditLogs', row),
+  putBulk: (rows: OfflineDBSchema['auditLogs']['value'][]) => putBulk('auditLogs', rows),
+  delete: (id: string) => deleteItem('auditLogs', id),
+};
+
+// ============ STAFF USERS (v2.56.0 — app-side RBAC) ============
+
+export const offlineStaffUsers = {
+  getAll: (userId: string) => getAllByUser('staffUsers', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('staffUsers', id);
+  },
+  put: (row: OfflineDBSchema['staffUsers']['value']) => putItem('staffUsers', row),
+  putBulk: (rows: OfflineDBSchema['staffUsers']['value'][]) => putBulk('staffUsers', rows),
+  delete: (id: string) => deleteItem('staffUsers', id),
+};
+
 // ============ CLEAR ALL ============
 
 // NOTE: the legacy `syncMeta` / `pendingDeletes` object stores are kept in the
@@ -583,7 +732,7 @@ export const offlineDuePlans = {
 export async function clearOfflineData(userId: string): Promise<void> {
   const db = await getDB();
   const userStores = (
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'syncMeta', 'pendingDeletes', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans'] as const
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'syncMeta', 'pendingDeletes', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers'] as const
   ).filter(s => db.objectStoreNames.contains(s));
   const txStores: (keyof OfflineDBSchema)[] = [...userStores];
   if (db.objectStoreNames.contains('billingSettings')) txStores.push('billingSettings');

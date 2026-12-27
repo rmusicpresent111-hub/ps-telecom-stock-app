@@ -113,6 +113,10 @@ const SYNCED_STORES = [
   'dueEntries',  // v2.23.0 — Due Entry (custom credit ledger, photos + kisti schedule)
   'extraIncome', // v2.38.0 — Extra Income (entries added directly to profit)
   'duePlans',    // v2.46.0 — per-customer payment schedule (Due Book সব বাকি)
+  'productCodes', // v2.56.0 — PRD Smart Scanner: barcode/QR ↔ product map
+  'adjustments',  // v2.56.0 — PRD §7: stock adjustment request/approval
+  'auditLogs',    // v2.56.0 — PRD §15.5: privileged-action audit trail
+  'staffUsers',   // v2.56.0 — PRD §14: app-side staff RBAC identities
   'billingSettings',
 ] as const;
 type SyncStore = (typeof SYNCED_STORES)[number];

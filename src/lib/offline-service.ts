@@ -25,6 +25,10 @@ import {
   offlineDueEntries,
   offlineDuePlans,
   offlineExtraIncome,
+  offlineProductCodes,
+  offlineAdjustments,
+  offlineAuditLogs,
+  offlineStaffUsers,
   clearOfflineData,
   getOfflineDB,
   type OfflineDBSchema,
@@ -34,6 +38,7 @@ import { generateRecordId } from './id';
 import { notifyLocalDataChanged, notifyLocalWipe } from './sync-events';
 import { computeGst, normalizeGstMode, round2 } from './gst';
 import { Category, Product, Transaction, Expense, CashEntry, ServiceTransaction, ServiceCategoryType, Bill, BillItem, BillingSettings, PaymentMethod, StaffPayment, StaffPaymentKind, Investment, DueEntry, DueScheduleItem, DuePaymentMethod, DuePaymentRecord, DuePaymentPlan, DuePlanFrequency, DuePlanItem, BillTemplateId, ExtraIncome } from './types';
+import type { AuditLog, ProductCode, ProductCodeFormat, ProductCodeKind, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
 import { BILL_TEMPLATE_IDS } from './bill-templates';
 
 // ============ DATE HELPERS (local timezone — never use UTC for business days) ============
@@ -93,7 +98,7 @@ function stripSync<T>(row: Record<string, unknown>): T {
  * the cloud on device B.
  */
 async function recordPendingDelete(
-  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories',
+  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories' | 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers',
   itemId: string,
   userId: string
 ): Promise<void> {
@@ -146,6 +151,19 @@ export function isSaleType(type: string): boolean {
 }
 
 /**
+ * v2.56.0 PRD §6 — non-sale stock-out reasons (owner-approved Q1: these are
+ * bookkeeping, NOT revenue). A STOCK_OUT row carrying one of these reasons
+ * feeds stock-movement stats but never revenue/profit — same exclusion the
+ * `correction` mirror rows already use. Legacy rows (no reason) and explicit
+ * reason 'sale' keep the existing revenue semantics byte-for-byte.
+ */
+const NON_SALE_STOCK_OUT_REASONS = new Set<string>(['damaged', 'lost', 'internal-use', 'return-to-supplier', 'other']);
+
+export function isNonSaleStockOut(t: Pick<Transaction, 'type' | 'reason'>): boolean {
+  return t.type === 'STOCK_OUT' && typeof t.reason === 'string' && NON_SALE_STOCK_OUT_REASONS.has(t.reason);
+}
+
+/**
  * v2.47.0 audit — revenue-side sale predicate. A quantity CORRECTION
  * (product-screen quantity edit mirrored as a ₹0 STOCK_OUT/STOCK_IN row)
  * is bookkeeping, not a sale: it must feed stock-movement stats but NEVER
@@ -153,7 +171,7 @@ export function isSaleType(type: string): boolean {
  * corrected 10→9 used to book a ₹10,000 phantom LOSS on the dashboard,
  * Profit tab, reports and the cash book).
  */
-export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction' | 'billDeleted'>): boolean {
+export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction' | 'billDeleted' | 'reason'>): boolean {
   // v2.52.0 audit: a transaction whose BILL was deleted (voided) is no longer a
   // sale either — before this guard the voided lines silently turned into
   // "standalone sales" the moment the bill row disappeared: the cash book
@@ -161,7 +179,9 @@ export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction' | 'bill
   // booked its ENTIRE total as cash-in) and every dashboard/profit/report
   // surface re-counted them as revenue. Stock stays decremented on purpose —
   // the goods did physically leave (re-add via Stock-In to correct).
-  return isSaleType(t.type) && !t.correction && !t.billDeleted;
+  // v2.56.0: a STOCK_OUT with a non-sale reason (damaged/lost/internal-use/
+  // return-to-supplier/other) is stock bookkeeping, not revenue (owner Q1).
+  return isSaleType(t.type) && !t.correction && !t.billDeleted && !isNonSaleStockOut(t);
 }
 
 /**
@@ -575,6 +595,14 @@ export async function createProductOffline(productData: {
   purchasePrice?: number;
   sellingPrice?: number;
   lowStockThreshold?: number;
+  /** v2.56.0 PRD — additive optional catalog fields (scanner/inventory). */
+  sku?: string;
+  barcode?: string;
+  brand?: string;
+  modelNumber?: string;
+  unit?: string;
+  imageUrl?: string;
+  internalCode?: string;
   userId: string;
 }): Promise<{ product: Product }> {
   if (!productData.name.trim()) throw new Error('Product name is required');
@@ -594,6 +622,10 @@ export async function createProductOffline(productData: {
   // single `serialNumber` stays in sync as the FIRST serial so v2.11.5 builds
   // and old search paths keep reading something meaningful.
   const serialNumbers = normalizeSerialList(productData.serialNumbers);
+  const trimField = (v: string | undefined): string | undefined => {
+    const s = String(v ?? '').trim().slice(0, 200);
+    return s ? s : undefined;
+  };
   const product = {
     id: generateRecordId(),
     name: productData.name.trim(),
@@ -605,6 +637,16 @@ export async function createProductOffline(productData: {
     purchasePrice,
     sellingPrice,
     lowStockThreshold,
+    // v2.56.0 PRD — optional catalog fields; omitted when empty so legacy
+    // readers see exactly the shape they always saw.
+    ...(trimField(productData.sku) ? { sku: trimField(productData.sku) } : {}),
+    ...(trimField(productData.barcode) ? { barcode: trimField(productData.barcode) } : {}),
+    ...(trimField(productData.brand) ? { brand: trimField(productData.brand) } : {}),
+    ...(trimField(productData.modelNumber) ? { modelNumber: trimField(productData.modelNumber) } : {}),
+    ...(trimField(productData.unit) ? { unit: trimField(productData.unit) } : { unit: 'pcs' }),
+    ...(trimField(productData.imageUrl) ? { imageUrl: trimField(productData.imageUrl) } : {}),
+    ...(trimField(productData.internalCode) ? { internalCode: trimField(productData.internalCode) } : {}),
+    status: 'active' as const,
     userId: productData.userId,
     createdAt: now,
     updatedAt: now,
@@ -719,6 +761,17 @@ function applyProductUpdates(
   if (updates.lowStockThreshold !== undefined) {
     next.lowStockThreshold = Math.max(0, Math.floor(Number(updates.lowStockThreshold)) || 0);
   }
+  // v2.56.0 PRD — additive optional catalog fields (scanner/inventory).
+  // Trimmed, capped at 200 chars, empty string CLEARS the field (so the UI
+  // can un-set a wrong barcode); fields the caller never sent stay untouched.
+  if (updates.sku !== undefined) next.sku = String(updates.sku).trim().slice(0, 200) || undefined;
+  if (updates.barcode !== undefined) next.barcode = String(updates.barcode).trim().slice(0, 200) || undefined;
+  if (updates.brand !== undefined) next.brand = String(updates.brand).trim().slice(0, 200) || undefined;
+  if (updates.modelNumber !== undefined) next.modelNumber = String(updates.modelNumber).trim().slice(0, 200) || undefined;
+  if (updates.unit !== undefined) next.unit = String(updates.unit).trim().slice(0, 40) || 'pcs';
+  if (updates.imageUrl !== undefined) next.imageUrl = String(updates.imageUrl).trim().slice(0, 2000) || undefined;
+  if (updates.internalCode !== undefined) next.internalCode = String(updates.internalCode).trim().slice(0, 200) || undefined;
+  if (updates.status !== undefined) next.status = updates.status === 'archived' ? 'archived' : 'active';
   return next;
 }
 
@@ -858,6 +911,16 @@ export async function createTransactionOffline(transactionData: {
    *  leave the inventory — each is removed from the product's serial list.
    *  Validated against the product INSIDE the atomic transaction. */
   soldSerials?: string[];
+  /** v2.56.0 PRD — WHY the stock moved (Stock Out reasons). A non-sale
+   *  reason (damaged/lost/internal-use/return-to-supplier/other) marks the
+   *  row as bookkeeping: excluded from revenue/profit (isRevenueSale).
+   *  Omitted/'sale' keeps the existing revenue semantics. */
+  reason?: StockOutReason | string;
+  /** Supplier invoice / voucher reference (PRD §5/§6). */
+  referenceNo?: string;
+  note?: string;
+  /** Display name of the acting user (staff RBAC, PRD §14). */
+  createdBy?: string;
   userId: string;
 }): Promise<{ transaction: Transaction }> {
   const quantity = Math.floor(Number(transactionData.quantity));
@@ -967,6 +1030,15 @@ export async function createTransactionOffline(transactionData: {
     date: transactionData.date || localDateStr(),
     userId: transactionData.userId,
     createdAt: now,
+    // v2.56.0 PRD §10 — audit trail: stock level before/after this movement.
+    previousStock: product.quantity || 0,
+    newStock: product.quantity + quantityChange,
+    // v2.56.0 — reason / reference / note / createdBy: stored only when the
+    // caller sent them, so legacy-shaped rows stay byte-identical.
+    ...(transactionData.reason ? { reason: String(transactionData.reason).trim().slice(0, 60) } : {}),
+    ...(transactionData.referenceNo ? { referenceNo: String(transactionData.referenceNo).trim().slice(0, 100) } : {}),
+    ...(transactionData.note ? { note: String(transactionData.note).trim().slice(0, 500) } : {}),
+    ...(transactionData.createdBy ? { createdBy: String(transactionData.createdBy).trim().slice(0, 100) } : {}),
     // Snapshot the prices at transaction time — historical profit must
     // never change when the user later edits the product's prices.
     // For sales the snapshot IS the FIFO per-unit cost, so every profit
@@ -3591,7 +3663,7 @@ export async function markBillPaidOffline(
 // ============ BACKUP (Local) ============
 
 export async function exportBackupOffline(userId: string) {
-  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, billingSettings] = await Promise.all([
+  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, billingSettings] = await Promise.all([
     offlineCategories.getAll(userId),
     offlineProducts.getAll(userId),
     offlineTransactions.getAll(userId),
@@ -3604,6 +3676,10 @@ export async function exportBackupOffline(userId: string) {
     offlineDueEntries.getAll(userId),
     offlineExtraIncome.getAll(userId),
     offlineDuePlans.getAll(userId),
+    offlineProductCodes.getAll(userId),
+    offlineAdjustments.getAll(userId),
+    offlineAuditLogs.getAll(userId),
+    offlineStaffUsers.getAll(userId),
     getBillingSettingsOffline(userId),
   ]);
 
@@ -3624,6 +3700,12 @@ export async function exportBackupOffline(userId: string) {
     dueEntries: localDueEntries.map(d => stripSync(d)),
     extraIncome: localExtraIncome.map(e => stripSync(e)),
     duePlans: localDuePlans.map(p => stripSync(p)),
+    // v2.56.0 PRD — Smart Scanner & Inventory stores (optional for older
+    // backups; fresh installs may have empty ones).
+    productCodes: localProductCodes.map(r => stripSync(r)),
+    adjustments: localAdjustments.map(r => stripSync(r)),
+    auditLogs: localAuditLogs.map(r => stripSync(r)),
+    staffUsers: localStaffUsers.map(r => stripSync(r)),
     billingSettings,
     exportedAt: new Date().toISOString(),
   };
@@ -3643,6 +3725,11 @@ export async function importBackupOffline(userId: string, backupData: {
   extraIncome?: unknown[];
   /** v2.46.0 — payment schedules; optional (older backups lack it). */
   duePlans?: unknown[];
+  /** v2.56.0 — Smart Scanner & Inventory stores; optional (older backups lack them). */
+  productCodes?: unknown[];
+  adjustments?: unknown[];
+  auditLogs?: unknown[];
+  staffUsers?: unknown[];
   billingSettings?: unknown;
 }) {
   const now = Date.now();
@@ -3700,11 +3787,15 @@ export async function importBackupOffline(userId: string, backupData: {
   const dueEntries = asRows(backupData.dueEntries || []);
   const extraIncome = asRows(backupData.extraIncome || []);
   const duePlans = asRows(backupData.duePlans || []);
+  const productCodes = asRows(backupData.productCodes || []);
+  const adjustments = asRows(backupData.adjustments || []);
+  const auditLogs = asRows(backupData.auditLogs || []);
+  const staffUsers = asRows(backupData.staffUsers || []);
   const billingSettings = (backupData.billingSettings && typeof backupData.billingSettings === 'object')
     ? backupData.billingSettings as Record<string, unknown>
     : null;
 
-  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && !billingSettings) {
+  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && !billingSettings) {
     // A settings-only backup (fresh shop, no rows yet) is legitimate — only
     // reject a file that has literally nothing usable.
     throw new Error('Backup file contains no valid data');
@@ -3883,15 +3974,90 @@ export async function importBackupOffline(userId: string, backupData: {
     }) as unknown as OfflineDBSchema['duePlans']['value']
   );
 
+  // v2.56.0 — Smart Scanner & Inventory stores (shape-defended like every
+  // other store: a hand-edited backup must never crash a list read).
+  const codeRows: OfflineDBSchema['productCodes']['value'][] = productCodes
+    .filter((r) => typeof r.productId === 'string' && r.productId && typeof r.code === 'string' && String(r.code).trim())
+    .map((row) => ({
+      ...fixDates(row),
+      userId,
+      productId: row.productId,
+      code: String(row.code).trim().slice(0, 200),
+      kind: row.kind === 'qr' || row.kind === 'internal' ? row.kind : 'barcode',
+      ...(typeof row.format === 'string' && row.format ? { format: row.format } : {}),
+      ...(typeof row.label === 'string' && row.label ? { label: row.label.slice(0, 100) } : {}),
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }) as unknown as OfflineDBSchema['productCodes']['value']);
+  const adjRows: OfflineDBSchema['adjustments']['value'][] = adjustments
+    .filter((r) => typeof r.productId === 'string' && r.productId)
+    .map((row) => coerce({
+      ...fixDates(row),
+      userId,
+      productName: typeof row.productName === 'string' ? row.productName : '',
+      productBoxNumber: typeof row.productBoxNumber === 'string' ? row.productBoxNumber : '',
+      reason: typeof row.reason === 'string' && row.reason.trim() ? row.reason.trim().slice(0, 100) : 'other',
+      note: typeof row.note === 'string' ? row.note : '',
+      status: row.status === 'approved' || row.status === 'rejected' ? row.status : 'pending',
+      requestedBy: typeof row.requestedBy === 'string' ? row.requestedBy : '',
+      approvedBy: typeof row.approvedBy === 'string' ? row.approvedBy : '',
+      txId: typeof row.txId === 'string' && row.txId ? row.txId : undefined,
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { previousQty: 'int', adjustedQty: 'int', difference: 'int' }) as unknown as OfflineDBSchema['adjustments']['value']);
+  const logRows: OfflineDBSchema['auditLogs']['value'][] = auditLogs.map((row) => ({
+    ...fixDates(row),
+    userId,
+    actor: typeof row.actor === 'string' ? row.actor : '',
+    action: typeof row.action === 'string' && row.action ? row.action : 'unknown',
+    entityType: typeof row.entityType === 'string' ? row.entityType : '',
+    entityId: typeof row.entityId === 'string' ? row.entityId : '',
+    ...(typeof row.summary === 'string' && row.summary ? { summary: row.summary.slice(0, 300) } : {}),
+    createdAt: isoStr(row.createdAt) || nowIso,
+    _synced: now,
+    _dirty: Date.now(),
+  }) as unknown as OfflineDBSchema['auditLogs']['value']);
+  const staffUserRows: OfflineDBSchema['staffUsers']['value'][] = staffUsers
+    .filter((r) => typeof r.name === 'string' && r.name.trim() && typeof r.pinHash === 'string' && r.pinHash)
+    .map((row) => {
+      const perms = (row.permissions && typeof row.permissions === 'object' ? row.permissions : {}) as Record<string, unknown>;
+      return {
+        ...fixDates(row),
+        userId,
+        name: String(row.name).trim().slice(0, 100),
+        pinHash: String(row.pinHash),
+        role: row.role === 'admin' ? 'admin' : 'staff',
+        permissions: {
+          scan: perms.scan !== false,
+          manualSearch: perms.manualSearch !== false,
+          stockIn: perms.stockIn !== false,
+          stockOut: perms.stockOut !== false,
+          adjustmentRequest: perms.adjustmentRequest !== false,
+          viewCost: perms.viewCost === true,
+          viewProfit: perms.viewProfit === true,
+          viewReports: perms.viewReports === true,
+        },
+        active: row.active !== false,
+        createdAt: isoStr(row.createdAt) || nowIso,
+        updatedAt: nowIso,
+        _synced: now,
+        _dirty: Date.now(),
+      } as unknown as OfflineDBSchema['staffUsers']['value'];
+    });
+
   // 2. One readwrite transaction across ALL stores: wipe this user's rows,
   //    write the imported ones, swap billingSettings — all or nothing.
   const db = await getOfflineDB();
   const tx = db.transaction(
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'billingSettings'],
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'billingSettings'],
     'readwrite'
   );
 
-  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans'] as const) {
+  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers'] as const) {
     const os = tx.objectStore(store);
     const keys = await os.index('by-userId').getAllKeys(userId);
     for (const key of keys) void os.delete(key);
@@ -3909,6 +4075,10 @@ export async function importBackupOffline(userId: string, backupData: {
   for (const row of dueRows) void tx.objectStore('dueEntries').put(row);
   for (const row of eiRows) void tx.objectStore('extraIncome').put(row);
   for (const row of planRows) void tx.objectStore('duePlans').put(row);
+  for (const row of codeRows) void tx.objectStore('productCodes').put(row);
+  for (const row of adjRows) void tx.objectStore('adjustments').put(row);
+  for (const row of logRows) void tx.objectStore('auditLogs').put(row);
+  for (const row of staffUserRows) void tx.objectStore('staffUsers').put(row);
 
   if (billingSettings) {
     void tx.objectStore('billingSettings').put({
@@ -3951,6 +4121,10 @@ export async function importBackupOffline(userId: string, backupData: {
     addPairs('dueEntries', dueRows);
     addPairs('extraIncome', eiRows);
     addPairs('duePlans', planRows);
+    addPairs('productCodes', codeRows);
+    addPairs('adjustments', adjRows);
+    addPairs('auditLogs', logRows);
+    addPairs('staffUsers', staffUserRows);
     const pdTx = db.transaction('pendingDeletes', 'readwrite');
     const pending = await pdTx.store.getAll();
     for (const p of pending) {
@@ -3973,4 +4147,683 @@ export async function resetDataOffline(userId: string) {
   // user's data on their OTHER devices as soon as it re-arrives).
   notifyLocalWipe(userId);
   return { message: 'All data reset successfully' };
+}
+
+// ============ SMART SCANNER & INVENTORY SERVICES (v2.56.0 PRD) ============
+//
+// Service-layer additions for the Smart Product Scanner & Inventory module.
+// Every write is atomic where it must be (dup-checks and stock math share the
+// tx with the write), every row is stamped _dirty for the D1 sync engine, and
+// every privileged action lands in the append-only auditLogs store.
+
+// ---- shared helpers ----
+
+const MAX_CODE_LEN = 200;
+
+function normalizeCode(raw: string): string {
+  return String(raw ?? '').trim().slice(0, MAX_CODE_LEN);
+}
+
+function isValidCodeKind(kind: string): kind is ProductCodeKind {
+  return kind === 'barcode' || kind === 'qr' || kind === 'internal';
+}
+
+const CODE_FORMATS: readonly string[] = ['EAN13', 'EAN8', 'UPC-A', 'UPC-E', 'CODE128', 'CODE39', 'ITF', 'QR'];
+
+function normalizeCodeFormat(raw: string): ProductCodeFormat | undefined {
+  const s = String(raw ?? '').trim().toUpperCase();
+  return CODE_FORMATS.includes(s) ? (s as ProductCodeFormat) : undefined;
+}
+
+/** Append one privileged-action record. Best-effort: the authoritative state
+ *  always lives in the business row itself; the log must never block it. */
+async function appendAuditLog(input: {
+  userId: string;
+  actor?: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  summary?: string;
+}): Promise<void> {
+  try {
+    const now = new Date().toISOString();
+    const row = {
+      id: generateRecordId(),
+      userId: input.userId,
+      actor: String(input.actor ?? '').trim().slice(0, 100),
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      ...(input.summary ? { summary: String(input.summary).slice(0, 300) } : {}),
+      createdAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    } as OfflineDBSchema['auditLogs']['value'];
+    const db = await getOfflineDB();
+    await db.put('auditLogs', row);
+    notifyLocalDataChanged(input.userId);
+  } catch {
+    // non-fatal — the log is an audit aid, never a gate
+  }
+}
+
+// ---- product barcode / QR map ----
+
+/**
+ * Registers one code ↔ product mapping (PRD §4 "barcode assignment" / §8).
+ * The duplicate check runs INSIDE the write transaction — two concurrent
+ * registrations of the same code can never both pass (same guarantee the
+ * product-name dup guard got in v2.55.0). When the product has no primary
+ * display barcode yet, the first 'barcode' kind code fills Product.barcode.
+ */
+export async function addProductCodeOffline(input: {
+  userId: string;
+  productId: string;
+  code: string;
+  kind: ProductCodeKind | string;
+  format?: string;
+  label?: string;
+}): Promise<{ productCode: ProductCode }> {
+  const code = normalizeCode(input.code);
+  if (!code) throw new Error('Code is required');
+  if (!isValidCodeKind(String(input.kind))) throw new Error('Invalid code kind');
+  const kind = input.kind as ProductCodeKind;
+  const format = normalizeCodeFormat(String(input.format ?? ''));
+  const label = String(input.label ?? '').trim().slice(0, 100) || undefined;
+
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const row = {
+    id: generateRecordId(),
+    userId: input.userId,
+    productId: input.productId,
+    code,
+    kind,
+    ...(format ? { format } : {}),
+    ...(label ? { label } : {}),
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['productCodes']['value'];
+
+  const tx = db.transaction(['productCodes', 'products'], 'readwrite');
+  const product = await tx.objectStore('products').get(input.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Product not found');
+  }
+  // Duplicate registration guard — scoped to THIS account (a shared device's
+  // other account may reuse the same physical code). In-tx: race-proof.
+  const sameCode = await tx.objectStore('productCodes').index('by-code').getAll(code);
+  const dup = sameCode.find((r) => r.userId === input.userId);
+  if (dup) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error(`This code is already registered (product "${String(dup.code || '')}" — id ${dup.productId === input.productId ? 'same product' : 'another product'})`);
+  }
+  tx.objectStore('productCodes').put(row);
+  // First manufacturer barcode becomes the product's primary display code.
+  if (kind === 'barcode' && !String(product.barcode ?? '').trim()) {
+    tx.objectStore('products').put({
+      ...product,
+      barcode: code,
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    } as OfflineDBSchema['products']['value']);
+  }
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    action: 'product.code.add',
+    entityType: 'productCode',
+    entityId: row.id,
+    summary: `${product.name}: ${kind} ${code}`,
+  });
+  return { productCode: stripSync<ProductCode>(row) };
+}
+
+/**
+ * The scanner's lookup: code → product (PRD §4). Multi-code map first, then
+ * the product's own barcode/sku/internalCode fields. Returns null = "Product
+ * Not Found" (the UI decides the Add-New flow). Scanned values are ONLY ever
+ * looked up — never executed/opened (PRD §3.2 QR safety).
+ */
+export async function findProductByCodeOffline(userId: string, rawCode: string): Promise<Product | null> {
+  const code = normalizeCode(rawCode);
+  if (!code) return null;
+  const db = await getOfflineDB();
+  const matches = (await offlineProductCodes.getAllByCode(code)).filter((r) => r.userId === userId);
+  if (matches.length > 0) {
+    const product = await db.get('products', matches[0].productId);
+    if (product && product.userId === userId) return stripSync<Product>(product);
+  }
+  // Fallback: direct field match (rows created before the code map existed).
+  const all = await db.getAllFromIndex('products', 'by-userId', userId);
+  const q = code.toLowerCase();
+  const hit = all.find((p) =>
+    (p.barcode && String(p.barcode).toLowerCase() === q) ||
+    (p.sku && String(p.sku).toLowerCase() === q) ||
+    (p.internalCode && String(p.internalCode).toLowerCase() === q)
+  );
+  return hit ? stripSync<Product>(hit) : null;
+}
+
+export async function listProductCodesOffline(userId: string, productId?: string): Promise<ProductCode[]> {
+  const rows = productId
+    ? await offlineProductCodes.getByProduct(userId, productId)
+    : await offlineProductCodes.getAll(userId);
+  return rows
+    .map((r) => stripSync<ProductCode>(r))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+export async function deleteProductCodeOffline(id: string, userId: string): Promise<{ message: string }> {
+  const db = await getOfflineDB();
+  const row = await db.get('productCodes', id);
+  if (!row || row.userId !== userId) throw new Error('Code not found');
+  await db.delete('productCodes', id);
+  await recordPendingDelete('productCodes', id, userId);
+  notifyLocalDataChanged(userId);
+  void appendAuditLog({
+    userId,
+    action: 'product.code.delete',
+    entityType: 'productCode',
+    entityId: id,
+    summary: String(row.code || ''),
+  });
+  return { message: 'Code removed' };
+}
+
+// ---- stock adjustment requests (staff → admin) ----
+
+/**
+ * Staff submits a stock adjustment REQUEST (PRD §7). NOTHING touches stock
+ * here — the product row is only read to snapshot the current quantity.
+ */
+export async function createStockAdjustmentOffline(input: {
+  userId: string;
+  productId: string;
+  adjustedQty: number;
+  reason: string;
+  note?: string;
+  requestedBy?: string;
+}): Promise<{ adjustment: StockAdjustment }> {
+  const db = await getOfflineDB();
+  const adjustedQty = Math.max(0, Math.floor(Number(input.adjustedQty)) || 0);
+  const reason = String(input.reason ?? '').trim().slice(0, 100);
+  if (!reason) throw new Error('Reason is required');
+
+  const now = new Date().toISOString();
+  const tx = db.transaction(['products', 'adjustments'], 'readwrite');
+  const product = await tx.objectStore('products').get(input.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Product not found');
+  }
+  const previousQty = product.quantity || 0;
+  const difference = adjustedQty - previousQty;
+  if (difference === 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Adjusted quantity equals current stock — nothing to adjust');
+  }
+  const row = {
+    id: generateRecordId(),
+    userId: input.userId,
+    productId: input.productId,
+    productName: product.name,
+    productBoxNumber: product.boxNumber ?? '',
+    previousQty,
+    adjustedQty,
+    difference,
+    reason,
+    ...(input.note ? { note: String(input.note).trim().slice(0, 300) } : {}),
+    status: 'pending' as const,
+    requestedBy: String(input.requestedBy ?? '').trim().slice(0, 100),
+    requestedAt: now,
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['adjustments']['value'];
+  tx.objectStore('adjustments').put(row);
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: row.requestedBy,
+    action: 'adjustment.request',
+    entityType: 'adjustment',
+    entityId: row.id,
+    summary: `${product.name}: ${previousQty} → ${adjustedQty} (${reason})`,
+  });
+  return { adjustment: stripSync<StockAdjustment>(row) };
+}
+
+/**
+ * Admin approves/rejects an adjustment (PRD §7/§14). Approval NEVER writes
+ * stock blind — the product is re-read INSIDE the tx (stock may have moved
+ * since the request) and the delta is mirrored as a `correction:true`
+ * transaction in the SAME atomic tx, exactly like the product-screen
+ * quantity-edit path. Stock can never go negative (target ≥ 0 clamped).
+ */
+export async function decideStockAdjustmentOffline(input: {
+  userId: string;
+  adjustmentId: string;
+  approve: boolean;
+  decidedBy?: string;
+}): Promise<{ adjustment: StockAdjustment }> {
+  const db = await getOfflineDB();
+  const tx = db.transaction(['products', 'transactions', 'adjustments'], 'readwrite');
+  const adj = await tx.objectStore('adjustments').get(input.adjustmentId);
+  if (!adj || adj.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Adjustment not found');
+  }
+  if (adj.status !== 'pending') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Adjustment was already decided');
+  }
+  const product = await tx.objectStore('products').get(adj.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Product no longer exists — cannot apply this adjustment');
+  }
+
+  const now = new Date().toISOString();
+  const decidedBy = String(input.decidedBy ?? '').trim().slice(0, 100);
+  const previousQty = product.quantity || 0;
+  let correctionRow: OfflineDBSchema['transactions']['value'] | null = null;
+
+  if (input.approve) {
+    // Re-verify against CURRENT stock, not the request-time snapshot.
+    const target = Math.max(0, Math.floor(Number(adj.adjustedQty)) || 0);
+    const delta = target - previousQty;
+    if (delta !== 0) {
+      const effectivePurchasePrice = product.purchasePrice || 0;
+      correctionRow = {
+        id: generateRecordId(),
+        productId: product.id,
+        type: delta > 0 ? 'STOCK_IN' : 'STOCK_OUT',
+        quantity: Math.abs(delta),
+        unitPrice: delta > 0 ? effectivePurchasePrice : 0,
+        totalAmount: delta > 0 ? effectivePurchasePrice * delta : 0,
+        date: localDateStr(new Date(now)),
+        userId: input.userId,
+        createdAt: now,
+        // correction:true ⇒ excluded from every revenue/profit surface
+        // (isRevenueSale) — an approval is bookkeeping, not a sale.
+        correction: true,
+        reason: 'correction',
+        note: `Adjustment ${adj.id.slice(0, 8)} (${adj.reason})`,
+        previousStock: previousQty,
+        newStock: previousQty + delta,
+        createdBy: decidedBy,
+        product: {
+          id: product.id,
+          name: product.name,
+          purchasePrice: effectivePurchasePrice,
+          sellingPrice: product.sellingPrice || 0,
+        },
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      };
+      tx.objectStore('transactions').put(correctionRow);
+      tx.objectStore('products').put({
+        ...product,
+        quantity: previousQty + delta,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['products']['value']);
+    }
+  }
+
+  const decided = {
+    ...adj,
+    status: (input.approve ? 'approved' : 'rejected') as 'approved' | 'rejected',
+    approvedBy: decidedBy,
+    decidedAt: now,
+    ...(correctionRow ? { txId: correctionRow.id } : {}),
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['adjustments']['value'];
+  tx.objectStore('adjustments').put(decided);
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: decidedBy,
+    action: input.approve ? 'adjustment.approve' : 'adjustment.reject',
+    entityType: 'adjustment',
+    entityId: adj.id,
+    summary: `${adj.productName}: ${adj.previousQty} → ${adj.adjustedQty}${correctionRow ? '' : ' (stock already at target)'}`,
+  });
+  return { adjustment: stripSync<StockAdjustment>(decided) };
+}
+
+// ---- transaction reversal (admin, PRD §10) ----
+
+/**
+ * Reverses a completed stock transaction by minting the OPPOSITE movement as
+ * a `correction:true` row linked via `reversedTxId`. The original row is
+ * NEVER modified or deleted (immutable history — PRD §10 "never permanently
+ * delete completed stock transactions"). Double-reversal is refused in-tx.
+ * Reversing a STOCK_IN that was already sold out is refused (nothing left to
+ * take back) — same "cannot go negative" rule the sell path enforces.
+ */
+export async function reverseTransactionOffline(input: {
+  userId: string;
+  transactionId: string;
+  actor?: string;
+}): Promise<{ transaction: Transaction }> {
+  const db = await getOfflineDB();
+  const tx = db.transaction(['products', 'transactions'], 'readwrite');
+  const original = await tx.objectStore('transactions').get(input.transactionId);
+  if (!original || original.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Transaction not found');
+  }
+  // Already reversed? One compensating row per original — scan in-tx.
+  const userTxns = await tx.objectStore('transactions').index('by-userId').getAll(input.userId);
+  if (userTxns.some((t) => t.reversedTxId === input.transactionId)) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Transaction was already reversed');
+  }
+  const product = await tx.objectStore('products').get(original.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Product no longer exists — cannot reverse');
+  }
+  const qty = Math.max(0, Math.floor(Number(original.quantity)) || 0);
+  if (qty <= 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Nothing to reverse');
+  }
+  const originalIsOut = original.type === 'STOCK_OUT' || original.type === 'SELL';
+  const delta = originalIsOut ? qty : -qty; // undo the movement
+  const currentQty = product.quantity || 0;
+  if (delta < 0 && currentQty + delta < 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error(`Cannot reverse — only ${currentQty} unit(s) left in stock`);
+  }
+
+  const now = new Date().toISOString();
+  const actor = String(input.actor ?? '').trim().slice(0, 100);
+  const row = {
+    id: generateRecordId(),
+    productId: original.productId,
+    type: delta > 0 ? 'STOCK_IN' : 'STOCK_OUT',
+    quantity: qty,
+    unitPrice: 0,
+    totalAmount: 0,
+    date: localDateStr(new Date(now)),
+    userId: input.userId,
+    createdAt: now,
+    // correction:true ⇒ no revenue/profit impact; the reversal only restores
+    // (or takes back) the physical stock movement.
+    correction: true,
+    reason: 'correction',
+    note: `Reversal of ${original.type} ×${qty}`,
+    reversedTxId: original.id,
+    previousStock: currentQty,
+    newStock: currentQty + delta,
+    createdBy: actor,
+    product: {
+      id: product.id,
+      name: product.name,
+      purchasePrice: product.purchasePrice || 0,
+      sellingPrice: product.sellingPrice || 0,
+    },
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['transactions']['value'];
+  tx.objectStore('transactions').put(row);
+  tx.objectStore('products').put({
+    ...product,
+    quantity: currentQty + delta,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['products']['value']);
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor,
+    action: 'stock.reverse',
+    entityType: 'transaction',
+    entityId: row.id,
+    summary: `Reversed ${original.type} ×${qty} (${String(original.product?.name || '')})`,
+  });
+  return { transaction: stripSync<Transaction>(row) };
+}
+
+// ---- audit log read API (paginated, PRD §21) ----
+
+export async function listAuditLogsOffline(userId: string, options?: { limit?: number }): Promise<AuditLog[]> {
+  const limit = Math.max(1, Math.min(500, Math.floor(Number(options?.limit ?? 200)) || 200));
+  const rows = await offlineAuditLogs.getAll(userId);
+  return rows
+    .map((r) => stripSync<AuditLog>(r))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, limit);
+}
+
+// ---- staff users (app-side RBAC, PRD §14) ----
+
+/** Staff-role defaults: operational permissions ON, money visibility OFF. */
+const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
+  scan: true,
+  manualSearch: true,
+  stockIn: true,
+  stockOut: true,
+  adjustmentRequest: true,
+  viewCost: false,
+  viewProfit: false,
+  viewReports: false,
+};
+
+const ADMIN_PERMISSIONS: StaffPermissions = {
+  scan: true,
+  manualSearch: true,
+  stockIn: true,
+  stockOut: true,
+  adjustmentRequest: true,
+  viewCost: true,
+  viewProfit: true,
+  viewReports: true,
+};
+
+/** Salted SHA-256 — the PIN is never stored or synced in recoverable form. */
+async function hashStaffPin(userId: string, name: string, pin: string): Promise<string> {
+  const data = new TextEncoder().encode(`ps-staff-v1:${userId}:${name.toLowerCase()}:${pin}`);
+  const digest = await crypto.subtle.digest('SHA-256', data.buffer as ArrayBuffer);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function normalizePermissions(role: StaffRole, overrides?: Partial<StaffPermissions>): StaffPermissions {
+  const base = role === 'admin' ? ADMIN_PERMISSIONS : DEFAULT_STAFF_PERMISSIONS;
+  return {
+    scan: overrides?.scan ?? base.scan,
+    manualSearch: overrides?.manualSearch ?? base.manualSearch,
+    stockIn: overrides?.stockIn ?? base.stockIn,
+    stockOut: overrides?.stockOut ?? base.stockOut,
+    adjustmentRequest: overrides?.adjustmentRequest ?? base.adjustmentRequest,
+    viewCost: overrides?.viewCost ?? base.viewCost,
+    viewProfit: overrides?.viewProfit ?? base.viewProfit,
+    viewReports: overrides?.viewReports ?? base.viewReports,
+  };
+}
+
+export async function createStaffUserOffline(input: {
+  userId: string;
+  name: string;
+  pin: string;
+  role?: StaffRole | string;
+  permissions?: Partial<StaffPermissions>;
+}): Promise<{ staffUser: StaffUser }> {
+  const name = String(input.name ?? '').trim().slice(0, 100);
+  const pin = String(input.pin ?? '').trim();
+  if (!name) throw new Error('Staff name is required');
+  if (!/^\d{4,8}$/.test(pin)) throw new Error('PIN must be 4-8 digits');
+  const role: StaffRole = input.role === 'admin' ? 'admin' : 'staff';
+
+  const db = await getOfflineDB();
+  const tx = db.transaction('staffUsers', 'readwrite');
+  const existing = (await tx.objectStore('staffUsers').index('by-userId').getAll(input.userId))
+    .find((r) => String(r.name ?? '').trim().toLowerCase() === name.toLowerCase());
+  if (existing) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('A staff member with this name already exists');
+  }
+  const now = new Date().toISOString();
+  const row = {
+    id: generateRecordId(),
+    userId: input.userId,
+    name,
+    pinHash: await hashStaffPin(input.userId, name, pin),
+    role,
+    permissions: normalizePermissions(role, input.permissions),
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['staffUsers']['value'];
+  tx.objectStore('staffUsers').put(row);
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: 'owner',
+    action: 'staff.create',
+    entityType: 'staffUser',
+    entityId: row.id,
+    summary: `${name} (${role})`,
+  });
+  const { pinHash: _ph, ...safe } = stripSync<StaffUser>(row) as StaffUser & { pinHash?: string };
+  return { staffUser: safe as StaffUser };
+}
+
+export async function updateStaffUserOffline(input: {
+  userId: string;
+  staffId: string;
+  name?: string;
+  pin?: string;
+  role?: StaffRole | string;
+  permissions?: Partial<StaffPermissions>;
+  active?: boolean;
+}): Promise<{ staffUser: StaffUser }> {
+  const db = await getOfflineDB();
+  const tx = db.transaction('staffUsers', 'readwrite');
+  const row = await tx.objectStore('staffUsers').get(input.staffId);
+  if (!row || row.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Staff member not found');
+  }
+  const now = new Date().toISOString();
+  const nextName = input.name !== undefined ? String(input.name).trim().slice(0, 100) || row.name : row.name;
+  if (nextName.toLowerCase() !== String(row.name).toLowerCase()) {
+    const existing = (await tx.objectStore('staffUsers').index('by-userId').getAll(input.userId))
+      .find((r) => r.id !== input.staffId && String(r.name ?? '').trim().toLowerCase() === nextName.toLowerCase());
+    if (existing) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('A staff member with this name already exists');
+    }
+  }
+  const role: StaffRole = input.role === 'admin' ? 'admin' : input.role === 'staff' ? 'staff' : (row.role as StaffRole);
+  const pinHash = input.pin !== undefined
+    ? await hashStaffPin(input.userId, nextName, String(input.pin).trim())
+    : row.pinHash;
+  const updated = {
+    ...row,
+    name: nextName,
+    pinHash,
+    role,
+    permissions: normalizePermissions(role, { ...row.permissions, ...(input.permissions ?? {}) }),
+    active: input.active !== undefined ? !!input.active : row.active,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['staffUsers']['value'];
+  tx.objectStore('staffUsers').put(updated);
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: 'owner',
+    action: 'staff.update',
+    entityType: 'staffUser',
+    entityId: row.id,
+    summary: `${nextName}${input.pin !== undefined ? ' (PIN reset)' : ''}${input.active !== undefined ? (updated.active ? ' — activated' : ' — deactivated') : ''}`,
+  });
+  const { pinHash: _ph2, ...safe } = stripSync<StaffUser>(updated) as StaffUser & { pinHash?: string };
+  return { staffUser: safe as StaffUser };
+}
+
+export async function deleteStaffUserOffline(staffId: string, userId: string): Promise<{ message: string }> {
+  const db = await getOfflineDB();
+  const row = await db.get('staffUsers', staffId);
+  if (!row || row.userId !== userId) throw new Error('Staff member not found');
+  await db.delete('staffUsers', staffId);
+  await recordPendingDelete('staffUsers', staffId, userId);
+  notifyLocalDataChanged(userId);
+  void appendAuditLog({
+    userId,
+    actor: 'owner',
+    action: 'staff.update',
+    entityType: 'staffUser',
+    entityId: staffId,
+    summary: `Removed staff "${String(row.name || '')}"`,
+  });
+  return { message: 'Staff member removed' };
+}
+
+/** List staff WITHOUT their PIN hashes — safe shape for any UI. */
+export async function listStaffUsersOffline(userId: string): Promise<StaffUser[]> {
+  const rows = await offlineStaffUsers.getAll(userId);
+  return rows
+    .map((r) => {
+      const { pinHash: _ph, ...safe } = stripSync<StaffUser>(r) as StaffUser & { pinHash?: string };
+      return safe as StaffUser;
+    })
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+
+/** Staff sign-in: name + PIN → the staff profile (role/permissions), or null. */
+export async function verifyStaffPinOffline(userId: string, name: string, pin: string): Promise<StaffUser | null> {
+  const wanted = String(name ?? '').trim().toLowerCase();
+  const barePin = String(pin ?? '').trim();
+  if (!wanted || !barePin) return null;
+  const rows = await offlineStaffUsers.getAll(userId);
+  const match = rows.find((r) => r.active && String(r.name ?? '').trim().toLowerCase() === wanted);
+  if (!match) return null;
+  const hash = await hashStaffPin(userId, String(match.name), barePin);
+  if (hash !== match.pinHash) return null;
+  const { pinHash: _ph, ...safe } = stripSync<StaffUser>(match) as StaffUser & { pinHash?: string };
+  return safe as StaffUser;
 }

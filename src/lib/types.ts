@@ -67,6 +67,22 @@ export interface Product {
   purchasePrice: number;
   sellingPrice: number;
   lowStockThreshold: number;
+  /** v2.56.0 PRD scanner/inventory — additive optional catalog fields.
+   *  Legacy rows lack them → decode untouched. Multi-code mapping (a product
+   *  can carry a manufacturer barcode AND an internal QR) lives in the
+   *  `productCodes` store; `barcode` here is the primary display code. */
+  sku?: string;
+  barcode?: string;
+  brand?: string;
+  modelNumber?: string;
+  /** Unit of measure label (pcs, box, kg…) — new products default 'pcs'. */
+  unit?: string;
+  imageUrl?: string;
+  /** 'active' (sellable) vs 'archived' (hidden from pickers, history intact).
+   *  Missing on legacy rows = active. Deletion stays a hard delete. */
+  status?: 'active' | 'archived';
+  /** Internal QR identifier payload (generated label). */
+  internalCode?: string;
   userId: string;
   createdAt: string;
   updatedAt: string;
@@ -94,6 +110,24 @@ export interface Transaction {
    *  (full gross amount counted as collected cash) and re-entered every
    *  revenue/profit surface. Additive optional — old rows decode untouched. */
   billDeleted?: boolean;
+  /** v2.56.0 PRD inventory — WHY the stock moved. For STOCK_OUT rows:
+   *  'sale' (default when absent) | 'damaged' | 'lost' | 'internal-use' |
+   *  'return-to-supplier' | 'other'. A non-sale reason marks the row as
+   *  bookkeeping (isRevenueSale → excluded from revenue/profit) — approved
+   *  by the owner (Q1). Absent on legacy rows ⇒ old revenue semantics. */
+  reason?: string;
+  /** Reference / supplier invoice / voucher number (PRD §5/§6/§10). */
+  referenceNo?: string;
+  note?: string;
+  /** Stock level before / after this movement — audit trail (PRD §10).
+   *  Absent on legacy rows. */
+  previousStock?: number;
+  newStock?: number;
+  /** Admin reversal link — THIS row undoes the transaction with this id
+   *  (PRD §10 Reversal). The original row is never modified or deleted. */
+  reversedTxId?: string;
+  /** Display name of the acting user (staff RBAC, PRD §14). */
+  createdBy?: string;
 }
 
 export interface User {
@@ -409,3 +443,127 @@ export interface BillingSettings {
   thermalWidthMm?: number;
   updatedAt: string;
 }
+
+// ============ SMART SCANNER & INVENTORY (v2.56.0 PRD) ============
+
+export type ProductCodeKind = 'barcode' | 'qr' | 'internal';
+
+export type ProductCodeFormat =
+  | 'EAN13'
+  | 'EAN8'
+  | 'UPC-A'
+  | 'UPC-E'
+  | 'CODE128'
+  | 'CODE39'
+  | 'ITF'
+  | 'QR';
+
+/**
+ * One scanned/printed code ↔ product mapping. A product may carry SEVERAL
+ * codes (manufacturer EAN + internal QR + …) — the scanned value is looked
+ * up here first, then falls back to Product.barcode/sku/internalCode.
+ * Duplicate `code` per account is refused at the service layer (PRD §4
+ * "prevent duplicate barcode registration"). Syncs as D1 store `productCodes`.
+ * (Type ALIAS, not an interface — stripSync's Record<string, unknown>
+ * parameter relies on the implicit index signature only aliases get.)
+ */
+export type ProductCode = {
+  id: string;
+  userId: string;
+  productId: string;
+  /** Normalized scanned value (trimmed; ≤200 chars). */
+  code: string;
+  kind: ProductCodeKind;
+  format?: ProductCodeFormat;
+  label?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StockAdjustmentStatus = 'pending' | 'approved' | 'rejected';
+
+/**
+ * Stock adjustment REQUEST (staff) → admin approves/rejects (PRD §7).
+ * Approval NEVER overwrites stock directly — it mirrors the delta as a
+ * `correction:true` transaction inside one atomic tx, exactly like the
+ * product-screen quantity edit path. Stock is re-checked against CURRENT
+ * quantity at decision time (stock may have moved since the request).
+ * Syncs as D1 store `adjustments`.
+ */
+export type StockAdjustment = {
+  id: string;
+  userId: string;
+  productId: string;
+  /** Display snapshot — the product may be renamed/deleted later. */
+  productName: string;
+  productBoxNumber?: string;
+  previousQty: number;
+  adjustedQty: number;
+  /** adjustedQty - previousQty (± when requested). */
+  difference: number;
+  reason: string;
+  note?: string;
+  status: StockAdjustmentStatus;
+  requestedBy: string;
+  requestedAt: string;
+  approvedBy?: string;
+  decidedAt?: string;
+  /** The correction transaction minted on approval. */
+  txId?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/**
+ * Append-only privileged-action log (PRD §15.5). NOT a copy of stock
+ * movements (those live permanently in `transactions`) — it records WHO did
+ * WHAT to the inventory configuration: adjustments, reversals, code
+ * registrations, staff account changes. Syncs as D1 store `auditLogs`.
+ */
+export type AuditLog = {
+  id: string;
+  userId: string;
+  actor: string;
+  action: string; // 'adjustment.request' | 'adjustment.approve' | 'adjustment.reject' | 'stock.reverse' | 'product.code.add' | 'product.code.delete' | 'staff.create' | 'staff.update'
+  entityType: string; // 'adjustment' | 'transaction' | 'productCode' | 'staffUser'
+  entityId: string;
+  summary?: string;
+  createdAt: string;
+};
+
+export type StaffRole = 'admin' | 'staff';
+
+/** App-side permission flags (PRD §14). Enforced at the service/UI layer —
+ *  the offline-first architecture has no server session to check against
+ *  (documented deviation, Phase-1 audit §D5). */
+export type StaffPermissions = {
+  scan: boolean;
+  manualSearch: boolean;
+  stockIn: boolean;
+  stockOut: boolean;
+  adjustmentRequest: boolean;
+  /** Purchase cost / profit / reports visibility — hidden for staff by default. */
+  viewCost: boolean;
+  viewProfit: boolean;
+  viewReports: boolean;
+};
+
+/**
+ * An app-side staff identity (the owner device account `local-owner` stays
+ * the implicit admin). PIN is stored ONLY as a salted SHA-256 hash — the
+ * synced row is AES-256-GCM encrypted in transit, but the hash keeps the
+ * PIN unrecoverable even from a decrypted blob. Syncs as D1 store `staffUsers`.
+ */
+export type StaffUser = {
+  id: string;
+  userId: string;
+  name: string;
+  pinHash: string;
+  role: StaffRole;
+  permissions: StaffPermissions;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StockOutReason = 'sale' | 'damaged' | 'lost' | 'internal-use' | 'return-to-supplier' | 'other';
