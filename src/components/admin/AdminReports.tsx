@@ -34,6 +34,9 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Boxes,
+  ArrowDownToLine,
+  ArrowUpFromLine,
 } from 'lucide-react';
 import {
   ComposedChart,
@@ -53,6 +56,7 @@ import {
   getStaffPaymentsOffline,
   localDateStr,
   isRevenueSale,
+  buildInventoryReport,
 } from '@/lib/offline-service';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore } from '@/store/adminStore';
@@ -81,10 +85,13 @@ import type { Transaction, Product, Category, Expense, StaffPayment } from '@/li
 
 type Period = 'today' | 'week' | 'month' | 'custom';
 
-type ReportTab = 'sales' | 'category' | 'catqty' | 'catprofit' | 'lowstock' | 'purchases' | 'expense' | 'staff';
+type ReportTab = 'sales' | 'inventory' | 'category' | 'catqty' | 'catprofit' | 'lowstock' | 'purchases' | 'expense' | 'staff';
+
+type InvGran = 'daily' | 'weekly' | 'monthly';
 
 const TABS: { key: ReportTab; icon: React.ComponentType<{ size?: number | string }>; labelKey: string }[] = [
   { key: 'sales', icon: TrendingUp, labelKey: 'rep.tab.sales' },
+  { key: 'inventory', icon: Boxes, labelKey: 'rep.tab.inventory' },
   { key: 'category', icon: Layers, labelKey: 'rep.tab.category' },
   { key: 'catqty', icon: Hash, labelKey: 'rep.tab.catqty' },
   { key: 'catprofit', icon: PiggyBank, labelKey: 'rep.tab.catprofit' },
@@ -94,8 +101,9 @@ const TABS: { key: ReportTab; icon: React.ComponentType<{ size?: number | string
   { key: 'staff', icon: UserCog, labelKey: 'rep.tab.staff' },
 ];
 
-/** Tabs that ignore the period selector (they show current/recent state). */
-const PERIODLESS: ReportTab[] = ['lowstock', 'purchases', 'catqty'];
+/** Tabs that ignore the period selector (they show current/recent state).
+ *  'inventory' renders its OWN period+grouping selector (PRD Phase 9). */
+const PERIODLESS: ReportTab[] = ['inventory', 'lowstock', 'purchases', 'catqty'];
 
 function rangeFor(period: Period, customFrom: string, customTo: string): { from: string; to: string } {
   const today = localDateStr();
@@ -133,6 +141,12 @@ export default function AdminReports() {
   const [period, setPeriod] = useState<Period>('week');
   const [customFrom, setCustomFrom] = useState(localDateStr(new Date(Date.now() - 29 * 86400000)));
   const [customTo, setCustomTo] = useState(localDateStr());
+  // v2.62.0 PRD Phase 9 — inventory report selector (own period + grouping,
+  // separate from the shared tab selector so the two never fight).
+  const [invPeriod, setInvPeriod] = useState<Period>('week');
+  const [invGran, setInvGran] = useState<InvGran>('daily');
+  const [invFrom, setInvFrom] = useState(localDateStr(new Date(Date.now() - 6 * 86400000)));
+  const [invTo, setInvTo] = useState(localDateStr());
   const [txns, setTxns] = useState<Transaction[]>([]);
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -145,6 +159,21 @@ export default function AdminReports() {
   const [catPdfBusy, setCatPdfBusy] = useState<string | null>(null); // per-category PDF download in progress
 
   const range = rangeFor(period, customFrom, customTo);
+  // v2.62.0 PRD Phase 9 — inventory range + movement report (pure builder
+  // over the ALREADY-LOADED allTxns: no extra IndexedDB pass).
+  const invRange = rangeFor(invPeriod, invFrom, invTo);
+  const invReport = useMemo(
+    () =>
+      buildInventoryReport(
+        allTxns.filter((x) => {
+          const d = String(x.date || '').slice(0, 10);
+          return d >= invRange.from && d <= invRange.to;
+        }),
+        products,
+        { granularity: invGran, from: invRange.from, to: invRange.to },
+      ),
+    [allTxns, products, invGran, invRange.from, invRange.to],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -413,6 +442,49 @@ export default function AdminReports() {
     adminToast(t('sync.csvDone'));
   };
 
+  /** v2.62.0 PRD Phase 9 — inventory movement CSV (daily/weekly/monthly buckets). */
+  const invRowLabel = (r: { key: string; from: string; to: string }) =>
+    invGran === 'monthly' ? r.key : invGran === 'weekly' ? `${fmtDate(r.from)} → ${fmtDate(r.to)}` : fmtDate(r.key);
+
+  const downloadInventoryCsv = () => {
+    downloadCsvFile(`ps-inventory-${invGran}-${localDateStr()}.csv`, [
+      [
+        t('rep.period'),
+        t('rep.invInQty'),
+        t('rep.invSoldQty'),
+        t('rep.invOtherOut'),
+        t('rep.invNet'),
+        t('rep.txns'),
+        t('rep.revenue'),
+        t('rep.totalCost'),
+        t('rep.totalProfit'),
+      ],
+      ...invReport.rows.map((r) => [
+        invRowLabel(r),
+        r.inQty,
+        r.saleQty,
+        r.nonSaleQty,
+        r.netQty,
+        r.txCount,
+        r.revenue,
+        r.cost,
+        r.profit,
+      ]),
+      [
+        t('bills.grandTotal'),
+        invReport.totals.inQty,
+        invReport.totals.saleQty,
+        invReport.totals.nonSaleQty,
+        invReport.totals.netQty,
+        invReport.totals.txCount,
+        invReport.totals.revenue,
+        invReport.totals.cost,
+        invReport.totals.profit,
+      ],
+    ]);
+    adminToast(t('sync.csvDone'));
+  };
+
   // ── per-tab print / PDF builders ───────────────────────────────
   /** Print the current tab through the browser print dialog (mode='print')
    *  or download it as a real .pdf FILE (mode='pdf' — no dialog needed). */
@@ -434,6 +506,57 @@ export default function AdminReports() {
           }
         });
     };
+    if (tab === 'inventory') {
+      emit({
+        title: tabLabel,
+        periodLabel: `${t('rep.period')}: ${fmtDate(invRange.from)} → ${fmtDate(invRange.to)} · ${t(`rep.gran.${invGran}`)}`,
+        lang,
+        chips: [
+          { k: t('rep.invTotalIn'), v: String(invReport.totals.inQty) },
+          { k: t('rep.invTotalOut'), v: String(invReport.totals.outQty) },
+          { k: t('rep.invTotalSold'), v: String(invReport.totals.saleQty) },
+          { k: t('rep.invNet'), v: String(invReport.totals.netQty) },
+        ],
+        tables: [
+          {
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('rep.period') },
+              { label: t('rep.invInQty'), right: true },
+              { label: t('rep.invSoldQty'), right: true },
+              { label: t('rep.invOtherOut'), right: true },
+              { label: t('rep.invNet'), right: true },
+              { label: t('rep.txns'), right: true },
+              { label: t('rep.revenue'), right: true },
+              { label: t('rep.totalProfit'), right: true },
+            ],
+            rows: invReport.rows.map((r, i) => [
+              String(i + 1),
+              escHtml(invRowLabel(r)),
+              String(r.inQty),
+              String(r.saleQty),
+              String(r.nonSaleQty),
+              String(r.netQty),
+              String(r.txCount),
+              fmtMoney(r.revenue),
+              fmtMoney(r.profit),
+            ]),
+            totalRow: [
+              t('bills.grandTotal'),
+              '',
+              String(invReport.totals.inQty),
+              String(invReport.totals.saleQty),
+              String(invReport.totals.nonSaleQty),
+              String(invReport.totals.netQty),
+              String(invReport.totals.txCount),
+              fmtMoney(invReport.totals.revenue),
+              fmtMoney(invReport.totals.profit),
+            ],
+          },
+        ],
+      });
+      return;
+    }
     if (tab === 'category') {
       const totalBuy = catAgg.reduce((s, r) => s + r.buyValue, 0);
       const totalSale = catAgg.reduce((s, r) => s + r.saleValue, 0);
@@ -980,6 +1103,165 @@ export default function AdminReports() {
               )}
             </AdminCard>
           </div>
+        </>
+      )}
+
+      {/* ── INVENTORY MOVEMENT REPORT (PRD Phase 9, v2.62.0) ── */}
+      {tab === 'inventory' && (
+        <>
+          <AdminCard className="mb-4">
+            <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+              <div className="grow">
+                <Field label={t('rep.invPeriod')}>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {(['today', 'week', 'month', 'custom'] as Period[]).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setInvPeriod(p)}
+                        className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                          invPeriod === p
+                            ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                            : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
+                        }`}
+                      >
+                        {t(p === 'today' ? 'rep.today' : p === 'week' ? 'rep.week' : p === 'month' ? 'rep.month' : 'rep.custom')}
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+              </div>
+              <div className="grow">
+                <Field label={t('rep.granularity')}>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {(['daily', 'weekly', 'monthly'] as InvGran[]).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setInvGran(g)}
+                        className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                          invGran === g
+                            ? 'bg-[var(--psa-soft-orange)] border-[#258BFF] text-[#1769FF]'
+                            : 'bg-[var(--psa-card)] border-[var(--psa-field-border)] text-[var(--psa-muted)] hover:border-[#258BFF]/50'
+                        }`}
+                      >
+                        {t(`rep.gran.${g}`)}
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+              </div>
+              {invPeriod === 'custom' && (
+                <>
+                  <Field label={t('rep.from')}>
+                    <TextInput type="date" value={invFrom} onChange={(e) => setInvFrom(e.target.value)} />
+                  </Field>
+                  <Field label={t('rep.to')}>
+                    <TextInput type="date" value={invTo} onChange={(e) => setInvTo(e.target.value)} />
+                  </Field>
+                </>
+              )}
+            </div>
+            <p className="text-xs text-[var(--psa-faint)] mt-2">
+              {invRange.from} → {invRange.to} · {t(`rep.gran.${invGran}`)}
+            </p>
+          </AdminCard>
+
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+            <StatCard icon={<ArrowDownToLine size={18} />} label={t('rep.invTotalIn')} value={String(invReport.totals.inQty)} tone="green" />
+            <StatCard icon={<ArrowUpFromLine size={18} />} label={t('rep.invTotalOut')} value={String(invReport.totals.outQty)} tone="red" />
+            <StatCard icon={<ShoppingCart size={18} />} label={t('rep.invTotalSold')} value={String(invReport.totals.saleQty)} tone="blue" />
+            <StatCard
+              icon={<BarChart3 size={18} />}
+              label={t('rep.invNet')}
+              value={`${invReport.totals.netQty >= 0 ? '+' : ''}${invReport.totals.netQty}`}
+              tone={invReport.totals.netQty >= 0 ? 'green' : 'red'}
+            />
+          </div>
+
+          <AdminCard
+            title={
+              <span>
+                {t('rep.tab.inventory')}
+                <span className="block text-[11px] font-normal text-[var(--psa-muted)] mt-0.5">{t('rep.invSub')}</span>
+              </span>
+            }
+            bodyClass="!p-0"
+            action={
+              invReport.rows.length > 0 ? (
+                <Btn variant="outline" size="sm" onClick={downloadInventoryCsv} title={t('rep.downloadCsv')}>
+                  <Download size={14} />
+                  <span className="hidden sm:inline">{t('rep.downloadCsv')}</span>
+                </Btn>
+              ) : undefined
+            }
+          >
+            {invReport.rows.length === 0 ? (
+              <div className="p-6">
+                <EmptyState icon={<Boxes size={22} />} title={t('rep.noData')} />
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[62vh] overflow-y-auto">
+                <table className="w-full min-w-[780px]">
+                  <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                    <tr>
+                      <Th>#</Th>
+                      <Th>{t('rep.period')}</Th>
+                      <Th className="text-right">{t('rep.invInQty')}</Th>
+                      <Th className="text-right">{t('rep.invSoldQty')}</Th>
+                      <Th className="text-right">{t('rep.invOtherOut')}</Th>
+                      <Th className="text-right">{t('rep.invNet')}</Th>
+                      <Th className="text-right">{t('rep.txns')}</Th>
+                      <Th className="text-right">{t('rep.revenue')}</Th>
+                      <Th className="text-right">{t('rep.totalProfit')}</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invReport.rows.map((r, i) => {
+                      const label =
+                        invGran === 'monthly'
+                          ? r.key
+                          : invGran === 'weekly'
+                            ? `${fmtDate(r.from)} → ${fmtDate(r.to)}`
+                            : fmtDate(r.key);
+                      return (
+                        <tr key={r.key} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)] whitespace-nowrap">{label}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#10B981]">{r.inQty}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#1769FF]">{r.saleQty}</Td>
+                          <Td className={`text-right tabular-nums ${r.nonSaleQty > 0 ? 'text-[#B45309]' : 'text-[var(--psa-faint)]'}`}>{r.nonSaleQty}</Td>
+                          <Td className={`text-right tabular-nums font-bold ${r.netQty >= 0 ? 'text-[#10B981]' : 'text-[#F04458]'}`}>
+                            {r.netQty >= 0 ? '+' : ''}
+                            {r.netQty}
+                          </Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{r.txCount}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(r.revenue)}</Td>
+                          <Td className={`text-right tabular-nums font-semibold ${r.profit >= 0 ? 'text-[#10B981]' : 'text-[#F04458]'}`}>{fmtMoney(r.profit)}</Td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="bg-[var(--psa-hover)] font-semibold">
+                      <Td />
+                      <Td className="font-bold text-[var(--psa-sub)]">{t('bills.grandTotal')}</Td>
+                      <Td className="text-right tabular-nums font-bold text-[#10B981]">{invReport.totals.inQty}</Td>
+                      <Td className="text-right tabular-nums font-bold text-[#1769FF]">{invReport.totals.saleQty}</Td>
+                      <Td className="text-right tabular-nums font-bold text-[#B45309]">{invReport.totals.nonSaleQty}</Td>
+                      <Td className={`text-right tabular-nums font-bold ${invReport.totals.netQty >= 0 ? 'text-[#10B981]' : 'text-[#F04458]'}`}>
+                        {invReport.totals.netQty >= 0 ? '+' : ''}
+                        {invReport.totals.netQty}
+                      </Td>
+                      <Td className="text-right tabular-nums font-bold">{invReport.totals.txCount}</Td>
+                      <Td className="text-right tabular-nums font-bold">{fmtMoney(invReport.totals.revenue)}</Td>
+                      <Td className={`text-right tabular-nums font-bold ${invReport.totals.profit >= 0 ? 'text-[#10B981]' : 'text-[#F04458]'}`}>
+                        {fmtMoney(invReport.totals.profit)}
+                      </Td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AdminCard>
         </>
       )}
 

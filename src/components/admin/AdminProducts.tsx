@@ -206,6 +206,9 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
   const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('');
+  // v2.62.0 PRD Phase 9 — low-stock filters: brand + stock status (all/ok/low/out)
+  const [brandFilter, setBrandFilter] = useState('');
+  const [stockFilter, setStockFilter] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -246,6 +249,17 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
 
   const catNameMap = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
 
+  // v2.62.0 PRD Phase 9 — every distinct non-empty brand in the catalogue
+  // (the brand field ships on products since v2.56.0; this is the first UI
+  // that reads it).
+  const brandList = useMemo(
+    () =>
+      Array.from(new Set(products.map((p) => String(p.brand || '').trim()).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [products],
+  );
+
   // Serial input shows only when the picked category is a phone category.
   const serialVisible = isMobileCategory(categories.find((c) => c.id === form.categoryId)?.name);
 
@@ -268,6 +282,15 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
       if (catFilter && p.categoryId !== catFilter) return false;
+      // v2.62.0 PRD Phase 9 — brand + stock-status filters
+      if (brandFilter && String(p.brand || '').trim() !== brandFilter) return false;
+      if (stockFilter) {
+        const qty = Number(p.quantity) || 0;
+        const threshold = Number(p.lowStockThreshold ?? 0);
+        if (stockFilter === 'out' && qty > 0) return false;
+        if (stockFilter === 'low' && !(qty > 0 && qty <= threshold)) return false;
+        if (stockFilter === 'ok' && qty <= threshold) return false;
+      }
       if (
         q &&
         !p.name.toLowerCase().includes(q) &&
@@ -281,7 +304,7 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
         return false;
       return true;
     });
-  }, [products, search, catFilter]);
+  }, [products, search, catFilter, brandFilter, stockFilter]);
 
   const totals = useMemo(() => {
     // v2.54.0 audit — legacy/corrupt rows can miss numeric fields; raw
@@ -291,7 +314,10 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
       0
     );
     const low = products.filter((p) => (p.quantity || 0) <= (p.lowStockThreshold ?? 0)).length;
-    return { value, low, count: products.length };
+    // v2.62.0 PRD Phase 9 — dedicated out-of-stock counter (the low count
+    // includes OOS rows; this card splits them out explicitly).
+    const out = products.filter((p) => (Number(p.quantity) || 0) <= 0).length;
+    return { value, low, out, count: products.length };
   }, [products]);
 
   const saveCategory = async () => {
@@ -525,9 +551,10 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
         }
       />
 
-      <div className="grid grid-cols-3 gap-3 mb-4">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
         <StatCard icon={<Package size={18} />} label={t('dash.totalItems')} value={totals.count} tone="orange" />
         <StatCard icon={<PackageX size={18} />} label={t('dash.lowStock')} value={totals.low} tone="amber" />
+        <StatCard icon={<PackageX size={18} />} label={t('stock.out')} value={totals.out} tone="red" />
         <StatCard icon={<ArrowDownToLine size={18} />} label={t('dash.stockValue')} value={fmtMoney(totals.value)} tone="green" />
       </div>
 
@@ -542,13 +569,28 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
               className="!pl-9"
             />
           </div>
-          <SelectInput value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="sm:w-52">
+          <SelectInput value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="sm:w-44">
             <option value="">{t('prod.allCategories')}</option>
             {categories.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
+          </SelectInput>
+          {/* v2.62.0 PRD Phase 9 — low-stock filters: brand + stock status */}
+          <SelectInput value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)} className="sm:w-36" aria-label={t('prod.brand')}>
+            <option value="">{t('prod.allBrands')}</option>
+            {brandList.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </SelectInput>
+          <SelectInput value={stockFilter} onChange={(e) => setStockFilter(e.target.value)} className="sm:w-36" aria-label={t('stock.low')}>
+            <option value="">{t('prod.allStock')}</option>
+            <option value="ok">{t('stock.in')}</option>
+            <option value="low">{t('stock.low')}</option>
+            <option value="out">{t('stock.out')}</option>
           </SelectInput>
         </div>
 

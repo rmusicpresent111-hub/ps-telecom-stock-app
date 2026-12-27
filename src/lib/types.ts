@@ -162,6 +162,15 @@ export interface DashboardStats {
   totalDue: number;
   /** How many bills/বাকি এন্ট্রি still carry an outstanding amount. */
   dueBills: number;
+  /** ── v2.62.0 PRD Phase 9 (additive, optional for legacy callers) ── */
+  /** Σ product quantities on hand. */
+  totalQty?: number;
+  /** Products with qty <= 0. */
+  oosCount?: number;
+  /** Today's physical arrivals (STOCK_IN rows dated today). */
+  todayIn?: { count: number; qty: number };
+  /** Today's physical departures (STOCK_OUT + SELL rows dated today). */
+  todayOut?: { count: number; qty: number; saleQty: number; nonSaleQty: number };
 }
 
 export interface CashEntry {

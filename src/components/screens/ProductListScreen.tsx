@@ -71,6 +71,10 @@ export default function ProductListScreen() {
   // stale searches don't pre-filter every future visit.
   const [localSearch, setLocalSearch] = useState(searchQuery);
   const [loading, setLoading] = useState(true);
+  // v2.62.0 PRD Phase 9 — low-stock filters: stock status chips + category + brand
+  const [stockFilter, setStockFilter] = useState<'all' | 'ok' | 'low' | 'out'>('all');
+  const [catFilter, setCatFilter] = useState('');
+  const [brandFilter, setBrandFilter] = useState('');
 
   useEffect(() => {
     if (searchQuery) setSearchQuery('');
@@ -108,13 +112,32 @@ export default function ProductListScreen() {
   // ⚡ Instant in-memory filter — runs in <1ms even for 10,000 products
   const filteredProducts = useMemo(() => {
     const q = localSearch.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(p =>
-      // v2.54.0 audit — legacy rows can lack name; .toLowerCase on undefined crashed the whole list
-      (p.name || '').toLowerCase().includes(q) ||
-      (p.boxNumber ? p.boxNumber.toLowerCase().includes(q) : false)
-    );
-  }, [products, localSearch]);
+    return products.filter(p => {
+      // v2.62.0 PRD Phase 9 — stock-status / category / brand filters
+      if (catFilter && p.categoryId !== catFilter) return false;
+      if (brandFilter && String(p.brand || '').trim() !== brandFilter) return false;
+      if (stockFilter !== 'all') {
+        const qty = Number(p.quantity) || 0;
+        const threshold = Number(p.lowStockThreshold) || 0;
+        if (stockFilter === 'out' && qty > 0) return false;
+        if (stockFilter === 'low' && !(qty > 0 && qty <= threshold)) return false;
+        if (stockFilter === 'ok' && qty <= threshold) return false;
+      }
+      if (!q) return true;
+      return (
+        // v2.54.0 audit — legacy rows can lack name; .toLowerCase on undefined crashed the whole list
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.boxNumber ? p.boxNumber.toLowerCase().includes(q) : false)
+      );
+    });
+  }, [products, localSearch, catFilter, brandFilter, stockFilter]);
+
+  // v2.62.0 PRD Phase 9 — every distinct non-empty brand in the catalogue
+  const brandList = useMemo(
+    () =>
+      Array.from(new Set(products.map(p => String(p.brand || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
+    [products],
+  );
 
   const handleProductTap = useCallback((product: Product) => {
     setSelectedProductId(product.id);
@@ -137,7 +160,7 @@ export default function ProductListScreen() {
         </div>
 
         {/* Search bar */}
-        <div className="relative mb-4">
+        <div className="relative mb-3">
           <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40" />
           <input
             type="text"
@@ -154,6 +177,52 @@ export default function ProductListScreen() {
           >
             <ScanLine size={18} className="text-emerald-400" />
           </button>
+        </div>
+
+        {/* v2.62.0 PRD Phase 9 — low-stock filters: stock-status chips + category + brand */}
+        <div className="flex gap-1.5 mb-2 overflow-x-auto pb-1">
+          {([
+            { key: 'all', label: t('allFilter', language) },
+            { key: 'ok', label: t('inStockStatus', language) },
+            { key: 'low', label: t('lowStock', language) },
+            { key: 'out', label: t('outOfStock', language) },
+          ] as { key: 'all' | 'ok' | 'low' | 'out'; label: string }[]).map((c) => (
+            <button
+              key={c.key}
+              onClick={() => setStockFilter(c.key)}
+              className={`px-3 py-1.5 text-[11px] font-semibold rounded-full transition-all whitespace-nowrap ${
+                stockFilter === c.key
+                  ? 'neon-btn-solid'
+                  : 'glass-card text-white/60'
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-2 mb-4">
+          <select
+            value={catFilter}
+            onChange={(e) => setCatFilter(e.target.value)}
+            className="glass-input flex-1 text-xs py-2 min-w-0"
+            aria-label={t('category', language)}
+          >
+            <option value="">{t('allFilter', language)} — {t('category', language)}</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+          <select
+            value={brandFilter}
+            onChange={(e) => setBrandFilter(e.target.value)}
+            className="glass-input flex-1 text-xs py-2 min-w-0"
+            aria-label={t('brandLabel', language)}
+          >
+            <option value="">{t('allBrands', language)}</option>
+            {brandList.map((b) => (
+              <option key={b} value={b}>{b}</option>
+            ))}
+          </select>
         </div>
 
         {/* Product list — spinner ONLY on first load; typing never shows it */}

@@ -28,6 +28,8 @@ import {
   PiggyBank,
   Banknote,
   ArrowLeftRight,
+  ArrowDownToLine,
+  ArrowUpFromLine,
   ChevronDown,
   Package,
   Sparkles,
@@ -51,6 +53,7 @@ import {
 } from 'recharts';
 import {
   getDashboardOffline,
+  getInventoryDashboardOffline,
   getCashBookOffline,
   getDueEntriesOffline,
   dueEntryOutstanding,
@@ -62,7 +65,7 @@ import {
   isRevenueSale,
   localDateStr,
 } from '@/lib/offline-service';
-import type { CashBook } from '@/lib/offline-service';
+import type { CashBook, InventoryDashboardData } from '@/lib/offline-service';
 import type { DueEntry, Transaction, Product, Category, ServiceTransaction, ExtraIncome } from '@/lib/types';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore, type AdminSection } from '@/store/adminStore';
@@ -158,6 +161,8 @@ export default function AdminDashboard({
   const [data, setData] = useState<Dashboard | null>(null);
   const [bills, setBills] = useState<Bill[]>([]);
   const [cash, setCash] = useState<CashBook | null>(null);
+  // v2.62.0 PRD Phase 9 — Inventory Today aggregate (qty/movement/OOS/activities)
+  const [inv, setInv] = useState<InventoryDashboardData | null>(null);
   // v2.44.0 — standalone due entries count into the To Collect total
   const [dueEntries, setDueEntries] = useState<DueEntry[]>([]);
   // v2.48.0 — Today's Profit card taps open a day-wise profit breakdown
@@ -176,7 +181,7 @@ export default function AdminDashboard({
     let alive = true;
     (async () => {
       const svc = await import('@/lib/offline-service');
-      const [d, b, c, de, p, tx, cats, extras] = await Promise.all([
+      const [d, b, c, de, p, tx, cats, extras, iv] = await Promise.all([
         loadCached('admin:dashboard', () => svc.getDashboardOffline(DEFAULT_USER_ID)),
         svc.getBillsOffline(DEFAULT_USER_ID),
         loadCached('admin:cashbook', () => svc.getCashBookOffline(DEFAULT_USER_ID)),
@@ -185,6 +190,7 @@ export default function AdminDashboard({
         svc.getTransactionsOffline(DEFAULT_USER_ID),
         svc.getCategoriesOffline(DEFAULT_USER_ID),
         svc.getExtraIncomeOffline(DEFAULT_USER_ID),
+        loadCached('admin:invDash', () => svc.getInventoryDashboardOffline(DEFAULT_USER_ID)),
       ]);
       if (!alive) return;
       setData(d);
@@ -194,6 +200,7 @@ export default function AdminDashboard({
       setProducts(p as Product[]);
       setTxns(tx as Transaction[]);
       setCatMap(new Map((cats as Category[]).map((x) => [x.id, x])));
+      setInv(iv);
       const em = new Map<string, number>();
       for (const ex of extras as ExtraIncome[]) {
         const key = String(ex.date || '').slice(0, 10);
@@ -383,6 +390,88 @@ export default function AdminDashboard({
           onClick={() => goSection('due')}
         />
       </div>
+
+      {/* ── v2.62.0 PRD Phase 9 — Inventory Today: qty, movement, OOS ── */}
+      <AdminCard
+        className="psa-fade-up"
+        title={
+          <span className="flex items-center gap-2">
+            <Boxes size={16} className="text-[#12C8D8]" />
+            {t('dash.invToday')}
+          </span>
+        }
+        action={
+          <button
+            onClick={() => goSection('reports')}
+            className="text-xs font-semibold text-[#1769FF] hover:underline flex items-center gap-0.5"
+          >
+            {t('rep.tab.inventory')} <ArrowRight size={12} />
+          </button>
+        }
+      >
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            onClick={() => goSection('products')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3 text-left psa-lift"
+          >
+            <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#258BFF] to-[#12C8D8] text-white flex items-center justify-center shrink-0" aria-hidden>
+              <Boxes size={16} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-lg font-black tabular-nums text-[var(--psa-ink)] leading-tight">{inv?.totalQty ?? 0}</span>
+              <span className="block text-[11px] font-semibold text-[var(--psa-muted)] truncate">{t('dash.totalQty')}</span>
+              <span className="block text-[10px] text-[var(--psa-faint)] truncate">{taf('dash.totalQtySub', lang, { items: inv?.totalItems ?? 0 })}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => goSection('reports')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3 text-left psa-lift"
+          >
+            <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#10B981] to-[#12C8D8] text-white flex items-center justify-center shrink-0" aria-hidden>
+              <ArrowDownToLine size={16} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-lg font-black tabular-nums text-[#10B981] leading-tight">+{inv?.todayIn.qty ?? 0}</span>
+              <span className="block text-[11px] font-semibold text-[var(--psa-muted)] truncate">{t('dash.todayIn')}</span>
+              <span className="block text-[10px] text-[var(--psa-faint)] truncate">{taf('dash.todayInSub', lang, { n: inv?.todayIn.count ?? 0 })}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => goSection('reports')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3 text-left psa-lift"
+          >
+            <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#FF9B35] to-[#F04458] text-white flex items-center justify-center shrink-0" aria-hidden>
+              <ArrowUpFromLine size={16} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-lg font-black tabular-nums text-[#F04458] leading-tight">−{inv?.todayOut.qty ?? 0}</span>
+              <span className="block text-[11px] font-semibold text-[var(--psa-muted)] truncate">{t('dash.todayOut')}</span>
+              <span className="block text-[10px] text-[var(--psa-faint)] truncate">
+                {taf('dash.todayOutSub', lang, { sale: inv?.todayOut.saleQty ?? 0, other: inv?.todayOut.nonSaleQty ?? 0 })}
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => goSection('products')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3 text-left psa-lift"
+          >
+            <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#F04458] to-[#813CFF] text-white flex items-center justify-center shrink-0" aria-hidden>
+              <PackageX size={16} />
+            </span>
+            <span className="min-w-0">
+              <span className={`block text-lg font-black tabular-nums leading-tight ${(inv?.oosCount ?? 0) > 0 ? 'text-[#F04458]' : 'text-[var(--psa-ink)]'}`}>
+                {inv?.oosCount ?? 0}
+              </span>
+              <span className="block text-[11px] font-semibold text-[var(--psa-muted)] truncate">{t('dash.oosCount')}</span>
+              <span className="block text-[10px] text-[var(--psa-faint)] truncate">{taf('dash.oosSub', lang, { low: inv?.lowCount ?? 0 })}</span>
+            </span>
+          </button>
+        </div>
+      </AdminCard>
 
       {/* ── analytics: sales chart (presets) + stock distribution donut ── */}
       <div className="grid lg:grid-cols-3 gap-4 psa-fade-up" style={fade(0.12)}>
@@ -591,48 +680,113 @@ export default function AdminDashboard({
         </AdminCard>
       </div>
 
-      {/* ── recent bills (full width list) ── */}
-      <AdminCard
-        className="psa-fade-up"
-        title={
-          <span className="flex items-center gap-2">
-            <ShoppingCart size={16} className="text-[#1769FF]" />
-            {t('dash.recentBills')}
-          </span>
-        }
-        action={
-          <button onClick={() => goSection('bills')} className="text-xs font-semibold text-[#1769FF] hover:underline flex items-center gap-0.5">
-            {t('dash.viewAll')} <ArrowRight size={12} />
-          </button>
-        }
-      >
-        {recentBills.length === 0 ? (
-          <EmptyState icon={<ShoppingCart size={22} />} title={t('bills.noBills')} />
-        ) : (
-          <div className="divide-y divide-[var(--psa-line)] max-h-72 overflow-y-auto">
-            {recentBills.map((b) => (
-              <div key={b.id} className="flex items-center justify-between py-2.5 gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-[var(--psa-ink)] truncate">
-                    {b.billNumber || '—'} · {b.customerName || t('due.walkIn')}
-                  </p>
-                  <p className="text-[11px] text-[var(--psa-faint)]">{b.date}</p>
+      {/* ── recent bills + recent stock activities (PRD Phase 9) ── */}
+      <div className="grid lg:grid-cols-2 gap-4 psa-fade-up">
+        <AdminCard
+          title={
+            <span className="flex items-center gap-2">
+              <ShoppingCart size={16} className="text-[#1769FF]" />
+              {t('dash.recentBills')}
+            </span>
+          }
+          action={
+            <button onClick={() => goSection('bills')} className="text-xs font-semibold text-[#1769FF] hover:underline flex items-center gap-0.5">
+              {t('dash.viewAll')} <ArrowRight size={12} />
+            </button>
+          }
+        >
+          {recentBills.length === 0 ? (
+            <EmptyState icon={<ShoppingCart size={22} />} title={t('bills.noBills')} />
+          ) : (
+            <div className="divide-y divide-[var(--psa-line)] max-h-72 overflow-y-auto">
+              {recentBills.map((b) => (
+                <div key={b.id} className="flex items-center justify-between py-2.5 gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--psa-ink)] truncate">
+                      {b.billNumber || '—'} · {b.customerName || t('due.walkIn')}
+                    </p>
+                    <p className="text-[11px] text-[var(--psa-faint)]">{b.date}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-sm font-bold tabular-nums text-[var(--psa-ink)]">{fmtMoney(b.total)}</p>
+                    {(b.dueAmount || 0) > 0 ? (
+                      <Badge tone="red">
+                        {t('bills.due')} {fmtMoney(b.dueAmount)}
+                      </Badge>
+                    ) : (
+                      <Badge tone="green">{t('bills.paid')}</Badge>
+                    )}
+                  </div>
                 </div>
-                <div className="text-right shrink-0">
-                  <p className="text-sm font-bold tabular-nums text-[var(--psa-ink)]">{fmtMoney(b.total)}</p>
-                  {(b.dueAmount || 0) > 0 ? (
-                    <Badge tone="red">
-                      {t('bills.due')} {fmtMoney(b.dueAmount)}
-                    </Badge>
-                  ) : (
-                    <Badge tone="green">{t('bills.paid')}</Badge>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </AdminCard>
+              ))}
+            </div>
+          )}
+        </AdminCard>
+
+        {/* v2.62.0 PRD Phase 9 — recent stock activities (audit-trail rows) */}
+        <AdminCard
+          title={
+            <span className="flex items-center gap-2">
+              <ArrowLeftRight size={16} className="text-[#12C8D8]" />
+              {t('dash.recentStock')}
+            </span>
+          }
+          action={
+            <button onClick={() => goSection('reports')} className="text-xs font-semibold text-[#1769FF] hover:underline flex items-center gap-0.5">
+              {t('rep.tab.inventory')} <ArrowRight size={12} />
+            </button>
+          }
+        >
+          {(inv?.recentActivities?.length ?? 0) === 0 ? (
+            <EmptyState icon={<ArrowLeftRight size={22} />} title={t('dash.noStockActivity')} />
+          ) : (
+            <div className="divide-y divide-[var(--psa-line)] max-h-72 overflow-y-auto">
+              {inv!.recentActivities.map((a) => {
+                // Chip semantics: IN = arrival (green), SELL = revenue sale
+                // (orange), OUT = non-sale bookkeeping (red), corrections and
+                // cancelled-bill lines stay neutral slate.
+                const tone = a.type === 'STOCK_IN' ? 'green'
+                  : a.type === 'SELL' ? 'orange'
+                  : isRevenueSale(a) ? 'orange'
+                  : a.correction || a.billCancelled ? 'slate'
+                  : 'red';
+                const chip = a.type === 'STOCK_IN' ? t('dash.chipIn')
+                  : a.type === 'SELL' ? t('dash.chipSell')
+                  : isRevenueSale(a) ? t('dash.chipSell')
+                  : a.correction ? 'ADJ'
+                  : t('dash.chipOut');
+                const isIn = a.type === 'STOCK_IN';
+                const detail = [
+                  Number.isFinite(Number(a.previousStock)) && Number.isFinite(Number(a.newStock))
+                    ? `${a.previousStock} → ${a.newStock}`
+                    : '',
+                  a.reason && a.reason !== 'sale' ? String(a.reason) : '',
+                  a.supplier ? String(a.supplier) : '',
+                  a.referenceNo ? `#${a.referenceNo}` : '',
+                  a.createdBy ? String(a.createdBy) : '',
+                ].filter(Boolean).join(' · ');
+                return (
+                  <div key={a.id} className="flex items-start justify-between py-2.5 gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Badge tone={tone as 'green' | 'orange' | 'red' | 'slate'}>{chip}</Badge>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[var(--psa-ink)] truncate">{a.product?.name || '—'}</p>
+                        {detail && <p className="text-[11px] text-[var(--psa-faint)] truncate">{detail}</p>}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className={`text-sm font-bold tabular-nums ${isIn ? 'text-[#10B981]' : 'text-[#F04458]'}`}>
+                        {isIn ? '+' : '−'}{a.quantity || 0}
+                      </p>
+                      <p className="text-[11px] text-[var(--psa-faint)]">{a.date}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </AdminCard>
+      </div>
 
       {/* v2.48.0 — tap the Today's Profit card → day-wise profit breakdown */}
       <ProfitDayModal open={profitOpen} onClose={() => setProfitOpen(false)} lang={lang} />

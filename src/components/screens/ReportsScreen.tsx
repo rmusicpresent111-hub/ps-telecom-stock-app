@@ -1,16 +1,30 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { motion } from 'framer-motion';
-import { ArrowLeft, FileText, Download, ChevronDown, ChevronUp, Package, IndianRupee, TrendingUp, AlertTriangle, BarChart3 } from 'lucide-react';
+import { ArrowLeft, FileText, Download, ChevronDown, ChevronUp, Package, IndianRupee, TrendingUp, AlertTriangle, BarChart3, Boxes, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 import { toast } from 'sonner';
-import { getReportsOffline, localDateStr } from '@/lib/offline-service';
+import { getReportsOffline, getInventoryReportOffline, localDateStr, type InventoryReportRow, type InventoryGranularity } from '@/lib/offline-service';
+import { downloadInventoryCsv } from '@/lib/inventory-print';
 import { Bar, BarChart, XAxis, YAxis, CartesianGrid, Cell } from 'recharts';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
 
-type ReportTab = 'stock-value' | 'category' | 'daily' | 'monthly';
+type ReportTab = 'stock-value' | 'category' | 'daily' | 'monthly' | 'inventory';
+
+type InvPeriod = 'today' | 'week' | 'month' | 'custom';
+
+/** Totals summary of the inventory movement report (PRD Phase 9). */
+interface InvTotals {
+  inQty: number;
+  outQty: number;
+  saleQty: number;
+  nonSaleQty: number;
+  netQty: number;
+  revenue: number;
+  profit: number;
+}
 
 interface CategoryReport {
   categoryName: string;
@@ -99,6 +113,63 @@ export default function ReportsScreen() {
   const [loading, setLoading] = useState(true);
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
 
+  // ── v2.62.0 PRD Phase 9 — inventory movement report state ──
+  const [invGran, setInvGran] = useState<InventoryGranularity>('daily');
+  const [invPeriod, setInvPeriod] = useState<InvPeriod>('week');
+  const [invFrom, setInvFrom] = useState(localDateStr(new Date(Date.now() - 6 * 86400000)));
+  const [invTo, setInvTo] = useState(localDateStr());
+  const [invData, setInvData] = useState<InventoryReportRow[]>([]);
+  const [invTotals, setInvTotals] = useState<InvTotals | null>(null);
+
+  /** Local-date range for the inventory period chips (mirrors the admin
+   *  Reports rangeFor: week = last 7 days, month = last 30). */
+  const invRange = useMemo<{ from: string; to: string }>(() => {
+    const today = localDateStr();
+    if (invPeriod === 'today') return { from: today, to: today };
+    if (invPeriod === 'week') {
+      const d = new Date();
+      d.setDate(d.getDate() - 6);
+      return { from: localDateStr(d), to: today };
+    }
+    if (invPeriod === 'month') {
+      const d = new Date();
+      d.setDate(d.getDate() - 29);
+      return { from: localDateStr(d), to: today };
+    }
+    const from = invFrom || today;
+    const to = invTo || today;
+    return from <= to ? { from, to } : { from: to, to: from };
+  }, [invPeriod, invFrom, invTo]);
+
+  const fetchInventory = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const rep = await getInventoryReportOffline(user.id, {
+        from: invRange.from,
+        to: invRange.to,
+        granularity: invGran,
+      });
+      setInvData(rep.rows || []);
+      setInvTotals({
+        inQty: rep.totals.inQty,
+        outQty: rep.totals.outQty,
+        saleQty: rep.totals.saleQty,
+        nonSaleQty: rep.totals.nonSaleQty,
+        netQty: rep.totals.netQty,
+        revenue: rep.totals.revenue,
+        profit: rep.totals.profit,
+      });
+    } catch {
+      toast.error(t('error', language));
+    }
+  }, [user?.id, language, invRange.from, invRange.to, invGran]);
+
+  // Fetch the inventory report ONLY when its tab is visible — keeps the
+  // other four tabs on their original single fetch.
+  useEffect(() => {
+    if (tab === 'inventory') fetchInventory();
+  }, [tab, fetchInventory]);
+
   const fetchData = useCallback(async () => {
     if (!user?.id) return;
     try {
@@ -131,6 +202,9 @@ export default function ReportsScreen() {
       case 'category': return categoryData;
       case 'daily': return dailyData;
       case 'monthly': return monthlyData;
+      // v2.62.0 PRD Phase 9 — inventory rows drive the empty-state check;
+      // their dedicated renderer lives below (different row shape).
+      case 'inventory': return invData;
     }
   };
 
@@ -143,6 +217,51 @@ export default function ReportsScreen() {
 
     // Proper CSV escaping - a quote/comma in a name used to corrupt the file
     const esc = (v: unknown) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+
+    // v2.62.0 PRD Phase 9 — inventory CSV through the Phase 6 BOM/injection-guard helper
+    if (tab === 'inventory') {
+      const granLabel = t(invGran === 'daily' ? 'invDaily' : invGran === 'weekly' ? 'invWeekly' : 'invMonthly', language);
+      const label = (r: InventoryReportRow) =>
+        invGran === 'monthly'
+          ? r.key
+          : invGran === 'weekly'
+            ? `${r.from} → ${r.to}`
+            : r.key;
+      downloadInventoryCsv(`ps-telecom-inventory-${invGran}-${localDateStr()}.csv`, [
+        [
+          t('invPeriod', language),
+          t('stockIn', language),
+          t('sale', language),
+          t('invOtherOut', language),
+          t('invNet', language),
+          t('sale', language) + ' ₹',
+          t('profit', language) + ' ₹',
+          `(${granLabel})`,
+        ],
+        ...invData.map((r) => [
+          label(r),
+          r.inQty,
+          r.saleQty,
+          r.nonSaleQty,
+          r.netQty,
+          r.revenue,
+          r.profit,
+        ]),
+        ...(invTotals
+          ? [[
+              'TOTAL',
+              invTotals.inQty,
+              invTotals.saleQty,
+              invTotals.nonSaleQty,
+              invTotals.netQty,
+              invTotals.revenue,
+              invTotals.profit,
+            ]]
+          : []),
+      ]);
+      toast.success(t('csvDownloaded', language));
+      return;
+    }
 
     let csv = '';
     if (tab === 'stock-value') {
@@ -217,6 +336,7 @@ export default function ReportsScreen() {
 
   const tabs: { key: ReportTab; label: string; icon: React.ReactNode }[] = [
     { key: 'stock-value', label: 'Stock Value', icon: <BarChart3 size={12} /> },
+    { key: 'inventory', label: t('invReport', language), icon: <Boxes size={12} /> },
     { key: 'category', label: t('categoryWise', language), icon: <Package size={12} /> },
     { key: 'daily', label: t('dailyReport', language), icon: <TrendingUp size={12} /> },
     { key: 'monthly', label: t('monthlyReport', language), icon: <FileText size={12} /> },
@@ -349,21 +469,23 @@ export default function ReportsScreen() {
         )}
 
         {/* Export buttons */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.25 }}
-          className="flex gap-3 mb-5"
-        >
-          <button onClick={exportCSV} className="flex-1 neon-btn py-2.5 text-xs font-semibold flex items-center justify-center gap-1">
-            <Download size={14} />
-            CSV
-          </button>
-          <button onClick={exportJSON} className="flex-1 neon-btn py-2.5 text-xs font-semibold flex items-center justify-center gap-1">
-            <Download size={14} />
-            JSON
-          </button>
-        </motion.div>
+        {tab !== 'inventory' && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.25 }}
+            className="flex gap-3 mb-5"
+          >
+            <button onClick={exportCSV} className="flex-1 neon-btn py-2.5 text-xs font-semibold flex items-center justify-center gap-1">
+              <Download size={14} />
+              CSV
+            </button>
+            <button onClick={exportJSON} className="flex-1 neon-btn py-2.5 text-xs font-semibold flex items-center justify-center gap-1">
+              <Download size={14} />
+              JSON
+            </button>
+          </motion.div>
+        )}
 
         {/* Report data */}
         <motion.div
@@ -374,6 +496,138 @@ export default function ReportsScreen() {
         >
           {loading ? (
             <div className="text-center py-8 text-white/40">{t('loading', language)}</div>
+          ) : tab === 'inventory' ? (
+            // ── v2.62.0 PRD Phase 9 — inventory movement report ──
+            <>
+              {/* period + grouping selector */}
+              <div className="glass-card-strong p-4 mb-1">
+                <p className="text-[10px] text-white/50 mb-2">{t('invPeriod', language)}</p>
+                <div className="flex gap-1.5 flex-wrap mb-3">
+                  {(['today', 'week', 'month', 'custom'] as InvPeriod[]).map((p) => (
+                    <button
+                      key={p}
+                      onClick={() => setInvPeriod(p)}
+                      className={`px-3 py-1.5 text-[11px] font-semibold rounded-xl transition-all whitespace-nowrap ${
+                        invPeriod === p ? 'neon-btn-solid' : 'glass-card text-white/60'
+                      }`}
+                    >
+                      {t(p === 'today' ? 'invToday' : p === 'week' ? 'inv7Days' : p === 'month' ? 'inv30Days' : 'invCustom', language)}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-white/50 mb-2">{t('invGrouping', language)}</p>
+                <div className="flex gap-1.5 flex-wrap">
+                  {(['daily', 'weekly', 'monthly'] as InventoryGranularity[]).map((g) => (
+                    <button
+                      key={g}
+                      onClick={() => setInvGran(g)}
+                      className={`px-3 py-1.5 text-[11px] font-semibold rounded-xl transition-all whitespace-nowrap ${
+                        invGran === g ? 'neon-btn-solid' : 'glass-card text-white/60'
+                      }`}
+                    >
+                      {t(g === 'daily' ? 'invDaily' : g === 'weekly' ? 'invWeekly' : 'invMonthly', language)}
+                    </button>
+                  ))}
+                </div>
+                {invPeriod === 'custom' && (
+                  <div className="flex gap-2 mt-3">
+                    <label className="flex-1">
+                      <span className="text-[10px] text-white/40">{t('invFrom', language)}</span>
+                      <input type="date" value={invFrom} onChange={(e) => setInvFrom(e.target.value)} className="glass-input w-full text-xs py-2 mt-1" />
+                    </label>
+                    <label className="flex-1">
+                      <span className="text-[10px] text-white/40">{t('invTo', language)}</span>
+                      <input type="date" value={invTo} onChange={(e) => setInvTo(e.target.value)} className="glass-input w-full text-xs py-2 mt-1" />
+                    </label>
+                  </div>
+                )}
+                <p className="text-[10px] text-white/40 mt-3">
+                  {invRange.from} → {invRange.to} · {t(invGran === 'daily' ? 'invDaily' : invGran === 'weekly' ? 'invWeekly' : 'invMonthly', language)}
+                </p>
+                {/* CSV export — BOM/injection-guard helper from Phase 6 */}
+                <button
+                  onClick={exportCSV}
+                  className="neon-btn w-full py-2.5 text-xs font-semibold flex items-center justify-center gap-1 mt-3"
+                >
+                  <Download size={14} /> CSV
+                </button>
+              </div>
+
+              {/* totals chips */}
+              {invTotals && (
+                <div className="grid grid-cols-4 gap-2 mb-2">
+                  <div className="glass-card p-2.5 text-center">
+                    <ArrowDownToLine size={13} className="text-green-400 mx-auto" />
+                    <p className="text-sm font-bold text-green-400">+{invTotals.inQty}</p>
+                    <p className="text-[9px] text-white/40">{t('stockIn', language)}</p>
+                  </div>
+                  <div className="glass-card p-2.5 text-center">
+                    <Package size={13} className="text-emerald-400 mx-auto" />
+                    <p className="text-sm font-bold text-emerald-400">{invTotals.saleQty}</p>
+                    <p className="text-[9px] text-white/40">{t('sale', language)}</p>
+                  </div>
+                  <div className="glass-card p-2.5 text-center">
+                    <ArrowUpFromLine size={13} className="text-orange-400 mx-auto" />
+                    <p className="text-sm font-bold text-orange-400">{invTotals.nonSaleQty}</p>
+                    <p className="text-[9px] text-white/40">{t('invOtherOut', language)}</p>
+                  </div>
+                  <div className="glass-card p-2.5 text-center">
+                    <BarChart3 size={13} className="text-white/70 mx-auto" />
+                    <p className={`text-sm font-bold ${invTotals.netQty >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                      {invTotals.netQty >= 0 ? '+' : ''}{invTotals.netQty}
+                    </p>
+                    <p className="text-[9px] text-white/40">{t('invNet', language)}</p>
+                  </div>
+                </div>
+              )}
+
+              {invData.length === 0 ? (
+                <div className="text-center py-12 text-white/40">{t('noData', language)}</div>
+              ) : (
+                invData.map((r, idx) => (
+                  <motion.div
+                    key={r.key}
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: 0.03 * idx }}
+                    className="glass-card p-4"
+                  >
+                    <div className="flex items-start justify-between mb-2">
+                      <p className="text-sm font-semibold">
+                        {invGran === 'monthly'
+                          ? r.key
+                          : invGran === 'weekly'
+                            ? `${r.from} → ${r.to}`
+                            : r.key}
+                      </p>
+                      <span className={`text-xs font-bold ${r.netQty >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                        {t('invNet', language)}: {r.netQty >= 0 ? '+' : ''}{r.netQty}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2">
+                      <div>
+                        <p className="text-[10px] text-white/40">{t('stockIn', language)}</p>
+                        <p className="text-xs font-medium text-green-400">+{r.inQty}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-white/40">{t('sale', language)}</p>
+                        <p className="text-xs font-medium text-emerald-400">{r.saleQty}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-white/40">{t('invOtherOut', language)}</p>
+                        <p className="text-xs font-medium text-orange-400">{r.nonSaleQty}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-white/40">{t('profit', language)}</p>
+                        <p className={`text-xs font-medium ${r.profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                          {r.profit < 0 ? '-' : ''}₹{Math.abs(r.profit).toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
+                  </motion.div>
+                ))
+              )}
+            </>
           ) : currentData.length === 0 ? (
             <div className="text-center py-12 text-white/40">{t('noData', language)}</div>
           ) : tab === 'stock-value' ? (

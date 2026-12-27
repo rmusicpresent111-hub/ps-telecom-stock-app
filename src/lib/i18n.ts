@@ -538,6 +538,30 @@ export type TranslationKeys = {
   scanPickNotFound: string;
   scanPickHint: string;
   scanPickZero: string;
+  // v2.62.0 PRD Phase 9 — inventory dashboard + inventory report + product filters
+  totalQty: string;
+  outOfStock: string;
+  stockMovement: string;
+  entriesCount: string;
+  invReport: string;
+  invGrouping: string;
+  invDaily: string;
+  invWeekly: string;
+  invMonthly: string;
+  invNet: string;
+  invOtherOut: string;
+  invPeriod: string;
+  invToday: string;
+  inv7Days: string;
+  inv30Days: string;
+  invCustom: string;
+  invFrom: string;
+  invTo: string;
+  brandLabel: string;
+  allBrands: string;
+  allStock: string;
+  allFilter: string;
+  inStockStatus: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -1049,6 +1073,30 @@ const translations: Record<Language, TranslationKeys> = {
     scanPickNotFound: 'এই কোডে কোনো প্রোডাক্ট পাওয়া যায়নি',
     scanPickHint: 'স্ক্যানার দিয়ে কোড স্ক্যান করুন — অথবা নিচে হাতে লিখুন',
     scanPickZero: 'স্টক শেষ — তবু যোগ করা হলো, চেকআউটে আবার যাচাই হবে',
+    // v2.62.0 PRD Phase 9 — inventory dashboard + inventory report + product filters
+    totalQty: 'মোট পরিমাণ',
+    outOfStock: 'স্টক শেষ',
+    stockMovement: 'আজকের স্টক মুভমেন্ট',
+    entriesCount: '{n} টি এন্ট্রি',
+    invReport: 'ইনভেন্টরি',
+    invGrouping: 'গ্রুপিং',
+    invDaily: 'দৈনিক',
+    invWeekly: 'সাপ্তাহিক',
+    invMonthly: 'মাসিক',
+    invNet: 'নেট',
+    invOtherOut: 'অন্য আউট',
+    invPeriod: 'সময়কাল',
+    invToday: 'আজ',
+    inv7Days: '৭ দিন',
+    inv30Days: '৩০ দিন',
+    invCustom: 'কাস্টম',
+    invFrom: 'থেকে',
+    invTo: 'পর্যন্ত',
+    brandLabel: 'ব্র্যান্ড',
+    allBrands: 'সব ব্র্যান্ড',
+    allStock: 'সব স্টক',
+    allFilter: 'সব',
+    inStockStatus: 'স্টকে আছে',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1558,6 +1606,30 @@ const translations: Record<Language, TranslationKeys> = {
     scanPickNotFound: 'No product found for this code',
     scanPickHint: 'Scan a code with the scanner — or type it below',
     scanPickZero: 'Out of stock — added anyway, checkout will re-validate',
+    // v2.62.0 PRD Phase 9 — inventory dashboard + inventory report + product filters
+    totalQty: 'Total Qty',
+    outOfStock: 'Out of Stock',
+    stockMovement: "Today's Stock Movement",
+    entriesCount: '{n} entries',
+    invReport: 'Inventory',
+    invGrouping: 'Grouping',
+    invDaily: 'Daily',
+    invWeekly: 'Weekly',
+    invMonthly: 'Monthly',
+    invNet: 'Net',
+    invOtherOut: 'Other Out',
+    invPeriod: 'Period',
+    invToday: 'Today',
+    inv7Days: '7 days',
+    inv30Days: '30 days',
+    invCustom: 'Custom',
+    invFrom: 'From',
+    invTo: 'To',
+    brandLabel: 'Brand',
+    allBrands: 'All Brands',
+    allStock: 'All Stock',
+    allFilter: 'All',
+    inStockStatus: 'In Stock',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -2067,6 +2139,30 @@ const translations: Record<Language, TranslationKeys> = {
     scanPickNotFound: 'इस कोड का कोई प्रोडक्ट नहीं मिला',
     scanPickHint: 'स्कैनर से कोड स्कैन करें — या नीचे टाइप करें',
     scanPickZero: 'स्टॉक खत्म — फिर भी जोड़ा गया, चेकआउट में दोबारा जांच होगी',
+    // v2.62.0 PRD Phase 9 — inventory dashboard + inventory report + product filters
+    totalQty: 'कुल मात्रा',
+    outOfStock: 'स्टॉक समाप्त',
+    stockMovement: 'आज की स्टॉक मूवमेंट',
+    entriesCount: '{n} एंट्री',
+    invReport: 'इन्वेंटरी',
+    invGrouping: 'समूहन',
+    invDaily: 'दैनिक',
+    invWeekly: 'साप्ताहिक',
+    invMonthly: 'मासिक',
+    invNet: 'नेट',
+    invOtherOut: 'अन्य आउट',
+    invPeriod: 'अवधि',
+    invToday: 'आज',
+    inv7Days: '7 दिन',
+    inv30Days: '30 दिन',
+    invCustom: 'कस्टम',
+    invFrom: 'से',
+    invTo: 'तक',
+    brandLabel: 'ब्रांड',
+    allBrands: 'सभी ब्रांड',
+    allStock: 'सभी स्टॉक',
+    allFilter: 'सभी',
+    inStockStatus: 'स्टॉक में',
   },
 };
 

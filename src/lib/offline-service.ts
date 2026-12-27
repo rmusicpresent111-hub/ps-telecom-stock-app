@@ -1263,6 +1263,29 @@ export async function getDashboardOffline(userId: string) {
     localBills.filter(b => isActiveBill(b) && (b.dueAmount || 0) > 0.009).length +
     localDueEntries.filter(e => (Number(e.amount) || 0) - (Number(e.paidAmount) || 0) > 0.009).length;
 
+  // ---- v2.62.0 PRD Phase 9 (additive) — inventory movement in the SAME pass.
+  // Same semantics as getInventoryDashboardOffline: IN = every STOCK_IN row
+  // dated today; OUT = every STOCK_OUT + SELL row (sale split via
+  // isRevenueSale / isNonSaleStockOut). OOS = qty <= 0.
+  let invInCount = 0;
+  let invInQty = 0;
+  let invOutCount = 0;
+  let invOutQty = 0;
+  let invSaleQty = 0;
+  let invNonSaleQty = 0;
+  for (const t of todayTxns) {
+    const q = Math.max(0, Math.floor(Number(t.quantity) || 0));
+    if (t.type === 'STOCK_IN') {
+      invInCount += 1;
+      invInQty += q;
+    } else if (t.type === 'STOCK_OUT' || t.type === 'SELL') {
+      invOutCount += 1;
+      invOutQty += q;
+      if (isRevenueSale(t)) invSaleQty += q;
+      else if (isNonSaleStockOut(t)) invNonSaleQty += q;
+    }
+  }
+
   return {
     stats: {
       totalItems: products.length,
@@ -1271,6 +1294,11 @@ export async function getDashboardOffline(userId: string) {
       stockValue,
       totalDue,
       dueBills,
+      // v2.62.0 PRD Phase 9 — additive inventory fields (app dashboard cards)
+      totalQty: products.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0),
+      oosCount: products.filter(p => (Number(p.quantity) || 0) <= 0).length,
+      todayIn: { count: invInCount, qty: invInQty },
+      todayOut: { count: invOutCount, qty: invOutQty, saleQty: invSaleQty, nonSaleQty: invNonSaleQty },
     },
     lowStockProducts,
     recentTransactions,
@@ -1283,6 +1311,107 @@ export async function getDashboardOffline(userId: string) {
 
 // Alias for backward compatibility with existing imports
 export { getDashboardOffline as getDashboard };
+
+// ============ INVENTORY DASHBOARD (PRD Phase 9, v2.62.0) ============
+
+/**
+ * PRD Phase 9 — inventory-focused dashboard aggregate.
+ *
+ * One pass over products + categories + transactions produces everything the
+ * "Inventory Today" surfaces need: total quantity on hand, TODAY's physical
+ * stock movement (IN/OUT with sale vs non-sale split), the out-of-stock list
+ * and the most recent stock activities (each row already carries the
+ * reason/supplier/reference/prev→new audit trail minted by
+ * createTransactionOffline).
+ *
+ * Movement semantics (consistent with every revenue surface):
+ *  - IN  = every STOCK_IN row dated today (purchases, bill-cancel reversal
+ *          rows and approved-correction rows are all physical arrivals).
+ *  - OUT = every STOCK_OUT + SELL row dated today (physical departures).
+ *    saleQty  = isRevenueSale rows (revenue-side, non-sale reasons excluded).
+ *    nonSaleQty = isNonSaleStockOut rows (damaged/lost/internal-use/…).
+ *  - Corrections/cancelled-bill lines stay in the physical totals, exactly
+ *    like every other stock-movement stat — only the money split filters them.
+ */
+export interface InventoryDashboardData {
+  totalItems: number;
+  totalQty: number;
+  stockValue: number;
+  lowCount: number;
+  oosCount: number;
+  todayIn: { count: number; qty: number };
+  todayOut: { count: number; qty: number; saleQty: number; nonSaleQty: number };
+  /** qty <= 0, most critical first, category name attached. */
+  oosProducts: (Product & { categoryName: string })[];
+  /** 0 < qty <= threshold, most critical first, category name attached. */
+  lowProducts: (Product & { categoryName: string })[];
+  /** Newest-first audit trail (createTransactionOffline rows). */
+  recentActivities: Transaction[];
+}
+
+export async function getInventoryDashboardOffline(userId: string): Promise<InventoryDashboardData> {
+  const [localProducts, localCategories, localTransactions] = await Promise.all([
+    offlineProducts.getAll(userId),
+    offlineCategories.getAll(userId),
+    offlineTransactions.getAll(userId),
+  ]);
+
+  const products = localProducts.map(p => stripSync<Product>(p));
+  const catName = new Map(localCategories.map(c => [stripSync<Category>(c).id, stripSync<Category>(c).name]));
+  const transactions = localTxnsToTransactions(localTransactions);
+
+  const today = localDateStr();
+  const todayTxns = transactions.filter(t => t.date === today);
+
+  // v2.55.0-audit guards — legacy products can lack quantity/price/threshold.
+  const qtyOf = (p: Product) => Number(p.quantity) || 0;
+  const thresholdOf = (p: Product) => Number(p.lowStockThreshold ?? 0);
+
+  const totalQty = products.reduce((sum, p) => sum + qtyOf(p), 0);
+  const stockValue = products.reduce((sum, p) => sum + qtyOf(p) * (Number(p.purchasePrice) || 0), 0);
+
+  const withCat = (p: Product) => ({ ...p, categoryName: catName.get(p.categoryId) || '' });
+  const oosProducts = products
+    .filter(p => qtyOf(p) <= 0)
+    .sort((a, b) => qtyOf(a) - qtyOf(b) || String(a.name || '').localeCompare(String(b.name || '')))
+    .map(withCat);
+  const lowProducts = products
+    .filter(p => qtyOf(p) > 0 && qtyOf(p) <= thresholdOf(p))
+    .sort((a, b) => qtyOf(a) - qtyOf(b) || String(a.name || '').localeCompare(String(b.name || '')))
+    .map(withCat);
+
+  let inCount = 0;
+  let inQty = 0;
+  let outCount = 0;
+  let outQty = 0;
+  let saleQty = 0;
+  let nonSaleQty = 0;
+  for (const t of todayTxns) {
+    const q = Math.max(0, Math.floor(Number(t.quantity) || 0));
+    if (t.type === 'STOCK_IN') {
+      inCount += 1;
+      inQty += q;
+    } else if (t.type === 'STOCK_OUT' || t.type === 'SELL') {
+      outCount += 1;
+      outQty += q;
+      if (isRevenueSale(t)) saleQty += q;
+      else if (isNonSaleStockOut(t)) nonSaleQty += q;
+    }
+  }
+
+  return {
+    totalItems: products.length,
+    totalQty,
+    stockValue,
+    lowCount: lowProducts.length,
+    oosCount: oosProducts.length,
+    todayIn: { count: inCount, qty: inQty },
+    todayOut: { count: outCount, qty: outQty, saleQty, nonSaleQty },
+    oosProducts,
+    lowProducts,
+    recentActivities: transactions.slice(0, 10),
+  };
+}
 
 // ============ INVESTMENTS (Others Invest — Local) ============
 
@@ -2824,6 +2953,204 @@ export async function getReportsOffline(userId: string, type: string, options?: 
   }
 
   return { type, data: [], grandTotal: {} };
+}
+
+// ============ INVENTORY REPORT (PRD Phase 9, v2.62.0) ============
+
+export type InventoryGranularity = 'daily' | 'weekly' | 'monthly';
+
+export interface InventoryReportRow {
+  /** Bucket key: YYYY-MM-DD (daily / week-start) or YYYY-MM (monthly). */
+  key: string;
+  /** Inclusive local YYYY-MM-DD bounds of this bucket (label rendering). */
+  from: string;
+  to: string;
+  /** Neutral machine label — UI layers format it per language. */
+  label: string;
+  inQty: number;
+  inCount: number;
+  /** Physical departures: every STOCK_OUT + SELL row. */
+  outQty: number;
+  outCount: number;
+  /** Revenue-side sold qty (isRevenueSale). */
+  saleQty: number;
+  /** Bookkeeping outs (damaged/lost/internal-use/return-to-supplier/other). */
+  nonSaleQty: number;
+  /** inQty − outQty (net stock movement of the bucket). */
+  netQty: number;
+  txCount: number;
+  /** Revenue-side money (FIFO snapshot cost basis, same as sales reports). */
+  revenue: number;
+  cost: number;
+  profit: number;
+  /** Purchase money: Σ STOCK_IN qty × unitPrice. */
+  purchaseCost: number;
+}
+
+export interface InventoryReport {
+  rows: InventoryReportRow[];
+  totals: {
+    inQty: number;
+    outQty: number;
+    saleQty: number;
+    nonSaleQty: number;
+    netQty: number;
+    txCount: number;
+    revenue: number;
+    cost: number;
+    profit: number;
+    purchaseCost: number;
+  };
+}
+
+/** Monday-start week bucket key for a local YYYY-MM-DD string. */
+function weekStartOf(dateStr: string): string {
+  const d = new Date(`${dateStr.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr.slice(0, 10);
+  const day = d.getDay();
+  const diff = d.getDate() - day + (day === 0 ? -6 : 1); // Monday start
+  const monday = new Date(d);
+  monday.setDate(diff);
+  return localDateStr(monday);
+}
+
+function addDays(dateStr: string, n: number): string {
+  const d = new Date(`${dateStr.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  d.setDate(d.getDate() + n);
+  return localDateStr(d);
+}
+
+/**
+ * PRD Phase 9 — pure inventory-movement report builder. Consumes an
+ * ALREADY date-filtered transaction list (local YYYY-MM-DD dates, i.e. the
+ * output of getTransactionsOffline / localTxnsToTransactions) and buckets it
+ * by day / week (Monday-start) / month.
+ *
+ * Every quantity is PHYSICAL stock movement; every money figure is the
+ * canonical revenue-side definition (isRevenueSale + FIFO snapshot cost) so
+ * this report can never disagree with the sales/profit surfaces.
+ */
+export function buildInventoryReport(
+  txns: Transaction[],
+  products: Product[],
+  opts: { granularity: InventoryGranularity; from?: string; to?: string }
+): InventoryReport {
+  const granularity = opts.granularity === 'weekly' || opts.granularity === 'monthly' ? opts.granularity : 'daily';
+
+  const emptyRow = (key: string, from: string, to: string, label: string): InventoryReportRow => ({
+    key, from, to, label,
+    inQty: 0, inCount: 0, outQty: 0, outCount: 0,
+    saleQty: 0, nonSaleQty: 0, netQty: 0, txCount: 0,
+    revenue: 0, cost: 0, profit: 0, purchaseCost: 0,
+  });
+
+  const rows = new Map<string, InventoryReportRow>();
+  for (const t of txns) {
+    const date = String(t.date || '').slice(0, 10);
+    if (!date) continue;
+
+    let key = date;
+    let from = date;
+    let to = date;
+    if (granularity === 'weekly') {
+      key = weekStartOf(date);
+      from = key;
+      to = addDays(key, 6);
+    } else if (granularity === 'monthly') {
+      key = date.slice(0, 7);
+      from = `${key}-01`;
+      to = date; // month end refined by data; label uses YYYY-MM anyway
+    }
+
+    let row = rows.get(key);
+    if (!row) {
+      row = emptyRow(key, from, to, key);
+      rows.set(key, row);
+    }
+
+    const q = Math.max(0, Math.floor(Number(t.quantity) || 0));
+    row.txCount += 1;
+    if (t.type === 'STOCK_IN') {
+      row.inQty += q;
+      row.inCount += 1;
+      row.purchaseCost += q * (Number(t.unitPrice) || 0);
+    } else if (t.type === 'STOCK_OUT' || t.type === 'SELL') {
+      row.outQty += q;
+      row.outCount += 1;
+      if (isRevenueSale(t)) {
+        row.saleQty += q;
+        // Same cost basis as the sales/profit surfaces: FIFO snapshot at sale
+        // time, falling back to the product's CURRENT purchase price (a
+        // deleted product's snapshot used to silently zero the cost).
+        const cost = q * txnCostBasis(t, products);
+        row.revenue += Number(t.totalAmount) || 0;
+        row.cost += cost;
+        row.profit += (Number(t.totalAmount) || 0) - cost;
+      } else if (isNonSaleStockOut(t)) {
+        row.nonSaleQty += q;
+      }
+    }
+  }
+
+  // Finalize bounds + net after all rows exist (monthly "to" = last day seen).
+  const list = Array.from(rows.values());
+  if (granularity === 'monthly') {
+    const monthMax = new Map<string, string>();
+    for (const t of txns) {
+      const date = String(t.date || '').slice(0, 10);
+      const key = date.slice(0, 7);
+      if (!key) continue;
+      const cur = monthMax.get(key);
+      if (!cur || date > cur) monthMax.set(key, date);
+    }
+    for (const r of list) {
+      r.to = monthMax.get(r.key) || `${r.key}-28`;
+      r.netQty = r.inQty - r.outQty;
+    }
+  } else {
+    for (const r of list) r.netQty = r.inQty - r.outQty;
+  }
+
+  // Newest bucket first — matches the daily/monthly report convention.
+  list.sort((a, b) => b.key.localeCompare(a.key));
+
+  const totals = {
+    inQty: list.reduce((s, r) => s + r.inQty, 0),
+    outQty: list.reduce((s, r) => s + r.outQty, 0),
+    saleQty: list.reduce((s, r) => s + r.saleQty, 0),
+    nonSaleQty: list.reduce((s, r) => s + r.nonSaleQty, 0),
+    netQty: list.reduce((s, r) => s + r.netQty, 0),
+    txCount: list.reduce((s, r) => s + r.txCount, 0),
+    revenue: list.reduce((s, r) => s + r.revenue, 0),
+    cost: list.reduce((s, r) => s + r.cost, 0),
+    profit: list.reduce((s, r) => s + r.profit, 0),
+    purchaseCost: list.reduce((s, r) => s + r.purchaseCost, 0),
+  };
+
+  return { rows: list, totals };
+}
+
+/**
+ * PRD Phase 9 — inventory report service entry. Date range is inclusive
+ * (local YYYY-MM-DD), granularity buckets the movement rows.
+ */
+export async function getInventoryReportOffline(
+  userId: string,
+  options?: { from?: string; to?: string; granularity?: InventoryGranularity }
+): Promise<{ type: 'inventory'; granularity: InventoryGranularity; from: string; to: string } & InventoryReport> {
+  const [localTransactions, localProducts] = await Promise.all([
+    offlineTransactions.getAll(userId),
+    offlineProducts.getAll(userId),
+  ]);
+  const txns = localTxnsToTransactions(localTransactions);
+  const products = localProducts.map(p => stripSync<Product>(p));
+  const from = options?.from || localDateStr();
+  const to = options?.to || localDateStr();
+  const range = from <= to ? { from, to } : { from: to, to: from };
+  const filtered = txns.filter(t => String(t.date || '').slice(0, 10) >= range.from && String(t.date || '').slice(0, 10) <= range.to);
+  const report = buildInventoryReport(filtered, products, { granularity: options?.granularity || 'daily', from: range.from, to: range.to });
+  return { type: 'inventory', granularity: options?.granularity || 'daily', ...range, ...report };
 }
 
 // ============ PROFILE (Local) ============

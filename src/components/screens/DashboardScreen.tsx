@@ -6,7 +6,7 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { getDashboard, listStockAdjustmentsOffline } from '@/lib/offline-service';
 import { DashboardStats, Category, Product } from '@/lib/types';
-import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags } from 'lucide-react';
+import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags, ArrowDownToLine, ArrowUpFromLine, PackageX } from 'lucide-react';
 import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
 
@@ -320,6 +320,9 @@ export default function DashboardScreen() {
     lowItems: loading ? '...' : String(stats?.lowItems ?? 0),
     todayTransactions: loading ? '...' : String(stats?.todayTransactions ?? 0),
     stockValue: loading ? '...' : `₹${(stats?.stockValue ?? 0).toLocaleString()}`,
+    // v2.62.0 PRD Phase 9 — inventory cards
+    totalQty: loading ? '...' : String(stats?.totalQty ?? 0),
+    oosCount: loading ? '...' : String(stats?.oosCount ?? 0),
   }), [loading, stats]);
 
   // ✅ Memoize i18n labels
@@ -335,6 +338,13 @@ export default function DashboardScreen() {
     lowStockMsg: t('lowStockMsg', language).toLowerCase(),
     dueBook: t('dueBook', language),
     dueBillsLabel: t('dueBillsLabel', language),
+    // v2.62.0 PRD Phase 9 — inventory cards + movement strip
+    totalQty: t('totalQty', language),
+    outOfStock: t('outOfStock', language),
+    stockMovement: t('stockMovement', language),
+    stockIn: t('stockIn', language),
+    stockOut: t('stockOut', language),
+    entriesCount: (n: number) => t('entriesCount', language).replace('{n}', String(n)),
   }), [language]);
 
   return (
@@ -380,8 +390,8 @@ export default function DashboardScreen() {
           </button>
         </div>
 
-        {/* Stats section */}
-        <div className="grid grid-cols-2 gap-3 mb-6">
+        {/* Stats section — v2.62.0 PRD Phase 9 adds Total Qty + Out of Stock */}
+        <div className="grid grid-cols-2 gap-3 mb-4">
           <StatCard icon={Package} label={labels.totalItems} value={statValues.totalItems} iconColor="text-green-400" className="stat-card-green" />
           <StatCard
             icon={AlertTriangle}
@@ -392,7 +402,44 @@ export default function DashboardScreen() {
           />
           <StatCard icon={ArrowLeftRight} label={labels.todayTransaction} value={statValues.todayTransactions} iconColor="text-emerald-400" className="stat-card-blue" />
           <StatCard icon={IndianRupee} label={labels.stockValue} value={statValues.stockValue} iconColor="text-emerald-600" className="stat-card-purple" />
+          <StatCard icon={Package} label={labels.totalQty} value={statValues.totalQty} iconColor="text-emerald-400" className="stat-card-blue" />
+          <StatCard
+            icon={PackageX}
+            label={labels.outOfStock}
+            value={statValues.oosCount}
+            iconColor={(stats?.oosCount ?? 0) > 0 ? 'text-red-400' : 'text-green-400'}
+            className={(stats?.oosCount ?? 0) > 0 ? 'stat-card-orange' : 'stat-card-green'}
+          />
         </div>
+
+        {/* v2.62.0 PRD Phase 9 — today's stock movement strip (tap → history) */}
+        {!loading && (
+          <button
+            onClick={() => navigateTo('history')}
+            className="glass-card w-full p-4 mb-6 flex items-center justify-between hover:border-emerald-500/40 transition-colors"
+            aria-label={labels.stockMovement}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-full bg-emerald-500/15 flex items-center justify-center shrink-0">
+                <ArrowLeftRight size={20} className="text-emerald-400" />
+              </div>
+              <div className="text-left min-w-0">
+                <p className="text-xs text-white/60">{labels.stockMovement}</p>
+                <div className="flex items-center gap-3 mt-1 flex-wrap">
+                  <span className="text-sm font-bold text-green-400 inline-flex items-center gap-1">
+                    <ArrowDownToLine size={14} /> +{stats?.todayIn?.qty ?? 0}
+                    <span className="text-[10px] font-medium text-white/40">{labels.stockIn} · {labels.entriesCount(stats?.todayIn?.count ?? 0)}</span>
+                  </span>
+                  <span className="text-sm font-bold text-red-400 inline-flex items-center gap-1">
+                    <ArrowUpFromLine size={14} /> −{stats?.todayOut?.qty ?? 0}
+                    <span className="text-[10px] font-medium text-white/40">{labels.stockOut} · {labels.entriesCount(stats?.todayOut?.count ?? 0)}</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+            <ChevronRight size={18} className="text-white/40 shrink-0" />
+          </button>
+        )}
 
         {/* Today's Profit Card */}
         <button
