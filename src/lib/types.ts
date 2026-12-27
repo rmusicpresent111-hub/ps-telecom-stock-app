@@ -22,6 +22,7 @@ export type Screen =
   | 'due-book'
   | 'service-category'
   | 'extra-income'
+  | 'adjustments'
   | 'scanner';
 
 /** Extra Income (v2.38.0) — one-off income entries (commission, scrap sale,

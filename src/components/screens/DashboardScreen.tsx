@@ -4,9 +4,9 @@ import { useEffect, useState, useCallback, useMemo, memo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
-import { getDashboard } from '@/lib/offline-service';
+import { getDashboard, listStockAdjustmentsOffline } from '@/lib/offline-service';
 import { DashboardStats, Category, Product } from '@/lib/types';
-import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine } from 'lucide-react';
+import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
 
@@ -220,6 +220,21 @@ export default function DashboardScreen() {
   const [stockOverview, setStockOverview] = useState<StockOverviewItem[]>([]);
   const [todayProfit, setTodayProfit] = useState(0);
   const [loading, setLoading] = useState(true);
+  // v2.59.0 PRD Phase 6 — pending adjustment requests badge on the dashboard
+  const [pendingAdjCount, setPendingAdjCount] = useState(0);
+
+  const fetchPendingAdj = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const rows = await listStockAdjustmentsOffline(user.id);
+      setPendingAdjCount((Array.isArray(rows) ? rows : []).filter(r => r.status === 'pending').length);
+    } catch { /* badge is cosmetic — never block the dashboard */ }
+  }, [user?.id]);
+
+  useEffect(() => {
+    fetchPendingAdj();
+  }, [fetchPendingAdj]);
+
   const isFetchingRef = useRef(false);
   const fetchDashboard = useCallback(async (isBackground = false) => {
     if (!user?.id) { setLoading(false); return; }
@@ -262,10 +277,11 @@ export default function DashboardScreen() {
   useEffect(() => {
     const handleFocus = () => {
       fetchDashboard(true);
+      fetchPendingAdj();
     };
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
-  }, [fetchDashboard]);
+  }, [fetchDashboard, fetchPendingAdj]);
 
   const handleCategoryTap = useCallback((cat: Category) => {
     setSelectedCategoryId(cat.id);
@@ -452,6 +468,31 @@ export default function DashboardScreen() {
             </div>
           </div>
         )}
+
+        {/* v2.59.0 Phase 6 — Stock Adjustments entry (pending badge when requests wait) */}
+        <button
+          onClick={() => navigateTo('adjustments')}
+          className="glass-card p-4 mb-4 w-full flex items-center justify-between hover:border-emerald-500/40 transition-colors"
+          aria-label={t('adjustments', language)}
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-emerald-500/15 flex items-center justify-center">
+              <SlidersHorizontal size={18} className="text-emerald-400" />
+            </div>
+            <div className="text-left">
+              <p className="text-sm font-semibold text-white/90">{t('adjustments', language)}</p>
+              <p className="text-xs text-white/50">{t('adjustmentsDesc', language)}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {pendingAdjCount > 0 && (
+              <span className="text-[10px] px-2 py-1 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold">
+                {pendingAdjCount} {t('adjPending', language)}
+              </span>
+            )}
+            <ChevronRight size={18} className="text-white/40" />
+          </div>
+        </button>
 
         {/* Categories section */}
         <div>

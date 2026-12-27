@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product, Transaction } from '@/lib/types';
-import { ArrowLeft, Edit, Trash2, Package, Archive, IndianRupee, Tag } from 'lucide-react';
+import { ArrowLeft, Edit, Trash2, Package, Archive, IndianRupee, Tag, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { deleteProductOffline, getProductByIdOffline, getTransactionsOffline } from '@/lib/offline-service';
 import { registerBackModal } from '@/lib/modal-back';
@@ -18,6 +18,7 @@ export default function ProductDetailScreen() {
   const selectedProductId = useAppStore(s => s.selectedProductId);
   const setSelectedProductId = useAppStore(s => s.setSelectedProductId);
   const setStockOperationType = useAppStore(s => s.setStockOperationType);
+  const setAdjustmentPrefillProductId = useAppStore(s => s.setAdjustmentPrefillProductId);
   const categories = useAppStore(s => s.categories);
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -92,6 +93,14 @@ export default function ProductDetailScreen() {
     const screenMap = { STOCK_IN: 'stock-in', STOCK_OUT: 'stock-out', SELL: 'instant-sell' } as const;
     navigateTo(screenMap[type]);
   }, [setStockOperationType, navigateTo]);
+
+  // v2.59.0 PRD Phase 6 — hand this product to the Adjustments screen so the
+  // request form opens with it preselected (same pattern as the scanner prefill).
+  const handleRequestAdjustment = useCallback(() => {
+    if (!product) return;
+    setAdjustmentPrefillProductId(product.id);
+    navigateTo('adjustments');
+  }, [product, setAdjustmentPrefillProductId, navigateTo]);
 
   if (loading) {
     return (
@@ -218,6 +227,14 @@ export default function ProductDetailScreen() {
             {t('instantSell', language)}
           </button>
         </div>
+
+        {/* v2.59.0 Phase 6 — Stock Adjustment request (PRD §7) */}
+        <button
+          onClick={handleRequestAdjustment}
+          className="neon-btn w-full py-2.5 mb-6 text-xs font-semibold flex items-center justify-center gap-2 text-center"
+        >
+          <SlidersHorizontal size={14} /> {t('adjRequestFor', language)}
+        </button>
 
         {/* Transaction history */}
         <div>

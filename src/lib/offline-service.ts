@@ -4518,6 +4518,19 @@ export async function decideStockAdjustmentOffline(input: {
   return { adjustment: stripSync<StockAdjustment>(decided) };
 }
 
+/**
+ * Read API for the adjustment register (PRD Phase 6 UI). Returns every
+ * adjustment of the user — the caller filters by status — newest request
+ * first. Legacy/cloud rows that somehow miss `requestedAt` sort last
+ * (guarded comparator, same pattern as every list read since v2.53).
+ */
+export async function listStockAdjustmentsOffline(userId: string): Promise<StockAdjustment[]> {
+  const rows = await offlineAdjustments.getAll(userId);
+  return rows
+    .map((r) => stripSync<StockAdjustment>(r))
+    .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
+}
+
 // ---- transaction reversal (admin, PRD §10) ----
 
 /**

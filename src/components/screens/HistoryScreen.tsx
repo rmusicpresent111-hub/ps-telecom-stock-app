@@ -3,19 +3,53 @@
 import { useEffect, useState, useMemo, useCallback, memo, useRef } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
-import { Transaction, Bill, BillingSettings } from '@/lib/types';
-import { getTransactionsOffline, getBillsOffline, deleteBillOffline, getBillingSettingsOffline, isRevenueSale } from '@/lib/offline-service';
+import { Transaction, Bill, BillingSettings, Product, ProductCode } from '@/lib/types';
+import {
+  getTransactionsOffline, getBillsOffline, deleteBillOffline, getBillingSettingsOffline, isRevenueSale,
+  getProductsOffline, listProductCodesOffline,
+} from '@/lib/offline-service';
 import { registerBackModal } from '@/lib/modal-back';
-import { Clock, Search, FileText, MessageCircle, Share2, Trash2, Download, Loader2 } from 'lucide-react';
+import { Clock, Search, FileText, MessageCircle, Share2, Trash2, Download, Loader2, SlidersHorizontal, FileDown, Printer, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   generateBillPdf, downloadBlob, sendBillViaWhatsapp, formatMoney, formatDate,
 } from '@/lib/bill-pdf';
 import { toastWhatsappResult } from '@/lib/share-toasts';
+import { printTransactionsReport, downloadInventoryCsv } from '@/lib/inventory-print';
 
 type FilterType = 'ALL' | 'STOCK_IN' | 'STOCK_OUT' | 'SELL';
 type ViewType = 'transactions' | 'bills';
+
+// v2.59.0 PRD Phase 6 — non-sale stock-out reason → i18n key (also used by
+// the CSV/print exports so every surface spells reasons identically).
+const REASON_KEY: Record<string, 'reasonDamaged' | 'reasonLost' | 'reasonInternalUse' | 'reasonReturnSupplier' | 'reasonOther'> = {
+  damaged: 'reasonDamaged',
+  lost: 'reasonLost',
+  'internal-use': 'reasonInternalUse',
+  'return-to-supplier': 'reasonReturnSupplier',
+  other: 'reasonOther',
+};
+
+function txnReasonLabel(txn: Transaction, lang: 'bn' | 'en' | 'hi'): string {
+  // 'correction' is handled by the correction branch below — it must not fall
+  // through to the reason map (E2E-found: it rendered as "Other").
+  if (txn.type === 'STOCK_OUT' && typeof txn.reason === 'string'
+      && txn.reason !== 'sale' && txn.reason !== 'correction') {
+    return t(REASON_KEY[txn.reason] || 'reasonOther', lang);
+  }
+  if (txn.correction) return t('adjCorrection', lang);
+  return '';
+}
+
+function txnTypeLabel(type: string, lang: 'bn' | 'en' | 'hi'): string {
+  switch (type) {
+    case 'STOCK_IN': return t('stockInLabel', lang);
+    case 'STOCK_OUT': return t('stockOutLabel', lang);
+    case 'SELL': return t('sellLabel', lang);
+    default: return type;
+  }
+}
 
 // ============ Date grouping helpers ============
 
@@ -84,21 +118,18 @@ const TransactionItem = memo(function TransactionItem({ txn, typeColor, typeLabe
   // (non-sale reasons are bookkeeping — flagged in orange), supplier,
   // reference no and the free-form note. Legacy rows lack them → chips
   // simply don't render.
+  // v2.59.0 Phase 6 — correction rows (adjustment approvals / reversals) now
+  // carry a distinct chip too, via the shared txnReasonLabel helper.
   const nonSaleReason = txn.type === 'STOCK_OUT'
     && typeof txn.reason === 'string'
     && txn.reason !== 'sale'
+    && txn.reason !== 'correction'
     ? txn.reason : null;
-  const REASON_KEY: Record<string, 'reasonDamaged' | 'reasonLost' | 'reasonInternalUse' | 'reasonReturnSupplier' | 'reasonOther'> = {
-    damaged: 'reasonDamaged',
-    lost: 'reasonLost',
-    'internal-use': 'reasonInternalUse',
-    'return-to-supplier': 'reasonReturnSupplier',
-    other: 'reasonOther',
-  };
+  const isCorrection = !nonSaleReason && Boolean(txn.correction);
   const noteText = typeof txn.note === 'string' ? txn.note.trim() : '';
   const refText = typeof txn.referenceNo === 'string' ? txn.referenceNo.trim() : '';
   const supplierText = typeof txn.supplier === 'string' ? txn.supplier.trim() : '';
-  const hasMeta = Boolean(nonSaleReason || supplierText || refText || noteText);
+  const hasMeta = Boolean(nonSaleReason || isCorrection || supplierText || refText || noteText);
   return (
     <div className="glass-card p-4">
       <div className="flex items-start justify-between">
@@ -120,6 +151,11 @@ const TransactionItem = memo(function TransactionItem({ txn, typeColor, typeLabe
                 {nonSaleReason && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/30 text-orange-400 font-semibold">
                     {t(REASON_KEY[nonSaleReason] || 'reasonOther', language)}
+                  </span>
+                )}
+                {isCorrection && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-500/30 text-violet-300 font-semibold">
+                    {t('adjCorrection', language)}
                   </span>
                 )}
                 {supplierText && (
@@ -178,6 +214,16 @@ export default function HistoryScreen() {
   const [loading, setLoading] = useState(true);
   const [busyBillId, setBusyBillId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Bill | null>(null);
+  // v2.59.0 PRD Phase 6 — advanced filters (date range / staff / reference)
+  // + code/sku resolution data (products + productCodes → productId map).
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productCodes, setProductCodes] = useState<ProductCode[]>([]);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [staffFilter, setStaffFilter] = useState('');
+  const [refFilter, setRefFilter] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const shopName = useAppStore(s => s.shopName);
 
   // Hardware/browser back closes the delete dialog instead of navigating away
   useEffect(() => {
@@ -185,22 +231,27 @@ export default function HistoryScreen() {
     return registerBackModal(() => setDeleteTarget(null));
   }, [deleteTarget]);
 
-  // Load BOTH lists in parallel once — local IndexedDB is instant
+  // Load BOTH lists in parallel once — local IndexedDB is instant.
+  // v2.59.0 Phase 6 — products + productCodes ride along (code/sku search).
   useEffect(() => {
     let cancelled = false;
     (async () => {
       if (!user?.id) return;
       setLoading(true);
       try {
-        const [txns, billRows, settings] = await Promise.all([
+        const [txns, billRows, settings, prodRows, codeRows] = await Promise.all([
           getTransactionsOffline(user.id),
           getBillsOffline(user.id),
           getBillingSettingsOffline(user.id),
+          getProductsOffline(user.id),
+          listProductCodesOffline(user.id),
         ]);
         if (cancelled) return;
         setTransactions(txns || []);
         setBills(billRows || []);
         setBillingSettings(settings);
+        setProducts(Array.isArray(prodRows) ? prodRows : []);
+        setProductCodes(Array.isArray(codeRows) ? codeRows : []);
       } catch {
         if (!cancelled) toast.error(t('error', language));
       } finally {
@@ -227,18 +278,71 @@ export default function HistoryScreen() {
     return s;
   }, [bills]);
 
-  // Client-side filtering — instant, no refetch
+  // v2.59.0 Phase 6 — code/sku/barcode → productId resolution map. The search
+  // box then matches transactions whose product carries that code (PRD §2:
+  // search by code/SKU). Partial matches match (substring, case-insensitive).
+  const codeToProductIds = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    const add = (code: unknown, pid: string) => {
+      const k = String(code ?? '').trim().toLowerCase();
+      if (!k) return;
+      let s = m.get(k);
+      if (!s) { s = new Set(); m.set(k, s); }
+      s.add(pid);
+    };
+    for (const p of products) {
+      add(p.sku, p.id);
+      add(p.barcode, p.id);
+      add(p.internalCode, p.id);
+    }
+    for (const c of productCodes) add(c.code, c.productId);
+    return m;
+  }, [products, productCodes]);
+
+  const matchedProductIds = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return null;
+    const ids = new Set<string>();
+    for (const [code, set] of codeToProductIds) {
+      if (code.includes(q)) for (const id of set) ids.add(id);
+    }
+    return ids.size > 0 ? ids : null;
+  }, [codeToProductIds, search]);
+
+  // Client-side filtering — instant, no refetch.
+  // v2.59.0 Phase 6: date range + staff + reference filters, and the search
+  // box now also matches supplier / reference / note / staff / code-SKU.
   const filteredTxns = useMemo(() => {
     let rows = filter === 'ALL' ? transactions : transactions.filter(x => x.type === filter);
+    if (fromDate) rows = rows.filter(x => String(x.date || '') >= fromDate);
+    if (toDate) rows = rows.filter(x => String(x.date || '') <= toDate);
+    const staffQ = staffFilter.trim().toLowerCase();
+    if (staffQ) rows = rows.filter(x => String(x.createdBy || '').toLowerCase().includes(staffQ));
+    const refQ = refFilter.trim().toLowerCase();
+    if (refQ) rows = rows.filter(x => String(x.referenceNo || '').toLowerCase().includes(refQ));
     const q = search.trim().toLowerCase();
     if (q) {
       rows = rows.filter(x =>
         (x.product?.name || '').toLowerCase().includes(q) ||
-        String(x.unitPrice).includes(q)
+        String(x.unitPrice).includes(q) ||
+        String(x.referenceNo || '').toLowerCase().includes(q) ||
+        String(x.supplier || '').toLowerCase().includes(q) ||
+        String(x.note || '').toLowerCase().includes(q) ||
+        String(x.createdBy || '').toLowerCase().includes(q) ||
+        (matchedProductIds?.has(x.productId) ?? false)
       );
     }
     return rows;
-  }, [transactions, filter, search]);
+  }, [transactions, filter, search, fromDate, toDate, staffFilter, refFilter, matchedProductIds]);
+
+  const activeFilterCount = (fromDate ? 1 : 0) + (toDate ? 1 : 0) + (staffFilter.trim() ? 1 : 0) + (refFilter.trim() ? 1 : 0);
+
+  const clearFilters = () => {
+    setFromDate('');
+    setToDate('');
+    setStaffFilter('');
+    setRefFilter('');
+  };
 
   const filteredBills = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -349,6 +453,88 @@ export default function HistoryScreen() {
     navigateTo('invoice');
   }, [setPendingBillData, navigateTo]);
 
+  // ---- v2.59.0 Phase 6 — CSV export of the FILTERED transactions ----
+  const handleCsv = useCallback(() => {
+    const header = [
+      t('date', language), 'Time', t('typeLabel', language), t('productName', language),
+      t('quantity', language), t('price', language), 'Total', t('reasonLabel', language),
+      t('supplier', language), t('referenceLabel', language), t('notesLabel', language),
+      t('staffLabel', language),
+    ];
+    const rows = filteredTxns.map(x => {
+      const d = new Date(x.createdAt);
+      const time = Number.isNaN(d.getTime()) ? '' :
+        `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      return [
+        String(x.date || ''), time, txnTypeLabel(x.type, language),
+        x.product?.name || '', x.quantity, x.unitPrice, Number(x.totalAmount) || 0,
+        txnReasonLabel(x, language), x.supplier || '', x.referenceNo || '',
+        x.note || '', x.createdBy || '',
+      ];
+    });
+    downloadInventoryCsv(`ps-telecom-transactions-${new Date().toISOString().slice(0, 10)}.csv`, [header, ...rows]);
+    toast.success(t('csvDownloaded', language));
+  }, [filteredTxns, language]);
+
+  // ---- v2.59.0 Phase 6 — printable stock movement report ----
+  const handlePrint = useCallback(() => {
+    const filterLabel = filter === 'ALL' ? 'All' : txnTypeLabel(filter, language);
+    const parts: string[] = [filterLabel];
+    if (fromDate) parts.push(`${t('dateFrom', language)}: ${fromDate}`);
+    if (toDate) parts.push(`${t('dateTo', language)}: ${toDate}`);
+    if (staffFilter.trim()) parts.push(`${t('staffLabel', language)}: ${staffFilter.trim()}`);
+    if (refFilter.trim()) parts.push(`${t('referenceLabel', language)}: ${refFilter.trim()}`);
+    if (search.trim()) parts.push(`"${search.trim()}"`);
+    const revenueTotal = filteredTxns.filter(r => isRevenueSale(r)).reduce((s, r) => s + (Number(r.totalAmount) || 0), 0);
+    const inTotal = filteredTxns.filter(r => r.type === 'STOCK_IN').reduce((s, r) => s + (Number(r.totalAmount) || 0), 0);
+    printTransactionsReport({
+      shopName: shopName || 'PS TELECOM',
+      lang: language,
+      headers: {
+        date: t('date', language),
+        type: t('typeLabel', language),
+        product: t('productName', language),
+        box: t('boxNumber', language),
+        qty: t('quantity', language),
+        unit: t('price', language),
+        total: 'Total',
+        reason: t('reasonLabel', language),
+        supplier: t('supplier', language),
+        ref: t('referenceLabel', language),
+        note: t('notesLabel', language),
+        staff: t('staffLabel', language),
+      },
+      rows: filteredTxns.map(x => {
+        const d = new Date(x.createdAt);
+        const time = Number.isNaN(d.getTime()) ? undefined :
+          `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        const typeClass = x.type === 'STOCK_IN' ? 'in' : x.type === 'SELL' ? 'sell' : x.type === 'STOCK_OUT' ? 'out' : 'other';
+        return {
+          date: String(x.date || ''),
+          time,
+          typeLabel: txnTypeLabel(x.type, language),
+          typeClass,
+          productName: x.product?.name || '—',
+          boxNumber: undefined,
+          quantity: Number(x.quantity) || 0,
+          unitPrice: Number(x.unitPrice) || 0,
+          totalAmount: Number(x.totalAmount) || 0,
+          reasonLabel: txnReasonLabel(x, language),
+          supplier: x.supplier || '',
+          referenceNo: x.referenceNo || '',
+          note: x.note || '',
+          staff: x.createdBy || '',
+        };
+      }),
+      filterSummary: parts.join(' · '),
+      totals: [
+        { label: t('soldAmount', language), value: formatMoney(revenueTotal) },
+        { label: t('stockInLabel', language), value: formatMoney(inTotal) },
+        { label: t('totalItems', language), value: String(filteredTxns.length) },
+      ],
+    });
+  }, [filteredTxns, filter, fromDate, toDate, staffFilter, refFilter, search, language, shopName]);
+
   const filterTabs: { key: FilterType; label: string }[] = [
     { key: 'ALL', label: 'All' },
     { key: 'STOCK_IN', label: t('stockInLabel', language) },
@@ -423,21 +609,120 @@ export default function HistoryScreen() {
           />
         </div>
 
-        {/* Type filter (transactions view only) */}
+        {/* Type filter + Phase 6 actions (transactions view only) */}
         {historyView === 'transactions' && (
-          <div className="flex gap-2 mb-4 overflow-x-auto">
-            {filterTabs.map((tab) => (
+          <>
+            <div className="flex gap-2 mb-2 overflow-x-auto">
+              {filterTabs.map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setFilter(tab.key)}
+                  className={`px-4 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all ${
+                    filter === tab.key ? 'neon-btn-solid' : 'glass-card text-white/60'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* v2.59.0 Phase 6 — advanced filters + CSV + print actions */}
+            <div className="flex items-center gap-2 mb-3">
               <button
-                key={tab.key}
-                onClick={() => setFilter(tab.key)}
-                className={`px-4 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition-all ${
-                  filter === tab.key ? 'neon-btn-solid' : 'glass-card text-white/60'
+                onClick={() => setShowFilters(v => !v)}
+                className={`flex-1 py-2 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+                  showFilters || activeFilterCount > 0 ? 'neon-btn-solid' : 'glass-card text-white/60'
                 }`}
+                aria-expanded={showFilters}
               >
-                {tab.label}
+                <SlidersHorizontal size={13} />
+                {t('filtersLabel', language)}
+                {activeFilterCount > 0 && (
+                  <span className="text-[9px] bg-black/30 text-white px-1.5 py-0.5 rounded-full">{activeFilterCount}</span>
+                )}
               </button>
-            ))}
-          </div>
+              <button
+                onClick={handleCsv}
+                disabled={filteredTxns.length === 0}
+                className="p-2.5 rounded-xl glass-card text-white/60 hover:text-emerald-400 transition-colors disabled:opacity-40"
+                aria-label={t('csvLabel', language)}
+                title={t('csvLabel', language)}
+              >
+                <FileDown size={16} />
+              </button>
+              <button
+                onClick={handlePrint}
+                disabled={filteredTxns.length === 0}
+                className="p-2.5 rounded-xl glass-card text-white/60 hover:text-emerald-400 transition-colors disabled:opacity-40"
+                aria-label={t('printLabel', language)}
+                title={t('printLabel', language)}
+              >
+                <Printer size={16} />
+              </button>
+            </div>
+
+            {showFilters && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="glass-card p-4 mb-4 overflow-hidden"
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[10px] text-white/50 mb-1 block">{t('dateFrom', language)}</label>
+                    <input
+                      type="date"
+                      value={fromDate}
+                      onChange={(e) => setFromDate(e.target.value)}
+                      className="glass-input w-full px-3 py-2 text-xs"
+                      aria-label={t('dateFrom', language)}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-white/50 mb-1 block">{t('dateTo', language)}</label>
+                    <input
+                      type="date"
+                      value={toDate}
+                      onChange={(e) => setToDate(e.target.value)}
+                      className="glass-input w-full px-3 py-2 text-xs"
+                      aria-label={t('dateTo', language)}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-white/50 mb-1 block">{t('staffLabel', language)}</label>
+                    <input
+                      type="text"
+                      value={staffFilter}
+                      onChange={(e) => setStaffFilter(e.target.value)}
+                      placeholder={t('staffLabel', language)}
+                      maxLength={100}
+                      className="glass-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-white/50 mb-1 block">{t('referenceLabel', language)}</label>
+                    <input
+                      type="text"
+                      value={refFilter}
+                      onChange={(e) => setRefFilter(e.target.value)}
+                      placeholder={t('referenceLabel', language)}
+                      maxLength={100}
+                      className="glass-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+                {activeFilterCount > 0 && (
+                  <button
+                    onClick={clearFilters}
+                    className="mt-3 w-full py-2 text-[11px] font-semibold rounded-lg bg-red-500/10 border border-red-500/25 text-red-400 flex items-center justify-center gap-1.5 hover:bg-red-500/20 transition-colors"
+                  >
+                    <X size={12} /> {t('clearFilters', language)}
+                  </button>
+                )}
+              </motion.div>
+            )}
+          </>
         )}
 
         {/* ================= TRANSACTIONS ================= */}

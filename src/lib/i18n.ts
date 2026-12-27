@@ -463,6 +463,43 @@ export type TranslationKeys = {
   nonSaleInfo: string;
   optionalLabel: string;
   referenceLabel: string;
+  // Stock adjustments + history filters — PRD Phase 6 (v2.59.0)
+  adjustments: string;
+  adjustmentsDesc: string;
+  adjNewRequest: string;
+  adjPending: string;
+  adjApproved: string;
+  adjRejected: string;
+  adjAll: string;
+  adjNewQty: string;
+  adjCurrentStock: string;
+  adjReasonPh: string;
+  adjRequestedBy: string;
+  adjDecidedBy: string;
+  adjEmpty: string;
+  adjApproveQ: string;
+  adjRejectQ: string;
+  adjApproveDesc: string;
+  adjRejectDesc: string;
+  adjApprove: string;
+  adjReject: string;
+  adjRequestSent: string;
+  adjApprovedMsg: string;
+  adjRejectedMsg: string;
+  adjDiffLabel: string;
+  adjSameQty: string;
+  adjCorrection: string;
+  adjChangeCol: string;
+  adjRequestFor: string;
+  statusLabel: string;
+  filtersLabel: string;
+  dateFrom: string;
+  dateTo: string;
+  staffLabel: string;
+  clearFilters: string;
+  printLabel: string;
+  csvLabel: string;
+  typeLabel: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -900,6 +937,43 @@ const translations: Record<Language, TranslationKeys> = {
     nonSaleInfo: 'এই এন্ট্রি রেভিনিউ/লাভের হিসাবে যাবে না — শুধু স্টক থেকে কমবে',
     optionalLabel: 'ঐচ্ছিক',
     referenceLabel: 'রেফারেন্স নং',
+    // Stock adjustments + history filters — PRD Phase 6 (v2.59.0)
+    adjustments: 'অ্যাডজাস্টমেন্ট',
+    adjustmentsDesc: 'স্টক ঠিক করার অনুরোধ ও অনুমোদন',
+    adjNewRequest: 'নতুন অনুরোধ',
+    adjPending: 'অপেক্ষমাণ',
+    adjApproved: 'অনুমোদিত',
+    adjRejected: 'প্রত্যাখ্যাত',
+    adjAll: 'সব',
+    adjNewQty: 'নতুন স্টক পরিমাণ',
+    adjCurrentStock: 'বর্তমান স্টক',
+    adjReasonPh: 'কারণ লিখুন (গোনা ভুল, নষ্ট...)',
+    adjRequestedBy: 'অনুরোধকারী',
+    adjDecidedBy: 'সিদ্ধান্ত',
+    adjEmpty: 'কোনো অ্যাডজাস্টমেন্ট নেই',
+    adjApproveQ: 'অনুমোদন করবেন?',
+    adjRejectQ: 'প্রত্যাখ্যান করবেন?',
+    adjApproveDesc: 'স্টক এখনকার সংখ্যায় ঠিক হবে — ইতিহাসে কারেকশন এন্ট্রি যাবে',
+    adjRejectDesc: 'স্টক অপরিবর্তিত থাকবে — অনুরোধ বাতিল হবে',
+    adjApprove: 'অনুমোদন',
+    adjReject: 'প্রত্যাখ্যান',
+    adjRequestSent: 'অ্যাডজাস্টমেন্ট অনুরোধ জমা হয়েছে',
+    adjApprovedMsg: 'অনুমোদিত — স্টক আপডেট হয়েছে',
+    adjRejectedMsg: 'অনুরোধ প্রত্যাখ্যাত হয়েছে',
+    adjDiffLabel: 'পরিবর্তন',
+    adjSameQty: 'নতুন পরিমাণ বর্তমান স্টকের সমান — পরিবর্তন দরকার',
+    adjCorrection: 'কারেকশন',
+    adjChangeCol: 'পূর্ব → নতুন',
+    adjRequestFor: 'স্টক অ্যাডজাস্টমেন্ট চান',
+    statusLabel: 'স্ট্যাটাস',
+    filtersLabel: 'ফিল্টার',
+    dateFrom: 'তারিখ থেকে',
+    dateTo: 'তারিখ পর্যন্ত',
+    staffLabel: 'স্টাফ',
+    clearFilters: 'ফিল্টার মুছুন',
+    printLabel: 'প্রিন্ট',
+    csvLabel: 'CSV',
+    typeLabel: 'ধরন',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1335,6 +1409,43 @@ const translations: Record<Language, TranslationKeys> = {
     nonSaleInfo: 'This entry is excluded from revenue & profit — stock decreases only',
     optionalLabel: 'optional',
     referenceLabel: 'Reference No',
+    // Stock adjustments + history filters — PRD Phase 6 (v2.59.0)
+    adjustments: 'Adjustments',
+    adjustmentsDesc: 'Stock correction requests & approvals',
+    adjNewRequest: 'New Request',
+    adjPending: 'Pending',
+    adjApproved: 'Approved',
+    adjRejected: 'Rejected',
+    adjAll: 'All',
+    adjNewQty: 'New stock quantity',
+    adjCurrentStock: 'Current stock',
+    adjReasonPh: 'Reason (count mismatch, damaged...)',
+    adjRequestedBy: 'Requested by',
+    adjDecidedBy: 'Decided by',
+    adjEmpty: 'No adjustments yet',
+    adjApproveQ: 'Approve adjustment?',
+    adjRejectQ: 'Reject adjustment?',
+    adjApproveDesc: 'Stock will be corrected and a correction entry goes to history',
+    adjRejectDesc: 'Stock stays unchanged — request marked rejected',
+    adjApprove: 'Approve',
+    adjReject: 'Reject',
+    adjRequestSent: 'Adjustment request submitted',
+    adjApprovedMsg: 'Approved — stock updated',
+    adjRejectedMsg: 'Request rejected',
+    adjDiffLabel: 'Change',
+    adjSameQty: 'New quantity equals current stock — nothing to adjust',
+    adjCorrection: 'Correction',
+    adjChangeCol: 'Prev → New',
+    adjRequestFor: 'Request Stock Adjustment',
+    statusLabel: 'Status',
+    filtersLabel: 'Filters',
+    dateFrom: 'From date',
+    dateTo: 'To date',
+    staffLabel: 'Staff',
+    clearFilters: 'Clear filters',
+    printLabel: 'Print',
+    csvLabel: 'CSV',
+    typeLabel: 'Type',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -1770,6 +1881,43 @@ const translations: Record<Language, TranslationKeys> = {
     nonSaleInfo: 'यह एंट्री राजस्व/लाभ में नहीं गिनी जाएगी — केवल स्टॉक घटेगा',
     optionalLabel: 'वैकल्पिक',
     referenceLabel: 'रेफरेंस नं',
+    // Stock adjustments + history filters — PRD Phase 6 (v2.59.0)
+    adjustments: 'एडजस्टमेंट',
+    adjustmentsDesc: 'स्टॉक सुधार अनुरोध और अनुमोदन',
+    adjNewRequest: 'नया अनुरोध',
+    adjPending: 'लंबित',
+    adjApproved: 'अनुमोदित',
+    adjRejected: 'अस्वीकृत',
+    adjAll: 'सभी',
+    adjNewQty: 'नई स्टॉक मात्रा',
+    adjCurrentStock: 'वर्तमान स्टॉक',
+    adjReasonPh: 'कारण लिखें (गिनती गलत, खराब...)',
+    adjRequestedBy: 'अनुरोधकर्ता',
+    adjDecidedBy: 'निर्णय',
+    adjEmpty: 'कोई एडजस्टमेंट नहीं',
+    adjApproveQ: 'अनुमोदन करें?',
+    adjRejectQ: 'अस्वीकार करें?',
+    adjApproveDesc: 'स्टॉक वर्तमान संख्या पर सही होगा — इतिहास में correction एंट्री जाएगी',
+    adjRejectDesc: 'स्टॉक अपरिवर्तित रहेगा — अनुरोध रद्द हो जाएगा',
+    adjApprove: 'अनुमोदन',
+    adjReject: 'अस्वीकार',
+    adjRequestSent: 'एडजस्टमेंट अनुरोध सबमिट हुआ',
+    adjApprovedMsg: 'अनुमोदित — स्टॉक अपडेट हुआ',
+    adjRejectedMsg: 'अनुरोध अस्वीकृत हुआ',
+    adjDiffLabel: 'परिवर्तन',
+    adjSameQty: 'नई मात्रा वर्तमान स्टॉक के बराबर — बदलाव चाहिए',
+    adjCorrection: 'करेक्शन',
+    adjChangeCol: 'पहले → नया',
+    adjRequestFor: 'स्टॉक एडजस्टमेंट चाहें',
+    statusLabel: 'स्थिति',
+    filtersLabel: 'फ़िल्टर',
+    dateFrom: 'तारीख से',
+    dateTo: 'तारीख तक',
+    staffLabel: 'स्टाफ',
+    clearFilters: 'फ़िल्टर हटाएं',
+    printLabel: 'प्रिंट',
+    csvLabel: 'CSV',
+    typeLabel: 'प्रकार',
   },
 };
 

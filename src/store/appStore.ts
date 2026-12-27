@@ -77,6 +77,13 @@ interface AppState {
   // Ephemeral (NOT persisted) — a stale prefill must never outlive the flow.
   scannerPrefillCode: string | null;
   setScannerPrefillCode: (code: string | null) => void;
+
+  // Stock adjustments (v2.59.0 PRD Phase 6) — product handed to the
+  // Adjustments screen so "Request Adjustment" from a product detail page
+  // opens the form with that product already selected. Ephemeral (NOT
+  // persisted) — same no-stale-prefill rule as scannerPrefillCode.
+  adjustmentPrefillProductId: string | null;
+  setAdjustmentPrefillProductId: (id: string | null) => void;
 }
 
 export interface PendingBillData {
@@ -195,6 +202,10 @@ export const useAppStore = create<AppState>()(
       // Scanner prefill (ephemeral — see interface note)
       scannerPrefillCode: null,
       setScannerPrefillCode: (code) => set({ scannerPrefillCode: code }),
+
+      // Adjustment prefill (ephemeral — see interface note)
+      adjustmentPrefillProductId: null,
+      setAdjustmentPrefillProductId: (id) => set({ adjustmentPrefillProductId: id }),
     }),
     {
       name: 'ps-telecom-store',
