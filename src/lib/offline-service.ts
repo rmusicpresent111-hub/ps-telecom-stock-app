@@ -29,6 +29,10 @@ import {
   offlineAdjustments,
   offlineAuditLogs,
   offlineStaffUsers,
+  offlinePurchases,
+  offlinePurchaseItems,
+  offlineGoodsReceipts,
+  offlineGoodsReceiptItems,
   clearOfflineData,
   getOfflineDB,
   type OfflineDBSchema,
@@ -38,7 +42,7 @@ import { generateRecordId } from './id';
 import { notifyLocalDataChanged, notifyLocalWipe } from './sync-events';
 import { computeGst, normalizeGstMode, round2 } from './gst';
 import { Category, Product, Transaction, Expense, CashEntry, ServiceTransaction, ServiceCategoryType, Bill, BillItem, BillingSettings, PaymentMethod, StaffPayment, StaffPaymentKind, Investment, DueEntry, DueScheduleItem, DuePaymentMethod, DuePaymentRecord, DuePaymentPlan, DuePlanFrequency, DuePlanItem, BillTemplateId, ExtraIncome } from './types';
-import type { AuditLog, ProductCode, ProductCodeFormat, ProductCodeKind, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
+import type { AuditLog, GoodsReceipt, GoodsReceiptItem, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
 import { BILL_TEMPLATE_IDS } from './bill-templates';
 
 // ============ DATE HELPERS (local timezone — never use UTC for business days) ============
@@ -98,7 +102,7 @@ function stripSync<T>(row: Record<string, unknown>): T {
  * the cloud on device B.
  */
 async function recordPendingDelete(
-  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories' | 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers',
+  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories' | 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers' | 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems',
   itemId: string,
   userId: string
 ): Promise<void> {
@@ -4581,7 +4585,7 @@ export async function markBillPaidOffline(
 // ============ BACKUP (Local) ============
 
 export async function exportBackupOffline(userId: string) {
-  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, billingSettings] = await Promise.all([
+  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, localPurchases, localPurchaseItems, localGoodsReceipts, localGoodsReceiptItems, billingSettings] = await Promise.all([
     offlineCategories.getAll(userId),
     offlineProducts.getAll(userId),
     offlineTransactions.getAll(userId),
@@ -4598,6 +4602,10 @@ export async function exportBackupOffline(userId: string) {
     offlineAdjustments.getAll(userId),
     offlineAuditLogs.getAll(userId),
     offlineStaffUsers.getAll(userId),
+    offlinePurchases.getAll(userId),
+    offlinePurchaseItems.getAll(userId),
+    offlineGoodsReceipts.getAll(userId),
+    offlineGoodsReceiptItems.getAll(userId),
     getBillingSettingsOffline(userId),
   ]);
 
@@ -4624,6 +4632,12 @@ export async function exportBackupOffline(userId: string) {
     adjustments: localAdjustments.map(r => stripSync(r)),
     auditLogs: localAuditLogs.map(r => stripSync(r)),
     staffUsers: localStaffUsers.map(r => stripSync(r)),
+    // v2.64.0 Master PRD Phase 2 — purchase & receiving stores (optional for
+    // older backups; fresh installs may have empty ones).
+    purchases: localPurchases.map(r => stripSync(r)),
+    purchaseItems: localPurchaseItems.map(r => stripSync(r)),
+    goodsReceipts: localGoodsReceipts.map(r => stripSync(r)),
+    goodsReceiptItems: localGoodsReceiptItems.map(r => stripSync(r)),
     billingSettings,
     exportedAt: new Date().toISOString(),
   };
@@ -4648,6 +4662,11 @@ export async function importBackupOffline(userId: string, backupData: {
   adjustments?: unknown[];
   auditLogs?: unknown[];
   staffUsers?: unknown[];
+  /** v2.64.0 Master PRD Phase 2 — purchase & receiving stores; optional (older backups lack them). */
+  purchases?: unknown[];
+  purchaseItems?: unknown[];
+  goodsReceipts?: unknown[];
+  goodsReceiptItems?: unknown[];
   billingSettings?: unknown;
 }) {
   const now = Date.now();
@@ -4709,11 +4728,15 @@ export async function importBackupOffline(userId: string, backupData: {
   const adjustments = asRows(backupData.adjustments || []);
   const auditLogs = asRows(backupData.auditLogs || []);
   const staffUsers = asRows(backupData.staffUsers || []);
+  const purchases = asRows(backupData.purchases || []);
+  const purchaseItems = asRows(backupData.purchaseItems || []);
+  const goodsReceipts = asRows(backupData.goodsReceipts || []);
+  const goodsReceiptItems = asRows(backupData.goodsReceiptItems || []);
   const billingSettings = (backupData.billingSettings && typeof backupData.billingSettings === 'object')
     ? backupData.billingSettings as Record<string, unknown>
     : null;
 
-  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && !billingSettings) {
+  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && purchases.length === 0 && purchaseItems.length === 0 && goodsReceipts.length === 0 && goodsReceiptItems.length === 0 && !billingSettings) {
     // A settings-only backup (fresh shop, no rows yet) is legitimate — only
     // reject a file that has literally nothing usable.
     throw new Error('Backup file contains no valid data');
@@ -4966,16 +4989,77 @@ export async function importBackupOffline(userId: string, backupData: {
         _dirty: Date.now(),
       } as unknown as OfflineDBSchema['staffUsers']['value'];
     });
+  // v2.64.0 Master PRD Phase 2 — purchase & receiving rows. Every numeric
+  // counter is coerced; status strings are shape-defended so a hand-edited
+  // backup can never inject an unknown PO/receipt status.
+  const PO_STATUSES = ['draft', 'ordered', 'partially_received', 'received', 'cancelled'];
+  const poRows: OfflineDBSchema['purchases']['value'][] = purchases.map(
+    (row) => coerce({
+      ...fixDates(row),
+      userId,
+      poNumber: typeof row.poNumber === 'string' ? row.poNumber : '',
+      supplier: typeof row.supplier === 'string' ? row.supplier : '',
+      status: PO_STATUSES.includes(String(row.status)) ? String(row.status) : 'draft',
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { totalQty: 'int', totalCost: 'num', receivedQty: 'int', damagedQty: 'int' }) as unknown as OfflineDBSchema['purchases']['value']
+  );
+  const pitemRows: OfflineDBSchema['purchaseItems']['value'][] = purchaseItems
+    .filter((r) => typeof r.purchaseId === 'string' && r.purchaseId)
+    .map((row) => coerce({
+      ...fixDates(row),
+      userId,
+      purchaseId: String(row.purchaseId),
+      productId: typeof row.productId === 'string' ? row.productId : '',
+      productName: typeof row.productName === 'string' ? row.productName : '',
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { orderedQty: 'int', unitCost: 'num', receivedQty: 'int', damagedQty: 'int' }) as unknown as OfflineDBSchema['purchaseItems']['value']
+  );
+  const grRows: OfflineDBSchema['goodsReceipts']['value'][] = goodsReceipts
+    .filter((r) => typeof r.purchaseId === 'string' && r.purchaseId)
+    .map((row) => coerce({
+      ...fixDates(row),
+      userId,
+      purchaseId: String(row.purchaseId),
+      receiptNumber: typeof row.receiptNumber === 'string' ? row.receiptNumber : '',
+      status: row.status === 'confirmed' ? 'confirmed' : 'draft',
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { totalReceivedQty: 'int', totalDamagedQty: 'int', totalCost: 'num' }) as unknown as OfflineDBSchema['goodsReceipts']['value']
+  );
+  const griRows: OfflineDBSchema['goodsReceiptItems']['value'][] = goodsReceiptItems
+    .filter((r) => typeof r.receiptId === 'string' && r.receiptId)
+    .map((row) => coerce({
+      ...fixDates(row),
+      userId,
+      receiptId: String(row.receiptId),
+      purchaseId: typeof row.purchaseId === 'string' ? row.purchaseId : '',
+      purchaseItemId: typeof row.purchaseItemId === 'string' ? row.purchaseItemId : '',
+      productId: typeof row.productId === 'string' ? row.productId : '',
+      productName: typeof row.productName === 'string' ? row.productName : '',
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { receivedQty: 'int', damagedQty: 'int', unitCost: 'num' }) as unknown as OfflineDBSchema['goodsReceiptItems']['value']
+  );
 
   // 2. One readwrite transaction across ALL stores: wipe this user's rows,
   //    write the imported ones, swap billingSettings — all or nothing.
   const db = await getOfflineDB();
   const tx = db.transaction(
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'billingSettings'],
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'billingSettings'],
     'readwrite'
   );
 
-  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers'] as const) {
+  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems'] as const) {
     const os = tx.objectStore(store);
     const keys = await os.index('by-userId').getAllKeys(userId);
     for (const key of keys) void os.delete(key);
@@ -4997,6 +5081,10 @@ export async function importBackupOffline(userId: string, backupData: {
   for (const row of adjRows) void tx.objectStore('adjustments').put(row);
   for (const row of logRows) void tx.objectStore('auditLogs').put(row);
   for (const row of staffUserRows) void tx.objectStore('staffUsers').put(row);
+  for (const row of poRows) void tx.objectStore('purchases').put(row);
+  for (const row of pitemRows) void tx.objectStore('purchaseItems').put(row);
+  for (const row of grRows) void tx.objectStore('goodsReceipts').put(row);
+  for (const row of griRows) void tx.objectStore('goodsReceiptItems').put(row);
 
   if (billingSettings) {
     void tx.objectStore('billingSettings').put({
@@ -5043,6 +5131,10 @@ export async function importBackupOffline(userId: string, backupData: {
     addPairs('adjustments', adjRows);
     addPairs('auditLogs', logRows);
     addPairs('staffUsers', staffUserRows);
+    addPairs('purchases', poRows);
+    addPairs('purchaseItems', pitemRows);
+    addPairs('goodsReceipts', grRows);
+    addPairs('goodsReceiptItems', griRows);
     const pdTx = db.transaction('pendingDeletes', 'readwrite');
     const pending = await pdTx.store.getAll();
     for (const p of pending) {
@@ -5757,4 +5849,902 @@ export async function verifyStaffPinOffline(userId: string, name: string, pin: s
   if (hash !== match.pinHash) return null;
   const { pinHash: _ph, ...safe } = stripSync<StaffUser>(match) as StaffUser & { pinHash?: string };
   return safe as StaffUser;
+}
+
+// ============ PURCHASE MANAGEMENT & GOODS RECEIVING (v2.64.0 — Master PRD Phase 2) ============
+//
+// Purchase Orders (PO) + Goods Receipts (GRN). Design rules (Master PRD +
+// Phase-1 audit Part D):
+//   • Draft POs and draft receipts move ZERO stock — only a CONFIRMED receipt
+//     mints immutable STOCK_IN transactions (previousStock/newStock audit).
+//   • Confirm is an idempotent, atomic, in-tx re-checked operation: the receipt
+//     status is re-read INSIDE the transaction, so a double-tap or a second
+//     device can never double-count stock (same pattern as confirmDraftBill).
+//   • Partial receiving is first-class (multi sessions), excess receiving is
+//     allowed and surfaced (ordered vs received counters), damaged qty is
+//     RECORDED on the receipt/PO lines but never stocked (Phase-4 decision R4).
+//   • History is never deleted: confirmed receipts are permanent; deletes exist
+//     for DRAFTS only. Cancelled POs keep their history.
+//   • FIFO: receiving cost flows into the standard FIFO consumption chain via
+//     the STOCK_IN row's unitPrice (same semantics as the Stock In screen).
+
+/** PO-<DDMMYY>-<NNNN> / GRN-<DDMMYY>-<NNNN> per-day sequence, collision-checked
+ *  against every existing row — allocated INSIDE the caller's atomic tx. */
+function nextPurchaseNumberFromRows(
+  rows: { poNumber?: string }[],
+  prefix: string
+): string {
+  const now = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  const dayKey = `${p(now.getDate())}${p(now.getMonth() + 1)}${String(now.getFullYear()).slice(-2)}`;
+  const dayPrefix = `${prefix}-${dayKey}-`;
+  let maxSeq = 0;
+  const taken = new Set<string>();
+  for (const r of rows) {
+    const num = typeof r.poNumber === 'string' ? r.poNumber : '';
+    if (num.startsWith(dayPrefix)) {
+      taken.add(num);
+      const seq = parseInt(num.slice(dayPrefix.length), 10);
+      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+    }
+  }
+  let seq = maxSeq + 1;
+  let candidate = `${dayPrefix}${String(seq).padStart(4, '0')}`;
+  while (taken.has(candidate)) {
+    seq += 1;
+    candidate = `${dayPrefix}${String(seq).padStart(4, '0')}`;
+  }
+  return candidate;
+}
+
+function nextReceiptNumberFromRows(
+  rows: { receiptNumber?: string }[],
+  prefix: string
+): string {
+  const now = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  const dayKey = `${p(now.getDate())}${p(now.getMonth() + 1)}${String(now.getFullYear()).slice(-2)}`;
+  const dayPrefix = `${prefix}-${dayKey}-`;
+  let maxSeq = 0;
+  const taken = new Set<string>();
+  for (const r of rows) {
+    const num = typeof r.receiptNumber === 'string' ? r.receiptNumber : '';
+    if (num.startsWith(dayPrefix)) {
+      taken.add(num);
+      const seq = parseInt(num.slice(dayPrefix.length), 10);
+      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+    }
+  }
+  let seq = maxSeq + 1;
+  let candidate = `${dayPrefix}${String(seq).padStart(4, '0')}`;
+  while (taken.has(candidate)) {
+    seq += 1;
+    candidate = `${dayPrefix}${String(seq).padStart(4, '0')}`;
+  }
+  return candidate;
+}
+
+export interface PurchaseLineInput {
+  productId: string;
+  orderedQty: number;
+  unitCost: number;
+}
+
+const RECEIVABLE_PO_STATUSES = ['ordered', 'partially_received', 'received'];
+
+function cleanSupplier(v: unknown): string {
+  return String(v ?? '').trim().slice(0, 100);
+}
+
+function cleanOptionalStr(v: unknown, max: number): string | undefined {
+  const s = String(v ?? '').trim().slice(0, max);
+  return s ? s : undefined;
+}
+
+/**
+ * Create a Purchase Order (draft or ordered). The PO number is allocated
+ * INSIDE the atomic tx; every product line is validated against the products
+ * store in the same tx. Draft POs never touch stock.
+ */
+export async function createPurchaseOrderOffline(input: {
+  userId: string;
+  supplier: string;
+  supplierPhone?: string;
+  expectedDate?: string;
+  note?: string;
+  items: PurchaseLineInput[];
+  status?: 'draft' | 'ordered';
+  createdBy?: string;
+}): Promise<{ purchase: PurchaseOrder; items: PurchaseItem[] }> {
+  const userId = input.userId;
+  const supplier = cleanSupplier(input.supplier);
+  if (!supplier) throw new Error('Supplier name is required');
+  const status = input.status === 'ordered' ? 'ordered' : 'draft';
+
+  // Normalize lines first (dedupe by product — a PO line per product).
+  const lineMap = new Map<string, { orderedQty: number; unitCost: number }>();
+  for (const raw of Array.isArray(input.items) ? input.items : []) {
+    const productId = String(raw?.productId ?? '').trim();
+    if (!productId) continue;
+    const qty = Math.floor(Number(raw?.orderedQty));
+    const cost = Number(raw?.unitCost ?? 0);
+    if (!Number.isFinite(qty) || qty <= 0) throw new Error('Ordered quantity must be a positive whole number');
+    if (!Number.isFinite(cost) || cost < 0) throw new Error('Unit cost cannot be negative');
+    const prev = lineMap.get(productId);
+    if (prev) {
+      // Same product twice → merge quantities at the LAST entered cost.
+      lineMap.set(productId, { orderedQty: prev.orderedQty + qty, unitCost: cost });
+    } else {
+      lineMap.set(productId, { orderedQty: qty, unitCost: cost });
+    }
+  }
+  if (lineMap.size === 0) throw new Error('Add at least one product to the purchase order');
+
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['purchases', 'purchaseItems', 'products'], 'readwrite');
+  const poStore = tx.objectStore('purchases');
+  const piStore = tx.objectStore('purchaseItems');
+  const prodStore = tx.objectStore('products');
+
+  const existingPos = (await poStore.index('by-userId').getAll(userId)) as OfflineDBSchema['purchases']['value'][];
+  const poNumber = nextPurchaseNumberFromRows(existingPos, 'PO');
+
+  const itemId = generateRecordId();
+  const totalQty = [...lineMap.values()].reduce((s, l) => s + l.orderedQty, 0);
+  const totalCost = round2([...lineMap.values()].reduce((s, l) => s + l.orderedQty * l.unitCost, 0));
+
+  const purchase = {
+    id: itemId,
+    userId,
+    poNumber,
+    supplier,
+    ...(cleanOptionalStr(input.supplierPhone, 30) ? { supplierPhone: cleanOptionalStr(input.supplierPhone, 30) } : {}),
+    ...(cleanOptionalStr(input.expectedDate, 10) ? { expectedDate: cleanOptionalStr(input.expectedDate, 10) } : {}),
+    ...(cleanOptionalStr(input.note, 300) ? { note: cleanOptionalStr(input.note, 300) } : {}),
+    status,
+    totalQty,
+    totalCost,
+    receivedQty: 0,
+    damagedQty: 0,
+    ...(String(input.createdBy ?? '').trim() ? { createdBy: String(input.createdBy).trim().slice(0, 100) } : {}),
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['purchases']['value'];
+  poStore.put(purchase);
+
+  const items: OfflineDBSchema['purchaseItems']['value'][] = [];
+  for (const [productId, line] of lineMap) {
+    const product = await prodStore.get(productId);
+    if (!product || product.userId !== userId) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('One of the ordered products no longer exists');
+    }
+    items.push({
+      id: generateRecordId(),
+      userId,
+      purchaseId: purchase.id,
+      productId,
+      productName: product.name,
+      orderedQty: line.orderedQty,
+      unitCost: line.unitCost,
+      receivedQty: 0,
+      damagedQty: 0,
+      createdAt: now,
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    } as OfflineDBSchema['purchaseItems']['value']);
+  }
+  for (const row of items) piStore.put(row);
+  await tx.done;
+
+  notifyLocalDataChanged(userId);
+  void appendAuditLog({
+    userId,
+    actor: String(input.createdBy ?? '').trim().slice(0, 100),
+    action: 'purchase.create',
+    entityType: 'purchase',
+    entityId: purchase.id,
+    summary: `${poNumber} · ${supplier} · ${items.length} item(s) · qty ${totalQty} (${status})`,
+  });
+  return {
+    purchase: stripSync<PurchaseOrder>(purchase),
+    items: items.map((r) => stripSync<PurchaseItem>(r)),
+  };
+}
+
+/** Edit a DRAFT purchase order (header and/or full line replacement).
+ *  Only drafts are editable — an ordered PO is a sent document. */
+export async function updatePurchaseDraftOffline(input: {
+  userId: string;
+  purchaseId: string;
+  supplier?: string;
+  supplierPhone?: string;
+  expectedDate?: string;
+  note?: string;
+  items?: PurchaseLineInput[];
+}): Promise<{ purchase: PurchaseOrder; items: PurchaseItem[] }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['purchases', 'purchaseItems', 'products'], 'readwrite');
+  const poStore = tx.objectStore('purchases');
+  const piStore = tx.objectStore('purchaseItems');
+
+  const po = await poStore.get(input.purchaseId);
+  if (!po || po.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Purchase order not found');
+  }
+  if (po.status !== 'draft') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Only draft purchase orders can be edited');
+  }
+
+  let updated: OfflineDBSchema['purchases']['value'] = {
+    ...po,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  };
+  if (input.supplier !== undefined) {
+    const supplier = cleanSupplier(input.supplier);
+    if (!supplier) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('Supplier name is required');
+    }
+    updated = { ...updated, supplier };
+  }
+  if (input.supplierPhone !== undefined) {
+    const phone = cleanOptionalStr(input.supplierPhone, 30);
+    updated = phone ? { ...updated, supplierPhone: phone } : { ...updated, supplierPhone: undefined };
+  }
+  if (input.expectedDate !== undefined) {
+    const d = cleanOptionalStr(input.expectedDate, 10);
+    updated = d ? { ...updated, expectedDate: d } : { ...updated, expectedDate: undefined };
+  }
+  if (input.note !== undefined) {
+    const note = cleanOptionalStr(input.note, 300);
+    updated = note ? { ...updated, note } : { ...updated, note: undefined };
+  }
+
+  let finalItems: OfflineDBSchema['purchaseItems']['value'][];
+  if (input.items !== undefined) {
+    // Full replacement (drafts have zero receipts, so counters are always 0).
+    const lineMap = new Map<string, { orderedQty: number; unitCost: number }>();
+    for (const raw of Array.isArray(input.items) ? input.items : []) {
+      const productId = String(raw?.productId ?? '').trim();
+      if (!productId) continue;
+      const qty = Math.floor(Number(raw?.orderedQty));
+      const cost = Number(raw?.unitCost ?? 0);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new Error('Ordered quantity must be a positive whole number');
+      }
+      if (!Number.isFinite(cost) || cost < 0) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new Error('Unit cost cannot be negative');
+      }
+      const prev = lineMap.get(productId);
+      lineMap.set(productId, prev ? { orderedQty: prev.orderedQty + qty, unitCost: cost } : { orderedQty: qty, unitCost: cost });
+    }
+    if (lineMap.size === 0) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new Error('Add at least one product to the purchase order');
+    }
+    // Remove old lines, write the new ones.
+    const oldKeys = await piStore.index('by-purchaseId').getAllKeys(po.id);
+    for (const k of oldKeys) piStore.delete(k);
+    finalItems = [];
+    for (const [productId, line] of lineMap) {
+      const product = await tx.objectStore('products').get(productId);
+      if (!product || product.userId !== input.userId) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new Error('One of the ordered products no longer exists');
+      }
+      finalItems.push({
+        id: generateRecordId(),
+        userId: input.userId,
+        purchaseId: po.id,
+        productId,
+        productName: product.name,
+        orderedQty: line.orderedQty,
+        unitCost: line.unitCost,
+        receivedQty: 0,
+        damagedQty: 0,
+        createdAt: now,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['purchaseItems']['value']);
+    }
+    updated = {
+      ...updated,
+      totalQty: finalItems.reduce((s, l) => s + l.orderedQty, 0),
+      totalCost: round2(finalItems.reduce((s, l) => s + l.orderedQty * l.unitCost, 0)),
+    };
+    for (const row of finalItems) piStore.put(row);
+  } else {
+    finalItems = (await piStore.index('by-purchaseId').getAll(po.id)) as OfflineDBSchema['purchaseItems']['value'][];
+    finalItems = finalItems.filter((r) => r.userId === input.userId);
+  }
+
+  poStore.put(updated);
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  return {
+    purchase: stripSync<PurchaseOrder>(updated),
+    items: finalItems.map((r) => stripSync<PurchaseItem>(r)),
+  };
+}
+
+/** Draft → ordered ("send the order"). Status re-checked inside the tx so a
+ *  double-tap or a stale screen can never re-send a cancelled/received PO. */
+export async function sendPurchaseOrderOffline(input: {
+  userId: string;
+  purchaseId: string;
+  sentBy?: string;
+}): Promise<{ purchase: PurchaseOrder }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['purchases'], 'readwrite');
+  const poStore = tx.objectStore('purchases');
+  const po = await poStore.get(input.purchaseId);
+  if (!po || po.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Purchase order not found');
+  }
+  if (po.status !== 'draft') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Only draft purchase orders can be sent');
+  }
+  const updated = {
+    ...po,
+    status: 'ordered' as const,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['purchases']['value'];
+  poStore.put(updated);
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: String(input.sentBy ?? '').trim().slice(0, 100),
+    action: 'purchase.send',
+    entityType: 'purchase',
+    entityId: po.id,
+    summary: `${po.poNumber} → ordered (${po.supplier})`,
+  });
+  return { purchase: stripSync<PurchaseOrder>(updated) };
+}
+
+/** Cancel a PO (from draft/ordered/partially_received — never from received).
+ *  NEVER creates or reverses stock; already-received goods stay received. */
+export async function cancelPurchaseOrderOffline(input: {
+  userId: string;
+  purchaseId: string;
+  reason?: string;
+  cancelledBy?: string;
+}): Promise<{ purchase: PurchaseOrder }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['purchases'], 'readwrite');
+  const poStore = tx.objectStore('purchases');
+  const po = await poStore.get(input.purchaseId);
+  if (!po || po.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Purchase order not found');
+  }
+  if (po.status === 'received') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('A fully received purchase order cannot be cancelled');
+  }
+  if (po.status === 'cancelled') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Purchase order is already cancelled');
+  }
+  const updated = {
+    ...po,
+    status: 'cancelled' as const,
+    cancelledAt: now,
+    ...(cleanOptionalStr(input.reason, 200) ? { cancelReason: cleanOptionalStr(input.reason, 200) } : {}),
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['purchases']['value'];
+  poStore.put(updated);
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: String(input.cancelledBy ?? '').trim().slice(0, 100),
+    action: 'purchase.cancel',
+    entityType: 'purchase',
+    entityId: po.id,
+    summary: `${po.poNumber} cancelled${input.reason ? ` — ${String(input.reason).slice(0, 80)}` : ''}`,
+  });
+  return { purchase: stripSync<PurchaseOrder>(updated) };
+}
+
+/** Delete a DRAFT purchase order (drafts only — ordered/received POs are
+ *  history). Refuses if any receipt references the PO. */
+export async function deletePurchaseDraftOffline(input: {
+  userId: string;
+  purchaseId: string;
+}): Promise<{ success: boolean }> {
+  const db = await getOfflineDB();
+  const po = await db.get('purchases', input.purchaseId);
+  if (!po || po.userId !== input.userId) throw new Error('Purchase order not found');
+  if (po.status !== 'draft') throw new Error('Only draft purchase orders can be deleted');
+  const receipts = (await db.getAllFromIndex('goodsReceipts', 'by-purchaseId', input.purchaseId))
+    .filter((r) => r.userId === input.userId);
+  if (receipts.length > 0) throw new Error('This purchase order has receipts — cancel it instead');
+  const items = (await db.getAllFromIndex('purchaseItems', 'by-purchaseId', input.purchaseId))
+    .filter((r) => r.userId === input.userId);
+  for (const it of items) {
+    await offlinePurchaseItems.delete(it.id);
+    await recordPendingDelete('purchaseItems', it.id, input.userId);
+  }
+  await offlinePurchases.delete(input.purchaseId);
+  await recordPendingDelete('purchases', input.purchaseId, input.userId);
+  notifyLocalDataChanged(input.userId);
+  return { success: true };
+}
+
+/** Shared confirm core — runs INSIDE the caller's atomic tx. Re-reads the
+ *  receipt, PO, items and products, mints one STOCK_IN per stocked line,
+ *  updates counters, and resolves the PO status. Idempotency/duplicate
+ *  prevention lives here: the receipt MUST be in 'draft' status or the tx
+ *  aborts (double-tap / double-device can never double-count stock). */
+type PurchaseStores = 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems' | 'products' | 'transactions';
+type PurchaseTx = import('idb').IDBPTransaction<OfflineDBSchema, PurchaseStores[], 'readwrite'>;
+
+async function applyReceiptConfirmInTx(
+  tx: PurchaseTx,
+  input: { receiptIdRef: string; userId: string; receivedBy?: string }
+): Promise<{ receipt: OfflineDBSchema['goodsReceipts']['value']; items: OfflineDBSchema['goodsReceiptItems']['value'][] }> {
+  const receiptStore = tx.objectStore('goodsReceipts');
+  const receiptItemStore = tx.objectStore('goodsReceiptItems');
+  const poStore = tx.objectStore('purchases');
+  const piStore = tx.objectStore('purchaseItems');
+  const prodStore = tx.objectStore('products');
+  const txnStore = tx.objectStore('transactions');
+
+  const receipt = await receiptStore.get(input.receiptIdRef);
+  if (!receipt || receipt.userId !== input.userId) {
+    tx.abort();
+    throw new Error('Receipt not found');
+  }
+  // DUPLICATE RECEIVING PREVENTION (audit risk R2): only a draft receipt can
+  // be confirmed. A second confirm attempt aborts the whole tx — stock was
+  // already applied exactly once and can never be applied twice.
+  if (receipt.status !== 'draft') {
+    tx.abort();
+    throw new Error('This receipt was already confirmed — stock was already added');
+  }
+  const po = await poStore.get(receipt.purchaseId);
+  if (!po || po.userId !== input.userId) {
+    tx.abort();
+    throw new Error('Purchase order not found');
+  }
+  if (!RECEIVABLE_PO_STATUSES.includes(po.status)) {
+    tx.abort();
+    throw new Error(
+      po.status === 'draft'
+        ? 'Send the purchase order (draft → ordered) before receiving goods'
+        : 'This purchase order is cancelled — goods cannot be received against it'
+    );
+  }
+
+  const now = new Date().toISOString();
+  const receivedBy = String(input.receivedBy ?? '').trim().slice(0, 100);
+  const lineRows = (await receiptItemStore.index('by-receiptId').getAll(receipt.id))
+    .filter((r) => r.userId === input.userId);
+  if (lineRows.length === 0) {
+    tx.abort();
+    throw new Error('This receipt has no lines to receive');
+  }
+
+  const transactionIds: string[] = [];
+  let totalReceived = 0;
+  let totalDamaged = 0;
+  let totalCost = 0;
+
+  for (const line of lineRows) {
+    const pItem = await piStore.get(line.purchaseItemId);
+    if (!pItem || pItem.userId !== input.userId || pItem.purchaseId !== receipt.purchaseId) {
+      tx.abort();
+      throw new Error('A receipt line no longer matches its purchase order');
+    }
+    const product = await prodStore.get(line.productId);
+    if (!product || product.userId !== input.userId) {
+      tx.abort();
+      throw new Error(`Product "${line.productName}" no longer exists — cannot receive`);
+    }
+    const receivedQty = Math.max(0, Math.floor(Number(line.receivedQty) || 0));
+    const damagedQty = Math.max(0, Math.floor(Number(line.damagedQty) || 0));
+    const unitCost = Math.max(0, Number(line.unitCost) || 0);
+
+    if (receivedQty > 0) {
+      // Mint ONE immutable STOCK_IN row per stocked line (previousStock →
+      // newStock audit trail; supplier/reference/note trace the GRN+PO).
+      const txId = generateRecordId();
+      const txnRow = {
+        id: txId,
+        productId: product.id,
+        type: 'STOCK_IN' as const,
+        quantity: receivedQty,
+        unitPrice: unitCost,
+        totalAmount: round2(unitCost * receivedQty),
+        date: localDateStr(new Date(now)),
+        userId: input.userId,
+        createdAt: now,
+        previousStock: product.quantity || 0,
+        newStock: (product.quantity || 0) + receivedQty,
+        supplier: po.supplier,
+        referenceNo: receipt.invoiceNo || po.poNumber,
+        note: `GRN ${receipt.receiptNumber} · PO ${po.poNumber}`,
+        purchaseId: po.id,
+        receiptId: receipt.id,
+        ...(receivedBy ? { createdBy: receivedBy } : {}),
+        product: {
+          id: product.id,
+          name: product.name,
+          // Snapshot the RECEIVING cost — FIFO consumes this as the newest lot.
+          purchasePrice: unitCost,
+          sellingPrice: product.sellingPrice,
+        },
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['transactions']['value'];
+      txnStore.put(txnRow);
+      transactionIds.push(txId);
+      totalReceived += receivedQty;
+      totalCost += unitCost * receivedQty;
+
+      // Stock + "last purchase price" move exactly like createTransactionOffline.
+      await prodStore.put({
+        ...product,
+        quantity: (product.quantity || 0) + receivedQty,
+        purchasePrice: unitCost > 0 ? unitCost : product.purchasePrice,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['products']['value']);
+
+      await piStore.put({
+        ...pItem,
+        receivedQty: (pItem.receivedQty || 0) + receivedQty,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['purchaseItems']['value']);
+    }
+
+    if (damagedQty > 0) {
+      // Damaged units are RECORDED (receipt + PO line) but never stocked —
+      // the damaged-stock inventory state is the Phase 4 decision (R4).
+      const freshPi = (await piStore.get(line.purchaseItemId))!;
+      await piStore.put({
+        ...freshPi,
+        damagedQty: (freshPi.damagedQty || 0) + damagedQty,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['purchaseItems']['value']);
+      totalDamaged += damagedQty;
+    }
+  }
+
+  // Refresh the PO from the authoritative item counters (recompute — never
+  // trust stale header counters).
+  const poItems = (await piStore.index('by-purchaseId').getAll(po.id))
+    .filter((r) => r.userId === input.userId);
+  const poReceived = poItems.reduce((s, r) => s + (r.receivedQty || 0), 0);
+  const poDamaged = poItems.reduce((s, r) => s + (r.damagedQty || 0), 0);
+  const allFullyReceived = poItems.every((r) => (r.receivedQty || 0) >= (r.orderedQty || 0));
+  const nextStatus: 'received' | 'partially_received' =
+    allFullyReceived || po.status === 'received' ? 'received' : 'partially_received';
+
+  const updatedPo = {
+    ...po,
+    status: nextStatus,
+    receivedQty: poReceived,
+    damagedQty: poDamaged,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['purchases']['value'];
+  poStore.put(updatedPo);
+
+  const confirmedReceipt = {
+    ...receipt,
+    status: 'confirmed' as const,
+    totalReceivedQty: totalReceived,
+    totalDamagedQty: totalDamaged,
+    totalCost: round2(totalCost),
+    transactionIds,
+    ...(receivedBy ? { receivedBy } : {}),
+    confirmedAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['goodsReceipts']['value'];
+  receiptStore.put(confirmedReceipt);
+
+  return { receipt: confirmedReceipt, items: lineRows };
+}
+
+/**
+ * Create a Goods Receipt (GRN) against a Purchase Order.
+ *  - confirm:false → saves a DRAFT (zero stock effect; confirm later).
+ *  - confirm:true  → creates AND confirms in ONE atomic tx (stock applied).
+ * Lines with receivedQty=0 AND damagedQty=0 are dropped; at least one
+ * non-zero line is required.
+ */
+export async function createGoodsReceiptOffline(input: {
+  userId: string;
+  purchaseId: string;
+  invoiceNo?: string;
+  note?: string;
+  receivedBy?: string;
+  confirm: boolean;
+  lines: { purchaseItemId: string; receivedQty: number; damagedQty?: number; unitCost?: number }[];
+}): Promise<{ receipt: GoodsReceipt; items: GoodsReceiptItem[] }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+
+  const prePo = await db.get('purchases', input.purchaseId);
+  if (!prePo || prePo.userId !== input.userId) throw new Error('Purchase order not found');
+  if (!RECEIVABLE_PO_STATUSES.includes(prePo.status)) {
+    throw new Error(
+      prePo.status === 'draft'
+        ? 'Send the purchase order (draft → ordered) before receiving goods'
+        : 'This purchase order is cancelled — goods cannot be received against it'
+    );
+  }
+
+  const poItems = (await db.getAllFromIndex('purchaseItems', 'by-purchaseId', input.purchaseId))
+    .filter((r) => r.userId === input.userId);
+  const itemById = new Map(poItems.map((r) => [r.id, r]));
+
+  // Normalize lines: drop zero lines, dedupe by purchase item, default cost.
+  const lineMap = new Map<string, { receivedQty: number; damagedQty: number; unitCost: number }>();
+  for (const raw of Array.isArray(input.lines) ? input.lines : []) {
+    const pid = String(raw?.purchaseItemId ?? '').trim();
+    if (!pid) continue;
+    const receivedQty = Math.floor(Number(raw?.receivedQty) || 0);
+    const damagedQty = Math.floor(Number(raw?.damagedQty) || 0);
+    if (!Number.isFinite(receivedQty) || receivedQty < 0 || !Number.isFinite(damagedQty) || damagedQty < 0) {
+      throw new Error('Received/damaged quantities must be non-negative whole numbers');
+    }
+    if (receivedQty === 0 && damagedQty === 0) continue;
+    const pItem = itemById.get(pid);
+    if (!pItem) throw new Error('A receipt line does not belong to this purchase order');
+    const unitCost = raw?.unitCost === undefined || raw?.unitCost === null || Number.isNaN(Number(raw.unitCost))
+      ? pItem.unitCost
+      : Math.max(0, Number(raw.unitCost));
+    if (unitCost < 0) throw new Error('Unit cost cannot be negative');
+    const prev = lineMap.get(pid);
+    if (prev) {
+      lineMap.set(pid, {
+        receivedQty: prev.receivedQty + receivedQty,
+        damagedQty: prev.damagedQty + damagedQty,
+        unitCost,
+      });
+    } else {
+      lineMap.set(pid, { receivedQty, damagedQty, unitCost });
+    }
+  }
+  if (lineMap.size === 0) throw new Error('Enter received or damaged quantity for at least one item');
+
+  const tx = db.transaction(
+    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions'],
+    'readwrite'
+  ) as unknown as PurchaseTx;
+  const grStore = tx.objectStore('goodsReceipts');
+  const griStore = tx.objectStore('goodsReceiptItems');
+
+  const existingGrns = (await grStore.index('by-userId').getAll(input.userId)) as OfflineDBSchema['goodsReceipts']['value'][];
+  const receiptNumber = nextReceiptNumberFromRows(existingGrns, 'GRN');
+
+  const receiptId = generateRecordId();
+  const receipt = {
+    id: receiptId,
+    userId: input.userId,
+    purchaseId: input.purchaseId,
+    receiptNumber,
+    status: 'draft' as const,
+    supplier: prePo.supplier,
+    totalReceivedQty: 0,
+    totalDamagedQty: 0,
+    totalCost: 0,
+    ...(cleanOptionalStr(input.invoiceNo, 100) ? { invoiceNo: cleanOptionalStr(input.invoiceNo, 100) } : {}),
+    ...(cleanOptionalStr(input.note, 300) ? { note: cleanOptionalStr(input.note, 300) } : {}),
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['goodsReceipts']['value'];
+  grStore.put(receipt);
+
+  const items: OfflineDBSchema['goodsReceiptItems']['value'][] = [];
+  for (const [pid, line] of lineMap) {
+    const pItem = itemById.get(pid)!;
+    items.push({
+      id: generateRecordId(),
+      userId: input.userId,
+      receiptId,
+      purchaseId: input.purchaseId,
+      purchaseItemId: pid,
+      productId: pItem.productId,
+      productName: pItem.productName,
+      receivedQty: line.receivedQty,
+      damagedQty: line.damagedQty,
+      unitCost: line.unitCost,
+      createdAt: now,
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    } as OfflineDBSchema['goodsReceiptItems']['value']);
+  }
+  for (const row of items) griStore.put(row);
+
+  let finalReceipt = receipt;
+  if (input.confirm) {
+    // Create + confirm in the SAME tx — stock applies or nothing commits.
+    const applied = await applyReceiptConfirmInTx(tx, {
+      receiptIdRef: receiptId,
+      userId: input.userId,
+      receivedBy: input.receivedBy,
+    });
+    finalReceipt = applied.receipt;
+  }
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  if (input.confirm) {
+    void appendAuditLog({
+      userId: input.userId,
+      actor: String(input.receivedBy ?? '').trim().slice(0, 100),
+      action: 'purchase.receive',
+      entityType: 'goodsReceipt',
+      entityId: receiptId,
+      summary: `${receiptNumber} · PO ${prePo.poNumber} · +${finalReceipt.totalReceivedQty} stocked, ${finalReceipt.totalDamagedQty} damaged`,
+    });
+  }
+  return {
+    receipt: stripSync<GoodsReceipt>(finalReceipt),
+    items: items.map((r) => stripSync<GoodsReceiptItem>(r)),
+  };
+}
+
+/** Confirm a DRAFT goods receipt → stock applies (idempotent, atomic). */
+export async function confirmGoodsReceiptOffline(input: {
+  userId: string;
+  receiptId: string;
+  confirmedBy?: string;
+}): Promise<{ receipt: GoodsReceipt; items: GoodsReceiptItem[] }> {
+  const db = await getOfflineDB();
+  const tx = db.transaction(
+    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions'],
+    'readwrite'
+  ) as unknown as PurchaseTx;
+  const applied = await applyReceiptConfirmInTx(tx, {
+    receiptIdRef: input.receiptId,
+    userId: input.userId,
+    receivedBy: input.confirmedBy,
+  });
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: String(input.confirmedBy ?? '').trim().slice(0, 100),
+    action: 'purchase.receive',
+    entityType: 'goodsReceipt',
+    entityId: applied.receipt.id,
+    summary: `${applied.receipt.receiptNumber} confirmed · +${applied.receipt.totalReceivedQty} stocked, ${applied.receipt.totalDamagedQty} damaged`,
+  });
+  return {
+    receipt: stripSync<GoodsReceipt>(applied.receipt),
+    items: applied.items.map((r) => stripSync<GoodsReceiptItem>(r)),
+  };
+}
+
+/** Delete a DRAFT receipt (no stock effect). Confirmed receipts are permanent. */
+export async function deleteGoodsReceiptDraftOffline(input: {
+  userId: string;
+  receiptId: string;
+}): Promise<{ success: boolean }> {
+  const db = await getOfflineDB();
+  const receipt = await db.get('goodsReceipts', input.receiptId);
+  if (!receipt || receipt.userId !== input.userId) throw new Error('Receipt not found');
+  if (receipt.status !== 'draft') throw new Error('Confirmed receipts are permanent and cannot be deleted');
+  const items = (await db.getAllFromIndex('goodsReceiptItems', 'by-receiptId', input.receiptId))
+    .filter((r) => r.userId === input.userId);
+  for (const it of items) {
+    await offlineGoodsReceiptItems.delete(it.id);
+    await recordPendingDelete('goodsReceiptItems', it.id, input.userId);
+  }
+  await offlineGoodsReceipts.delete(input.receiptId);
+  await recordPendingDelete('goodsReceipts', input.receiptId, input.userId);
+  notifyLocalDataChanged(input.userId);
+  return { success: true };
+}
+
+/** All purchase orders for the user, newest first. */
+export async function listPurchasesOffline(userId: string): Promise<PurchaseOrder[]> {
+  const rows = await offlinePurchases.getAll(userId);
+  return rows
+    .map((r) => stripSync<PurchaseOrder>(r))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+/** Full detail: PO + its items + its receipts (each with its lines). */
+export async function getPurchaseDetailOffline(userId: string, purchaseId: string): Promise<{
+  purchase: PurchaseOrder;
+  items: PurchaseItem[];
+  receipts: (GoodsReceipt & { items: GoodsReceiptItem[] })[];
+} | null> {
+  const po = await db_getPurchase(userId, purchaseId);
+  if (!po) return null;
+  const items = (await offlinePurchaseItems.getByPurchase(userId, purchaseId))
+    .map((r) => stripSync<PurchaseItem>(r));
+  const receiptsRaw = (await offlineGoodsReceipts.getByPurchase(userId, purchaseId))
+    .map((r) => stripSync<GoodsReceipt>(r))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const receipts = [] as (GoodsReceipt & { items: GoodsReceiptItem[] })[];
+  for (const r of receiptsRaw) {
+    const lines = (await offlineGoodsReceiptItems.getByReceipt(userId, r.id))
+      .map((x) => stripSync<GoodsReceiptItem>(x));
+    receipts.push({ ...r, items: lines });
+  }
+  return { purchase: po, items, receipts };
+}
+
+async function db_getPurchase(userId: string, purchaseId: string): Promise<PurchaseOrder | null> {
+  const row = await offlinePurchases.getById(purchaseId);
+  if (!row || row.userId !== userId) return null;
+  return stripSync<PurchaseOrder>(row);
+}
+
+/** All goods receipts (any PO), newest first — the receiving history. */
+export async function listGoodsReceiptsOffline(userId: string): Promise<GoodsReceipt[]> {
+  const rows = await offlineGoodsReceipts.getAll(userId);
+  return rows
+    .map((r) => stripSync<GoodsReceipt>(r))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+/** Supplier name suggestions: distinct PO + STOCK_IN suppliers (capped). */
+export async function suggestSuppliersOffline(userId: string): Promise<string[]> {
+  const names = new Set<string>();
+  for (const po of await offlinePurchases.getAll(userId)) {
+    const s = String(po.supplier || '').trim();
+    if (s) names.add(s);
+  }
+  const txns = await offlineTransactions.getAll(userId);
+  for (const t of txns) {
+    if (t.type !== 'STOCK_IN') continue;
+    const s = String(t.supplier || '').trim();
+    if (s) names.add(s);
+  }
+  return [...names].sort((a, b) => a.localeCompare(b)).slice(0, 50);
 }

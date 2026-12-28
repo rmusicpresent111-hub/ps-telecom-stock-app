@@ -16,6 +16,7 @@ export type AdminSection =
   | 'cash'
   | 'invest'
   | 'products'
+  | 'purchases' // v2.64.0 — Master PRD Phase 2: Purchase Orders & Goods Receiving
   | 'categories' // v2.48.0 — Manage Categories (drawer + desktop sidebar)
   | 'bills'
   | 'due'

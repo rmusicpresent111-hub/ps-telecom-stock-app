@@ -6,7 +6,7 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { getDashboard, listStockAdjustmentsOffline } from '@/lib/offline-service';
 import { DashboardStats, Category, Product } from '@/lib/types';
-import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags, ArrowDownToLine, ArrowUpFromLine, PackageX } from 'lucide-react';
+import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags, ArrowDownToLine, ArrowUpFromLine, PackageX, TruckIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
 
@@ -554,6 +554,24 @@ export default function DashboardScreen() {
             <div className="text-left">
               <p className="text-sm font-semibold text-white/90">{t('labels', language)}</p>
               <p className="text-xs text-white/50">{t('labelsDesc', language)}</p>
+            </div>
+          </div>
+          <ChevronRight size={18} className="text-white/40" />
+        </button>
+
+        {/* v2.64.0 Master PRD Phase 2 — Purchase Orders & Goods Receiving entry */}
+        <button
+          onClick={() => navigateTo('purchase')}
+          className="glass-card p-4 mb-4 w-full flex items-center justify-between hover:border-emerald-500/40 transition-colors"
+          aria-label={t('purchaseOrders', language)}
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-blue-500/15 flex items-center justify-center">
+              <TruckIcon size={18} className="text-blue-400" />
+            </div>
+            <div className="text-left">
+              <p className="text-sm font-semibold text-white/90">{t('purchaseOrders', language)}</p>
+              <p className="text-xs text-white/50">{t('purchaseDesc', language)}</p>
             </div>
           </div>
           <ChevronRight size={18} className="text-white/40" />

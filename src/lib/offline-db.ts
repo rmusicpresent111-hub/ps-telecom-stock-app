@@ -8,6 +8,7 @@ import { openDB, type IDBPDatabase } from 'idb';
 import { Bill, BillingSettings } from './types';
 import type { DuePaymentPlan, DuePaymentRecord } from './types';
 import type { AuditLog, ProductCode, StaffUser, StockAdjustment } from './types';
+import type { GoodsReceipt, GoodsReceiptItem, PurchaseItem, PurchaseOrder } from './types';
 
 const DB_NAME = 'ps-telecom-offline';
 // v10 (v2.23.0): + 'dueEntries' — custom due ledger (customer/product photos,
@@ -18,7 +19,11 @@ const DB_NAME = 'ps-telecom-offline';
 // v13 (v2.56.0): + 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers'
 // — PRD Smart Scanner & Inventory Management. ADDITIVE ONLY: existing stores
 // and rows are untouched; the upgrade only creates the four new stores.
-const DB_VERSION = 13;
+// v14 (v2.64.0): + 'purchases' | 'purchaseItems' | 'goodsReceipts' |
+// 'goodsReceiptItems' — Master PRD v2.0 Phase 2 (Purchase Management & Goods
+// Receiving). ADDITIVE ONLY: existing stores and rows are untouched; the
+// upgrade only creates the four new stores.
+const DB_VERSION = 14;
 
 // ============ LOCAL USERS (authentication) ============
 
@@ -345,6 +350,38 @@ export interface OfflineDBSchema {
     };
     indexes: { 'by-userId': string; 'by-dirty': number };
   };
+  purchases: {
+    key: string;
+    value: PurchaseOrder & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-status': string; 'by-dirty': number };
+  };
+  purchaseItems: {
+    key: string;
+    value: PurchaseItem & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-purchaseId': string; 'by-productId': string; 'by-dirty': number };
+  };
+  goodsReceipts: {
+    key: string;
+    value: GoodsReceipt & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-purchaseId': string; 'by-status': string; 'by-dirty': number };
+  };
+  goodsReceiptItems: {
+    key: string;
+    value: GoodsReceiptItem & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-receiptId': string; 'by-dirty': number };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<OfflineDBSchema>> | null = null;
@@ -471,6 +508,34 @@ function getDB(): Promise<IDBPDatabase<OfflineDBSchema>> {
           const suStore = db.createObjectStore('staffUsers', { keyPath: 'id' });
           suStore.createIndex('by-userId', 'userId');
           suStore.createIndex('by-dirty', '_dirty');
+        }
+        // v14 (v2.64.0): Master PRD Phase 2 — Purchase Management & Goods
+        // Receiving. Four additive stores; nothing existing is touched.
+        if (!db.objectStoreNames.contains('purchases')) {
+          const poStore = db.createObjectStore('purchases', { keyPath: 'id' });
+          poStore.createIndex('by-userId', 'userId');
+          poStore.createIndex('by-status', 'status');
+          poStore.createIndex('by-dirty', '_dirty');
+        }
+        if (!db.objectStoreNames.contains('purchaseItems')) {
+          const piStore = db.createObjectStore('purchaseItems', { keyPath: 'id' });
+          piStore.createIndex('by-userId', 'userId');
+          piStore.createIndex('by-purchaseId', 'purchaseId');
+          piStore.createIndex('by-productId', 'productId');
+          piStore.createIndex('by-dirty', '_dirty');
+        }
+        if (!db.objectStoreNames.contains('goodsReceipts')) {
+          const grStore = db.createObjectStore('goodsReceipts', { keyPath: 'id' });
+          grStore.createIndex('by-userId', 'userId');
+          grStore.createIndex('by-purchaseId', 'purchaseId');
+          grStore.createIndex('by-status', 'status');
+          grStore.createIndex('by-dirty', '_dirty');
+        }
+        if (!db.objectStoreNames.contains('goodsReceiptItems')) {
+          const griStore = db.createObjectStore('goodsReceiptItems', { keyPath: 'id' });
+          griStore.createIndex('by-userId', 'userId');
+          griStore.createIndex('by-receiptId', 'receiptId');
+          griStore.createIndex('by-dirty', '_dirty');
         }
       },
     }).catch((err) => {
@@ -729,6 +794,72 @@ export const offlineStaffUsers = {
   delete: (id: string) => deleteItem('staffUsers', id),
 };
 
+// ============ PURCHASE ORDERS (v2.64.0 — Master PRD Phase 2) ============
+
+export const offlinePurchases = {
+  getAll: (userId: string) => getAllByUser('purchases', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('purchases', id);
+  },
+  getByStatus: async (userId: string, status: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('purchases', 'by-status', status);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['purchases']['value']) => putItem('purchases', row),
+  putBulk: (rows: OfflineDBSchema['purchases']['value'][]) => putBulk('purchases', rows),
+  delete: (id: string) => deleteItem('purchases', id),
+};
+
+export const offlinePurchaseItems = {
+  getAll: (userId: string) => getAllByUser('purchaseItems', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('purchaseItems', id);
+  },
+  getByPurchase: async (userId: string, purchaseId: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('purchaseItems', 'by-purchaseId', purchaseId);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['purchaseItems']['value']) => putItem('purchaseItems', row),
+  putBulk: (rows: OfflineDBSchema['purchaseItems']['value'][]) => putBulk('purchaseItems', rows),
+  delete: (id: string) => deleteItem('purchaseItems', id),
+};
+
+export const offlineGoodsReceipts = {
+  getAll: (userId: string) => getAllByUser('goodsReceipts', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('goodsReceipts', id);
+  },
+  getByPurchase: async (userId: string, purchaseId: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('goodsReceipts', 'by-purchaseId', purchaseId);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['goodsReceipts']['value']) => putItem('goodsReceipts', row),
+  putBulk: (rows: OfflineDBSchema['goodsReceipts']['value'][]) => putBulk('goodsReceipts', rows),
+  delete: (id: string) => deleteItem('goodsReceipts', id),
+};
+
+export const offlineGoodsReceiptItems = {
+  getAll: (userId: string) => getAllByUser('goodsReceiptItems', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('goodsReceiptItems', id);
+  },
+  getByReceipt: async (userId: string, receiptId: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('goodsReceiptItems', 'by-receiptId', receiptId);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['goodsReceiptItems']['value']) => putItem('goodsReceiptItems', row),
+  putBulk: (rows: OfflineDBSchema['goodsReceiptItems']['value'][]) => putBulk('goodsReceiptItems', rows),
+  delete: (id: string) => deleteItem('goodsReceiptItems', id),
+};
+
 // ============ CLEAR ALL ============
 
 // NOTE: the legacy `syncMeta` / `pendingDeletes` object stores are kept in the
@@ -738,7 +869,7 @@ export const offlineStaffUsers = {
 export async function clearOfflineData(userId: string): Promise<void> {
   const db = await getDB();
   const userStores = (
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'syncMeta', 'pendingDeletes', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers'] as const
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'syncMeta', 'pendingDeletes', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems'] as const
   ).filter(s => db.objectStoreNames.contains(s));
   const txStores: (keyof OfflineDBSchema)[] = [...userStores];
   if (db.objectStoreNames.contains('billingSettings')) txStores.push('billingSettings');

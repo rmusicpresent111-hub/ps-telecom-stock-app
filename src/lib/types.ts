@@ -24,7 +24,8 @@ export type Screen =
   | 'extra-income'
   | 'adjustments'
   | 'scanner'
-  | 'labels';
+  | 'labels'
+  | 'purchase';
 
 /** Extra Income (v2.38.0) — one-off income entries (commission, scrap sale,
  *  old-device resale…) that are added DIRECTLY to the displayed profit. */
@@ -139,6 +140,11 @@ export interface Transaction {
   /** Admin reversal link — THIS row undoes the transaction with this id
    *  (PRD §10 Reversal). The original row is never modified or deleted. */
   reversedTxId?: string;
+  /** Master PRD Phase 2 — the STOCK_IN row was minted by goods receiving:
+   *  purchaseId → PurchaseOrder, receiptId → GoodsReceipt (GRN). Additive
+   *  optional — legacy rows decode untouched. */
+  purchaseId?: string;
+  receiptId?: string;
   /** Display name of the acting user (staff RBAC, PRD §14). */
   createdBy?: string;
 }
@@ -573,6 +579,116 @@ export type AuditLog = {
   summary?: string;
   createdAt: string;
 };
+
+// ==================== MASTER PRD v2.0 — PHASE 2: PURCHASE MANAGEMENT & GOODS RECEIVING ====================
+
+/** Purchase Order lifecycle (Master PRD Phase 2).
+ *  draft → ordered → partially_received → received; cancelled from any
+ *  pre-received state. Draft POs move NO stock; receiving sessions (GRNs)
+ *  are the only path that mints STOCK_IN rows. */
+export type PurchaseOrderStatus = 'draft' | 'ordered' | 'partially_received' | 'received' | 'cancelled';
+
+/** Purchase Order (Master PRD Phase 2). Header of an order to a supplier.
+ *  The supplier is a free-text name — exactly like transactions.supplier —
+ *  so no separate supplier master table is invented (reuse-first).
+ *  (type alias, not interface — so stripSync<Record<string,unknown>> accepts rows) */
+export type PurchaseOrder = {
+  id: string;
+  userId: string;
+  /** Human number, e.g. PO-281226-0001 (per-day sequence, collision-checked). */
+  poNumber: string;
+  supplier: string;
+  supplierPhone?: string;
+  /** Expected delivery date, YYYY-MM-DD (local). */
+  expectedDate?: string;
+  note?: string;
+  status: PurchaseOrderStatus;
+  /** Snapshotted order totals (Σ ordered qty / Σ qty×unitCost). */
+  totalQty: number;
+  totalCost: number;
+  /** Σ received good qty across all confirmed receipts (denormalized counter). */
+  receivedQty: number;
+  /** Σ damaged qty recorded across receipts (tracked, never stocked). */
+  damagedQty: number;
+  cancelledAt?: string;
+  cancelReason?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One ordered line of a Purchase Order. receivedQty/damagedQty are live
+ *  counters updated INSIDE the same atomic transaction as the receipt
+ *  confirm — they can never drift from the receipts that produced them. */
+export type PurchaseItem = {
+  id: string;
+  userId: string;
+  purchaseId: string;
+  productId: string;
+  /** Display snapshot — the product may be renamed/deleted later. */
+  productName: string;
+  orderedQty: number;
+  /** Per-unit expected purchase cost (₹) at order time. */
+  unitCost: number;
+  receivedQty: number;
+  damagedQty: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Goods Receipt (GRN) lifecycle. draft → confirmed. A draft receipt holds
+ *  NO stock effect; confirm is an idempotent, atomic, in-tx re-checked
+ *  operation (double-tap / duplicate confirm can never double-count stock).
+ *  Confirmed receipts are PERMANENT (history-never-deleted rule) — a wrong
+ *  receive is corrected by later stock movements, never by rewriting. */
+export type ReceiptStatus = 'draft' | 'confirmed';
+
+export type GoodsReceipt = {
+  id: string;
+  userId: string;
+  purchaseId: string;
+  /** Human number, e.g. GRN-281226-0001 (per-day sequence, collision-checked). */
+  receiptNumber: string;
+  status: ReceiptStatus;
+  /** Supplier snapshot from the PO at receipt time. */
+  supplier?: string;
+  /** Σ good qty received in THIS receipt (stocked). */
+  totalReceivedQty: number;
+  /** Σ damaged qty in THIS receipt (recorded only — never stocked). */
+  totalDamagedQty: number;
+  /** Σ good qty × line unitCost — the stocked purchase value. */
+  totalCost: number;
+  /** Supplier invoice no — mirrored onto each STOCK_IN row's referenceNo. */
+  invoiceNo?: string;
+  note?: string;
+  /** STOCK_IN transaction ids minted by the confirm (lines with qty > 0). */
+  transactionIds?: string[];
+  receivedBy?: string;
+  confirmedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One line of a Goods Receipt. unitCost may differ from the ordered cost —
+ *  the ACTUAL cost is what flows into stock valuation / FIFO. */
+export type GoodsReceiptItem = {
+  id: string;
+  userId: string;
+  receiptId: string;
+  purchaseId: string;
+  purchaseItemId: string;
+  productId: string;
+  /** Display snapshot. */
+  productName: string;
+  /** Good units received & stocked by THIS receipt line. */
+  receivedQty: number;
+  /** Damaged/short units observed (recorded, never stocked). */
+  damagedQty: number;
+  /** Actual per-unit cost applied to the STOCK_IN row. */
+  unitCost: number;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export type StaffRole = 'admin' | 'staff';
 

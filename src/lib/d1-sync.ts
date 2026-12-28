@@ -117,6 +117,11 @@ const SYNCED_STORES = [
   'adjustments',  // v2.56.0 — PRD §7: stock adjustment request/approval
   'auditLogs',    // v2.56.0 — PRD §15.5: privileged-action audit trail
   'staffUsers',   // v2.56.0 — PRD §14: app-side staff RBAC identities
+  // v2.64.0 — Master PRD Phase 2: Purchase Management & Goods Receiving
+  'purchases',          // purchase orders (header + status lifecycle)
+  'purchaseItems',      // PO ordered lines (ordered vs received counters)
+  'goodsReceipts',      // GRN receiving sessions (draft → confirmed)
+  'goodsReceiptItems',  // GRN lines (received/damaged/actual cost)
   'billingSettings',
 ] as const;
 type SyncStore = (typeof SYNCED_STORES)[number];

@@ -562,6 +562,40 @@ export type TranslationKeys = {
   allStock: string;
   allFilter: string;
   inStockStatus: string;
+  // v2.64.0 Master PRD Phase 2 — purchase management & goods receiving
+  purchaseOrders: string;
+  purchaseDesc: string;
+  poNew: string;
+  poSupplier: string;
+  poSupplierPhone: string;
+  poExpectedDate: string;
+  poNote: string;
+  poItems: string;
+  poQty: string;
+  poUnitCost: string;
+  poDraft: string;
+  poOrdered: string;
+  poPartial: string;
+  poReceived: string;
+  poCancelled: string;
+  poSend: string;
+  poCancelOrder: string;
+  poReceive: string;
+  poReceivedGood: string;
+  poDamaged: string;
+  poInvoiceNo: string;
+  poReceipts: string;
+  poExcessWarn: string;
+  poOrderedTotal: string;
+  poReceivedTotal: string;
+  poSaveDraft: string;
+  poConfirmReceive: string;
+  poNoItems: string;
+  poAddProduct: string;
+  poLineTotal: string;
+  poTotal: string;
+  poEdit: string;
+  poDelete: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -1097,6 +1131,40 @@ const translations: Record<Language, TranslationKeys> = {
     allStock: 'সব স্টক',
     allFilter: 'সব',
     inStockStatus: 'স্টকে আছে',
+    // v2.64.0 Master PRD Phase 2 — ক্রয় ব্যবস্থাপনা ও মাল গ্রহণ
+    purchaseOrders: 'ক্রয় অর্ডার',
+    purchaseDesc: 'PO তৈরি ও মাল গ্রহণ',
+    poNew: 'নতুন ক্রয় অর্ডার',
+    poSupplier: 'সাপ্লায়ার',
+    poSupplierPhone: 'সাপ্লায়ার ফোন',
+    poExpectedDate: 'প্রত্যাশিত ডেলিভারি তারিখ',
+    poNote: 'নোট',
+    poItems: 'পণ্য তালিকা',
+    poQty: 'পরিমাণ',
+    poUnitCost: 'ইউনিট দাম',
+    poDraft: 'ড্রাফট',
+    poOrdered: 'অর্ডারড',
+    poPartial: 'আংশিক গৃহীত',
+    poReceived: 'গৃহীত',
+    poCancelled: 'বাতিল',
+    poSend: 'অর্ডার পাঠান',
+    poCancelOrder: 'অর্ডার বাতিল করুন',
+    poReceive: 'মাল গ্রহণ',
+    poReceivedGood: 'ভালো ইউনিট',
+    poDamaged: 'ড্যামেজড',
+    poInvoiceNo: 'সাপ্লায়ার ইনভয়েস নং',
+    poReceipts: 'গ্রহণ সেশন (GRN)',
+    poExcessWarn: 'অর্ডারের চেয়ে বেশি গ্রহণ হচ্ছে!',
+    poOrderedTotal: 'অর্ডারড',
+    poReceivedTotal: 'গৃহীত',
+    poSaveDraft: 'ড্রাফট সেভ',
+    poConfirmReceive: 'গ্রহণ নিশ্চিত করুন',
+    poNoItems: 'কোনো ক্রয় অর্ডার নেই',
+    poAddProduct: 'পণ্য যোগ করুন',
+    poLineTotal: 'লাইন মোট',
+    poTotal: 'মোট',
+    poEdit: 'এডিট',
+    poDelete: 'ডিলিট',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1630,6 +1698,40 @@ const translations: Record<Language, TranslationKeys> = {
     allStock: 'All Stock',
     allFilter: 'All',
     inStockStatus: 'In Stock',
+    // v2.64.0 Master PRD Phase 2 — purchase management & goods receiving
+    purchaseOrders: 'Purchase Orders',
+    purchaseDesc: 'Create POs & receive goods',
+    poNew: 'New Purchase Order',
+    poSupplier: 'Supplier',
+    poSupplierPhone: 'Supplier phone',
+    poExpectedDate: 'Expected delivery date',
+    poNote: 'Note',
+    poItems: 'Items',
+    poQty: 'Quantity',
+    poUnitCost: 'Unit cost',
+    poDraft: 'Draft',
+    poOrdered: 'Ordered',
+    poPartial: 'Partially Received',
+    poReceived: 'Received',
+    poCancelled: 'Cancelled',
+    poSend: 'Send Order',
+    poCancelOrder: 'Cancel Order',
+    poReceive: 'Receive Goods',
+    poReceivedGood: 'Good units',
+    poDamaged: 'Damaged',
+    poInvoiceNo: 'Supplier invoice no',
+    poReceipts: 'Receiving sessions (GRN)',
+    poExcessWarn: 'Receiving more than ordered!',
+    poOrderedTotal: 'Ordered',
+    poReceivedTotal: 'Received',
+    poSaveDraft: 'Save Draft',
+    poConfirmReceive: 'Confirm Receive',
+    poNoItems: 'No purchase orders yet',
+    poAddProduct: 'Add product',
+    poLineTotal: 'Line total',
+    poTotal: 'Total',
+    poEdit: 'Edit',
+    poDelete: 'Delete',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -2163,6 +2265,40 @@ const translations: Record<Language, TranslationKeys> = {
     allStock: 'सभी स्टॉक',
     allFilter: 'सभी',
     inStockStatus: 'स्टॉक में',
+    // v2.64.0 Master PRD Phase 2 — purchase management & goods receiving
+    purchaseOrders: 'क्रय ऑर्डर',
+    purchaseDesc: 'PO बनाएं और माल प्राप्त करें',
+    poNew: 'नया क्रय ऑर्डर',
+    poSupplier: 'सप्लायर',
+    poSupplierPhone: 'सप्लायर फोन',
+    poExpectedDate: 'अपेक्षित डिलीवरी तिथि',
+    poNote: 'नोट',
+    poItems: 'उत्पाद सूची',
+    poQty: 'मात्रा',
+    poUnitCost: 'यूनिट दाम',
+    poDraft: 'ड्राफ्ट',
+    poOrdered: 'ऑर्डर किया गया',
+    poPartial: 'आंशिक प्राप्त',
+    poReceived: 'प्राप्त',
+    poCancelled: 'रद्द',
+    poSend: 'ऑर्डर भेजें',
+    poCancelOrder: 'ऑर्डर रद्द करें',
+    poReceive: 'माल प्राप्त करें',
+    poReceivedGood: 'अच्छे यूनिट',
+    poDamaged: 'क्षतिग्रस्त',
+    poInvoiceNo: 'सप्लायर इनवॉयस नं',
+    poReceipts: 'प्राप्ति सत्र (GRN)',
+    poExcessWarn: 'ऑर्डर से अधिक प्राप्त हो रहा है!',
+    poOrderedTotal: 'ऑर्डर किया',
+    poReceivedTotal: 'प्राप्त',
+    poSaveDraft: 'ड्राफ्ट सेव',
+    poConfirmReceive: 'प्राप्ति की पुष्टि करें',
+    poNoItems: 'अभी कोई क्रय ऑर्डर नहीं',
+    poAddProduct: 'उत्पाद जोड़ें',
+    poLineTotal: 'लाइन कुल',
+    poTotal: 'कुल',
+    poEdit: 'संपादित करें',
+    poDelete: 'हटाएं',
   },
 };
 
