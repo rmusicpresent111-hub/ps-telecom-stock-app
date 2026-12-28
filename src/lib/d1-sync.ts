@@ -122,6 +122,7 @@ const SYNCED_STORES = [
   'purchaseItems',      // PO ordered lines (ordered vs received counters)
   'goodsReceipts',      // GRN receiving sessions (draft → confirmed)
   'goodsReceiptItems',  // GRN lines (received/damaged/actual cost)
+  'labelJobs',          // v2.65.0 — Master PRD Phase 3: label print-job queue
   'billingSettings',
 ] as const;
 type SyncStore = (typeof SYNCED_STORES)[number];

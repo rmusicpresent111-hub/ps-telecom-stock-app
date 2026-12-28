@@ -975,6 +975,7 @@ const D: Record<string, Entry> = {
   'po.deletedToast': { bn: 'ড্রাফট ডিলিট হয়েছে', en: 'Draft deleted', hi: 'ड्राफ्ट हटाया गया' },
   'po.empty': { bn: 'কোনো ক্রয় অর্ডার নেই — প্রথম অর্ডার তৈরি করুন', en: 'No purchase orders yet — create the first one', hi: 'कोई क्रय ऑर्डर नहीं — पहला ऑर्डर बनाएं' },
   'po.progress': { bn: 'গ্রহণ অগ্রগতি', en: 'Receiving progress', hi: 'प्राप्ति प्रगति' },
+  'po.autoLabel': { bn: 'প্রতিটি গৃহীত লাইনের জন্য লেবেল জব তৈরি হবে', en: 'Create a label job for each received line', hi: 'प्रत्येक प्राप्त लाइन के लिए लेबल जॉब बनेगा' },
 };
 
 /** Translate an admin key. Falls back to English → the key itself. */

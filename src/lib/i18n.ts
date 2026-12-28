@@ -596,6 +596,42 @@ export type TranslationKeys = {
   poTotal: string;
   poEdit: string;
   poDelete: string;
+  // v2.65.0 Master PRD Phase 3 — label printing management
+  labelsTabGenerate: string;
+  labelsTabJobs: string;
+  ljNew: string;
+  ljEmpty: string;
+  ljEmptyHint: string;
+  ljQty: string;
+  ljPrinted: string;
+  ljVerified: string;
+  ljPrint: string;
+  ljReprint: string;
+  ljVerify: string;
+  ljMarkApplied: string;
+  ljApplied: string;
+  ljDelete: string;
+  ljAll: string;
+  ljPending: string;
+  ljFromReceiving: string;
+  ljManual: string;
+  ljPrintOk: string;
+  ljVerifyOk: string;
+  ljAppliedOk: string;
+  ljDeleteOk: string;
+  ljAutoLabel: string;
+  ljSizeNarrow: string;
+  ljSizeSquare: string;
+  ljSizeCustom: string;
+  ljCustomW: string;
+  ljCustomH: string;
+  ljCustomMargin: string;
+  ljCustomGap: string;
+  ljTestPrint: string;
+  ljTestOk: string;
+  ljSaveAsJob: string;
+  ljSaveJobOk: string;
+  ljFormat: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -1165,6 +1201,42 @@ const translations: Record<Language, TranslationKeys> = {
     poTotal: 'মোট',
     poEdit: 'এডিট',
     poDelete: 'ডিলিট',
+    // v2.65.0 Master PRD Phase 3 — লেবেল প্রিন্টিং ব্যবস্থাপনা
+    labelsTabGenerate: 'লেবেল তৈরি',
+    labelsTabJobs: 'প্রিন্ট জব',
+    ljNew: 'নতুন জব',
+    ljEmpty: 'কোনো লেবেল জব নেই',
+    ljEmptyHint: 'গ্রহণ করা মাল থেকে অটো জব তৈরি হয়, অথবা জেনারেটর থেকে সেভ করুন',
+    ljQty: 'লেবেল',
+    ljPrinted: 'প্রিন্ট',
+    ljVerified: 'ভেরিফাই',
+    ljPrint: 'প্রিন্ট',
+    ljReprint: 'রি-প্রিন্ট',
+    ljVerify: 'ভেরিফাই করুন',
+    ljMarkApplied: 'লাগানো হিসেবে চিহ্নিত',
+    ljApplied: 'লাগানো',
+    ljDelete: 'ডিলিট',
+    ljAll: 'সব',
+    ljPending: 'অপেক্ষমাণ',
+    ljFromReceiving: 'গ্রহণ থেকে',
+    ljManual: 'ম্যানুয়াল',
+    ljPrintOk: 'লেবেল প্রিন্ট হয়েছে',
+    ljVerifyOk: 'ভেরিফাই হয়েছে',
+    ljAppliedOk: 'লাগানো হিসেবে চিহ্নিত হয়েছে',
+    ljDeleteOk: 'জব ডিলিট হয়েছে',
+    ljAutoLabel: 'প্রতিটি গৃহীত লাইনের জন্য লেবেল জব তৈরি হবে',
+    ljSizeNarrow: 'ন্যারো',
+    ljSizeSquare: 'স্কয়ার',
+    ljSizeCustom: 'কাস্টম',
+    ljCustomW: 'প্রস্থ mm',
+    ljCustomH: 'উচ্চতা mm',
+    ljCustomMargin: 'মার্জিন mm',
+    ljCustomGap: 'গ্যাপ mm',
+    ljTestPrint: 'টেস্ট প্রিন্ট',
+    ljTestOk: 'টেস্ট লেবেল তৈরি হয়েছে',
+    ljSaveAsJob: 'জব সেভ করুন',
+    ljSaveJobOk: 'লেবেল জব সেভ হয়েছে',
+    ljFormat: 'ফরম্যাট',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1732,6 +1804,42 @@ const translations: Record<Language, TranslationKeys> = {
     poTotal: 'Total',
     poEdit: 'Edit',
     poDelete: 'Delete',
+    // v2.65.0 Master PRD Phase 3 — label printing management
+    labelsTabGenerate: 'Generate',
+    labelsTabJobs: 'Print Jobs',
+    ljNew: 'New Job',
+    ljEmpty: 'No label jobs yet',
+    ljEmptyHint: 'Jobs are auto-created from receiving, or save one from the generator',
+    ljQty: 'Labels',
+    ljPrinted: 'Printed',
+    ljVerified: 'Verified',
+    ljPrint: 'Print',
+    ljReprint: 'Reprint',
+    ljVerify: 'Verify',
+    ljMarkApplied: 'Mark Applied',
+    ljApplied: 'Applied',
+    ljDelete: 'Delete',
+    ljAll: 'All',
+    ljPending: 'Pending',
+    ljFromReceiving: 'From receiving',
+    ljManual: 'Manual',
+    ljPrintOk: 'Labels printed',
+    ljVerifyOk: 'Job verified',
+    ljAppliedOk: 'Marked as applied',
+    ljDeleteOk: 'Job deleted',
+    ljAutoLabel: 'Create a label job for each received line',
+    ljSizeNarrow: 'Narrow',
+    ljSizeSquare: 'Square',
+    ljSizeCustom: 'Custom',
+    ljCustomW: 'Width mm',
+    ljCustomH: 'Height mm',
+    ljCustomMargin: 'Margin mm',
+    ljCustomGap: 'Gap mm',
+    ljTestPrint: 'Test Print',
+    ljTestOk: 'Test label generated',
+    ljSaveAsJob: 'Save as Job',
+    ljSaveJobOk: 'Label job saved',
+    ljFormat: 'Format',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -2299,6 +2407,42 @@ const translations: Record<Language, TranslationKeys> = {
     poTotal: 'कुल',
     poEdit: 'संपादित करें',
     poDelete: 'हटाएं',
+    // v2.65.0 Master PRD Phase 3 — label printing management
+    labelsTabGenerate: 'लेबल बनाएं',
+    labelsTabJobs: 'प्रिंट जॉब',
+    ljNew: 'नया जॉब',
+    ljEmpty: 'अभी कोई लेबल जॉब नहीं',
+    ljEmptyHint: 'प्राप्ति से ऑटो जॉब बनते हैं, या जेनरेटर से सेव करें',
+    ljQty: 'लेबल',
+    ljPrinted: 'प्रिंट',
+    ljVerified: 'सत्यापित',
+    ljPrint: 'प्रिंट',
+    ljReprint: 'री-प्रिंट',
+    ljVerify: 'सत्यापित करें',
+    ljMarkApplied: 'लगाया चिह्नित करें',
+    ljApplied: 'लगाया',
+    ljDelete: 'हटाएं',
+    ljAll: 'सभी',
+    ljPending: 'प्रतीक्षारत',
+    ljFromReceiving: 'प्राप्ति से',
+    ljManual: 'मैनुअल',
+    ljPrintOk: 'लेबल प्रिंट हुए',
+    ljVerifyOk: 'जॉब सत्यापित',
+    ljAppliedOk: 'लगाया चिह्नित हुआ',
+    ljDeleteOk: 'जॉब हटाया गया',
+    ljAutoLabel: 'प्रत्येक प्राप्त लाइन के लिए लेबल जॉब बनेगा',
+    ljSizeNarrow: 'नैरो',
+    ljSizeSquare: 'स्क्वायर',
+    ljSizeCustom: 'कस्टम',
+    ljCustomW: 'चौड़ाई mm',
+    ljCustomH: 'ऊंचाई mm',
+    ljCustomMargin: 'मार्जिन mm',
+    ljCustomGap: 'गैप mm',
+    ljTestPrint: 'टेस्ट प्रिंट',
+    ljTestOk: 'टेस्ट लेबल बना',
+    ljSaveAsJob: 'जॉब सेव करें',
+    ljSaveJobOk: 'लेबल जॉब सेव हुआ',
+    ljFormat: 'फॉर्मेट',
   },
 };
 

@@ -12,7 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Ban, ClipboardList, Package, PackageCheck, Pencil, Plus, Search,
+  Ban, ClipboardList, Layers, Package, PackageCheck, Pencil, Plus, Search,
   Send, Trash2, TriangleAlert, Truck,
 } from 'lucide-react';
 import {
@@ -86,6 +86,8 @@ export default function AdminPurchases() {
   const [receiveLines, setReceiveLines] = useState<ReceiveLine[]>([]);
   const [rInvoiceNo, setRInvoiceNo] = useState('');
   const [rNote, setRNote] = useState('');
+  // Master PRD Phase 3 — auto-create one label job per stocked line on confirm
+  const [rAutoJobs, setRAutoJobs] = useState(true);
   const [receiveConfirmOpen, setReceiveConfirmOpen] = useState(false);
 
   // ---- detail modal ----
@@ -306,6 +308,7 @@ export default function AdminPurchases() {
     })));
     setRInvoiceNo('');
     setRNote('');
+    setRAutoJobs(true);
     setReceiveConfirmOpen(false);
   };
 
@@ -334,7 +337,7 @@ export default function AdminPurchases() {
         .filter((l) => l.receivedQty > 0 || l.damagedQty > 0);
       await createGoodsReceiptOffline({
         userId: DEFAULT_USER_ID, purchaseId: poId, invoiceNo: rInvoiceNo, note: rNote,
-        receivedBy: 'admin', confirm, lines,
+        receivedBy: 'admin', confirm, lines, autoLabelJobs: rAutoJobs,
       });
       adminToast(confirm ? t('po.receivedToast') : t('po.draftSavedToast'));
       setReceiveFor(null);
@@ -848,6 +851,20 @@ export default function AdminPurchases() {
                 <TextInput value={rNote} onChange={(e) => setRNote(e.target.value)} />
               </Field>
             </div>
+            {/* Master PRD Phase 3 — auto label jobs on confirm */}
+            <button
+              onClick={() => setRAutoJobs((v) => !v)}
+              aria-pressed={rAutoJobs}
+              className={`w-full flex items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors ${rAutoJobs ? 'border-[#10B981]/40 bg-[var(--psa-soft-green)]' : 'border-[var(--psa-border)] bg-[var(--psa-card)]'}`}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Layers size={15} className={rAutoJobs ? 'text-[#10B981]' : 'text-[var(--psa-faint)]'} />
+                <span className="text-xs leading-snug text-[var(--psa-sub)]">{t('po.autoLabel')}</span>
+              </span>
+              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${rAutoJobs ? 'border-[#10B981]/50 bg-[#10B981]/20 text-[#10B981]' : 'border-[var(--psa-border)]'}`}>
+                {rAutoJobs ? '✓' : ''}
+              </span>
+            </button>
           </div>
         )}
       </Modal>

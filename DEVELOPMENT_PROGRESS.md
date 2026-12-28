@@ -5,14 +5,14 @@
 
 | Field | Value |
 |---|---|
-| Current Phase | **Phase 2 — COMPLETE, awaiting owner approval for Phase 3** |
-| Completed Tasks | Phase 1 audit (read-only) · Phase 2 purchase orders + goods receiving (app + admin + services + DB v14) |
-| Pending Tasks | Phase 3 start (owner approval pending) — Barcode/QR & Label Printing Management (label job queue, custom sizes, auto-generation from receiving) |
-| Failed Tests | none (tsc 0 / eslint 0 / guard CLEAN; agent-browser E2E full PO→GRN→stock chain verified) |
-| Modified Files (Phase 2) | `src/lib/types.ts`, `src/lib/offline-db.ts`, `src/lib/d1-sync.ts`, `src/lib/offline-service.ts`, `src/lib/i18n.ts`, `src/lib/admin-i18n.ts`, `src/store/adminStore.ts`, `src/components/admin/AdminShell.tsx`, `src/components/screens/DashboardScreen.tsx`, `src/app/page.tsx`, version triple (`app-version.ts`, `package.json`, `public/sw.js`) |
-| Files Added (Phase 2) | `src/components/screens/PurchaseScreen.tsx`, `src/components/admin/AdminPurchases.tsx` |
-| Database Changes (Phase 2) | **IndexedDB DB_VERSION 13 → 14 (ADDITIVE ONLY)**: 4 new stores `purchases`, `purchaseItems`, `goodsReceipts`, `goodsReceiptItems` (+ by-status/by-purchaseId/by-receiptId/by-productId indexes). Zero existing store/row touched. D1 schema unchanged (new stores ride as opaque encrypted rows). Backup export/import + sync store lists extended additively. |
-| Next Phase Requirements | Phase 3 — Label Print Jobs (queue + lifecycle pending→generated→printed→verified→applied), custom label sizes (50×25/40×30/50×30/custom), EAN-13/8/UPC-A rendering, auto-generation from receiving, printing never touches stock |
+| Current Phase | **Phase 3 — COMPLETE, awaiting owner approval for Phase 4** |
+| Completed Tasks | Phase 1 audit (read-only) · Phase 2 purchase orders + goods receiving (DB v14) · Phase 3 label printing management (label job queue, custom sizes, EAN rendering, auto-generation from receiving, thermal test print — DB v15) |
+| Pending Tasks | Phase 4 start (owner approval pending) — Inventory Management. **Owner decision R4 required first**: damaged-stock inventory state vs current movement-only semantics |
+| Failed Tests | none (tsc 0 / eslint 0 / guard CLEAN / prod build exit 0; agent-browser E2E full job lifecycle + auto-generation verified) |
+| Modified Files (Phase 3) | `src/lib/types.ts`, `src/lib/label-service.ts`, `src/lib/offline-db.ts`, `src/lib/d1-sync.ts`, `src/lib/offline-service.ts`, `src/lib/i18n.ts`, `src/lib/admin-i18n.ts`, `src/components/screens/LabelsScreen.tsx`, `src/components/screens/PurchaseScreen.tsx`, `src/components/admin/AdminPurchases.tsx`, version triple (`app-version.ts`, `package.json`, `public/sw.js`) |
+| Files Added (Phase 3) | none (all additive extensions of existing files) |
+| Database Changes (Phase 3) | **IndexedDB DB_VERSION 14 → 15 (ADDITIVE ONLY)**: 1 new store `labelJobs` (+ by-status/by-productId indexes). Zero existing store/row touched. GoodsReceipt gains additive optional `autoLabelJobs?`; transactions untouched. D1 schema unchanged. Backup export/import + sync store lists extended additively. **R5 decision applied: NO per-label rows — the job carries quantity + printed/verified counters.** (Phase-2 audit draft listed labelItems; R5 resolved it away — one job per product line.) |
+| Next Phase Requirements | Phase 4 — Inventory Management (damaged-stock decision R4 → dashboard tiles + separation; stock-IN sources complete; ledger already done → verify + document; concurrency/idempotency tests) |
 
 ## Phase log
 
@@ -36,8 +36,18 @@
 - **Gates**: tsc 0 · eslint 0 · guard-check CLEAN.
 - Status: **complete — awaiting owner approval → Phase 3**.
 
-### Phase 3 — Barcode, QR & Label Printing Management — NOT STARTED ⏸
-(Will begin only after owner approval. Auto label-job generation from receiving hooks into Phase 2's GRN confirm — the receipts already carry everything needed.)
+### Phase 3 — Barcode, QR & Label Printing Management (2026-12-28) — COMPLETE ✅
+**App version v2.65.0 (versionCode 26500). ALL ADDITIVE — zero existing schema/store/index/row change.**
+
+- **DB migration (DB_VERSION 14 → 15)**: 1 new IDB store `labelJobs` (by-userId/by-status/by-productId/by-dirty). SYNCED_STORES += labelJobs; clearOfflineData + backup export/import extended additively (shape-defended status/size, numeric coercion). **R5 decision: no `labelItems` store** — one job per product line carries quantity + printedCount/verifiedCount counters, so a 200-unit receipt mints ONE job, never 200 rows.
+- **Label service (label-service.ts, additive)**: NEW size presets `narrow5025` (50×25) + `square4030` (40×30) + `custom` (full w/h/margin/gap config, clamped 15–210/12–150/0–20/0–10 mm, persisted in localStorage); `sizeDims`/`labelGrid` accept custom geometry (A4 print + PDF honour it); **EAN-13/EAN-8/UPC-A rendering** — `resolveBarcodeFormat` maps digit patterns (13 valid-checksum → EAN13, 12 → UPC-A, 7/8 → EAN8, else CODE128) with automatic checksum-failure fallback to CODE128 (a malformed manufacturer code can never block printing); `printSingleLabelCard` — thermal-sized single-label print (@page = exact label size, no A4 sheet).
+- **Label job services (offline-service.ts, +~300 lines)**: `createLabelJobOffline` (pending, quantity 1..200, product validated in-tx), `listLabelJobsOffline`, `printLabelJobOffline` (in-tx re-read; count default = remaining; printedCount += n; printSessions++; lastPrintedAt; pending→printed — verified/applied NEVER demoted by a reprint), `verifyLabelJobOffline` (verifiedCount += n; status → verified at quantity), `applyLabelJobOffline` (applied + appliedAt), `deleteLabelJobOffline` (jobs are operational work items, not financial history — tombstoned delete allowed). Audit trail: label.print/verify/apply → append-only auditLogs. **Printing never touches stock.**
+- **AUTO-GENERATION FROM RECEIVING**: GoodsReceipt gains additive `autoLabelJobs?` flag (receive-form checkbox, default ON, both app + admin). `applyReceiptConfirmInTx` now includes labelJobs in its atomic 7-store tx — on confirm, each stocked line mints ONE pending job (quantity = receivedQty, sizeKey narrow5025, source receiving + GRN/PO snapshots). Absent flag = v2.64 behaviour preserved (legacy rows decode untouched).
+- **Label Printing Center (LabelsScreen rebuilt as 2-tab)**: Tab 1 GENERATE — existing generator (batch/preview/sheet/PDF/QR-gen) + 6-preset size grid + custom geometry inputs + thermal Test Print + Save-as-Job (one job per product, copies = quantity); preview caption now shows the resolved format (EAN-13/…). Tab 2 PRINT JOBS — status filter chips w/ counts (all/pending/printed/verified/applied), job cards (name, size+qty, counters, print+verify progress bars, source chip `From receiving · GRN · PO` / Manual, date), per-job print-count input + Print/Reprint (PDF first, counters advance only after the PDF really came out), verify-count input + Verify, Mark Applied, Delete w/ confirm dialog; tab badge shows pending count; missing product code auto-mints an internal QR at print time (same audited path as the one-tap button).
+- **Receive forms**: app PurchaseScreen + admin AdminPurchases gain the auto-label-jobs toggle (admin key `po.autoLabel`; 36 app + 56 admin i18n keys × bn/en/hi).
+- **E2E (agent-browser, live data)**: DB v14→**15** verified live (25 stores, all prior data intact) → generator: QR gen → batch qty 3 → Save as Job → jobs tab w/ pending badge → job print (PDF) → printed 3/3 status printed sessions 1 → Verify → 3/3 verified → Mark Applied → applied → lifecycle pending→printed→verified→applied complete → EAN-13: product Xiaomi Power Bank w/ barcode 8901234567890 (valid checksum) → preview caption "Format: **EAN-13**" (real retail bars, not CODE128) → auto-generation: PO-281226-0001 receive 4 good (auto-jobs ON) → GRN-281226-0005, stock 18, NEW job qty 4 source receiving narrow5025 pending w/ GRN/PO chips in the SAME tx → queue shows "From receiving · GRN-281226-0005 · PO-281226-0001" → Test Print thermal single → toast + custom w/h/margin/gap panel renders. ZERO console errors.
+- **Gates**: tsc 0 · eslint 0 · guard CLEAN · prod build exit 0.
+- Status: **complete — awaiting owner approval → Phase 4 (owner decision R4 required)**.
 
 ### Phase 4 — Inventory Management — NOT STARTED ⏸
 (Owner decision R4 — damaged-stock inventory state — required before this phase.)

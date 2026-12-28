@@ -24,24 +24,60 @@
 
 import JsBarcode from 'jsbarcode';
 import type { Language, Product, ProductCode } from './types';
+import type { LabelCustomSize, LabelSizeKey } from './types';
 
 // ── label size presets (millimetres) ────────────────────────────
 
-export type LabelSize = 'small' | 'medium' | 'large';
+// v2.60 legacy keys preserved (small/medium/large); v2.65 adds the Master
+// PRD Phase-3 presets (narrow 50×25, square 40×30) + full custom geometry.
+export type LabelSize = 'small' | 'medium' | 'large' | 'narrow5025' | 'square4030' | 'custom';
+export type { LabelSizeKey, LabelCustomSize } from './types';
 
 export const LABEL_SIZES: Record<LabelSize, { wMm: number; hMm: number }> = {
   small: { wMm: 38, hMm: 19 },
   medium: { wMm: 50, hMm: 30 },
   large: { wMm: 60, hMm: 40 },
+  narrow5025: { wMm: 50, hMm: 25 }, // Master PRD Phase 3
+  square4030: { wMm: 40, hMm: 30 }, // Master PRD Phase 3
+  custom: { wMm: 50, hMm: 25 },     // overridden by a CustomSize config
 };
 
+/** Sanity clamps for custom geometry — a typo must never explode the sheet. */
+export const CUSTOM_SIZE_LIMITS = { w: [15, 210] as const, h: [12, 150] as const, margin: [0, 20] as const, gap: [0, 10] as const };
+
+export function clampCustomSize(c: Partial<LabelCustomSize> | undefined): LabelCustomSize {
+  const num = (v: unknown, lo: number, hi: number, dflt: number) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return dflt;
+    return Math.min(hi, Math.max(lo, n));
+  };
+  return {
+    wMm: num(c?.wMm, CUSTOM_SIZE_LIMITS.w[0], CUSTOM_SIZE_LIMITS.w[1], 50),
+    hMm: num(c?.hMm, CUSTOM_SIZE_LIMITS.h[0], CUSTOM_SIZE_LIMITS.h[1], 25),
+    marginMm: num(c?.marginMm, CUSTOM_SIZE_LIMITS.margin[0], CUSTOM_SIZE_LIMITS.margin[1], 3),
+    gapMm: num(c?.gapMm, CUSTOM_SIZE_LIMITS.gap[0], CUSTOM_SIZE_LIMITS.gap[1], 2),
+  };
+}
+
+/** Effective millimetre geometry for a size (custom config wins on 'custom'). */
+export function sizeDims(size: LabelSize, custom?: LabelCustomSize | null): { wMm: number; hMm: number } {
+  if (size === 'custom' && custom) {
+    const c = clampCustomSize(custom);
+    return { wMm: c.wMm, hMm: c.hMm };
+  }
+  return LABEL_SIZES[size];
+}
+
 /** A4 portrait + margins + gaps → how many cards fit per page (per size). */
-export function labelGrid(size: LabelSize): { cols: number; rows: number; perPage: number } {
-  const { wMm, hMm } = LABEL_SIZES[size];
-  const pageW = 210, pageH = 297, margin = 10, gap = 2;
+export function labelGrid(size: LabelSize, custom?: LabelCustomSize | null): { cols: number; rows: number; perPage: number; margin: number; gap: number } {
+  const { wMm, hMm } = sizeDims(size, custom);
+  const c = size === 'custom' && custom ? clampCustomSize(custom) : null;
+  const margin = c ? c.marginMm : 10;
+  const gap = c ? c.gapMm : 2;
+  const pageW = 210, pageH = 297;
   const cols = Math.max(1, Math.floor((pageW - 2 * margin + gap) / (wMm + gap)));
   const rows = Math.max(1, Math.floor((pageH - 2 * margin + gap) / (hMm + gap)));
-  return { cols, rows, perPage: cols * rows };
+  return { cols, rows, perPage: cols * rows, margin, gap };
 }
 
 /** Hard safety cap — a runaway batch must never freeze the WebView. */
@@ -95,6 +131,63 @@ export function newInternalCode(): string {
 
 // ── code image generation ───────────────────────────────────────
 
+/** EAN-13 check digit — used to decide whether a 13-digit code renders as a
+ *  REAL EAN-13 (manufacturer barcode) or falls back to CODE128. */
+function validEan13(code: string): boolean {
+  if (!/^\d{13}$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(code[i]) * (i % 2 === 0 ? 1 : 3);
+  return (10 - (sum % 10)) % 10 === Number(code[12]);
+}
+
+/**
+ * Resolve the best JsBarcode format for a code (Master PRD Phase 3:
+ * "EAN-13/EAN-8/UPC-A rendering"). Digit patterns map to retail formats;
+ * anything else stays CODE128 (any charset, no checksum rules).
+ */
+export function resolveBarcodeFormat(code: string): 'EAN13' | 'EAN8' | 'UPC' | 'CODE128' {
+  const c = String(code || '').trim();
+  if (/^\d{13}$/.test(c) && validEan13(c)) return 'EAN13';
+  if (/^\d{12}$/.test(c)) return 'UPC';     // UPC-A data → JsBarcode computes the check digit
+  if (/^\d{8}$/.test(c) || /^\d{7}$/.test(c)) return 'EAN8';
+  return 'CODE128';
+}
+
+/** Human name for the resolved format (preview captions). */
+export function barcodeFormatLabel(fmt: 'EAN13' | 'EAN8' | 'UPC' | 'CODE128' | 'QR'): string {
+  return fmt === 'EAN13' ? 'EAN-13' : fmt === 'EAN8' ? 'EAN-8' : fmt === 'UPC' ? 'UPC-A' : fmt === 'QR' ? 'QR' : 'CODE128';
+}
+
+/**
+ * Barcode PNG data URL in the RESOLVED format — EAN13/EAN8/UPC render real
+ * retail bars when the digits qualify; JsBarcode checksum failures fall
+ * back to CODE128 so a malformed manufacturer code can never block printing.
+ */
+export function barcodeDataUrlFmt(code: string, opts?: { width?: number; height?: number }): string {
+  const fmt = resolveBarcodeFormat(code);
+  if (fmt !== 'CODE128') {
+    try {
+      const canvas = document.createElement('canvas');
+      JsBarcode(canvas, code, {
+        format: fmt,
+        width: opts?.width ?? 2,
+        height: opts?.height ?? 60,
+        displayValue: true,
+        fontSize: 14,
+        fontOptions: 'bold',
+        textMargin: 2,
+        margin: 6,
+        background: '#ffffff',
+        lineColor: '#111111',
+      });
+      return canvas.toDataURL('image/png');
+    } catch {
+      // checksum/shape failure → fall through to CODE128
+    }
+  }
+  return barcodeDataUrl(code, opts);
+}
+
 /**
  * CODE128 barcode as a white-background PNG data URL. Encodes ANY string
  * JsBarcode accepts; throws on empty input so the caller can fall back.
@@ -130,10 +223,11 @@ export async function qrDataUrl(text: string): Promise<string> {
 /**
  * Generate the image for one label code. Picks barcode first (manufacturer
  * code preferred on stickers), QR as the fallback — exactly the inverse of
- * what `resolveLabelCodes` preserves.
+ * what `resolveLabelCodes` preserves. Barcode images render in the RESOLVED
+ * format (EAN-13/EAN-8/UPC-A when the digits qualify — Phase 3).
  */
 export async function labelImageDataUrl(code: string, kind: 'barcode' | 'qr'): Promise<string> {
-  return kind === 'qr' ? qrDataUrl(code) : barcodeDataUrl(code);
+  return kind === 'qr' ? qrDataUrl(code) : barcodeDataUrlFmt(code);
 }
 
 // ── shared card markup (one source of truth for print + PDF) ────
@@ -265,11 +359,13 @@ export interface LabelSheetOpts {
   size: LabelSize;
   showPrice: boolean;
   showShop: boolean;
+  /** Master PRD Phase 3 — geometry override when size === 'custom'. */
+  custom?: LabelCustomSize | null;
 }
 
 /** Build the full A4 sheet document (used by the print path). */
 function buildSheetHtml(opts: LabelSheetOpts): { html: string; expanded: LabelCardSpec[]; skipped: number } {
-  const { wMm, hMm } = LABEL_SIZES[opts.size];
+  const { wMm, hMm } = sizeDims(opts.size, opts.custom);
   const { expanded, skipped } = expandCapped(opts.cards);
 
   const cardsHtml = expanded
@@ -277,6 +373,7 @@ function buildSheetHtml(opts: LabelSheetOpts): { html: string; expanded: LabelCa
     .join('');
 
   const title = opts.lang === 'bn' ? 'লেবেল শিট' : opts.lang === 'hi' ? 'लेबल शीट' : 'Label Sheet';
+  const grid = labelGrid(opts.size, opts.custom);
 
   const html = `<!DOCTYPE html>
 <html>
@@ -284,10 +381,10 @@ function buildSheetHtml(opts: LabelSheetOpts): { html: string; expanded: LabelCa
 <meta charset="utf-8">
 <title>${escHtml(title)} — ${escHtml(opts.shopName)}</title>
 <style>
-  @page { size: A4; margin: 10mm; }
+  @page { size: A4; margin: ${grid.margin}mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { margin: 0; background: #fff; }
-  .sheet { display: flex; flex-wrap: wrap; gap: 2mm; align-content: flex-start; }
+  .sheet { display: flex; flex-wrap: wrap; gap: ${grid.gap}mm; align-content: flex-start; }
   ${cardCss(3.7795)}
 </style>
 </head>
@@ -305,6 +402,42 @@ export function printLabelSheet(opts: LabelSheetOpts): { printed: number; skippe
   return { printed: expanded.length, skipped };
 }
 
+// ── thermal / single-label test print (Master PRD Phase 3) ──────
+
+/**
+ * Print ONE label card on a page sized EXACTLY to the label — the
+ * thermal-printer path (no A4 sheet, no cut lines). Also serves as the
+ * Phase-3 "test print": pick any size, print a single sample.
+ */
+export function printSingleLabelCard(opts: LabelSheetOpts & { filenameTitle?: string }): { printed: number } {
+  const { wMm, hMm } = sizeDims(opts.size, opts.custom);
+  const expanded = expandCards(opts.cards);
+  if (expanded.length === 0) return { printed: 0 };
+  const card = expanded[0];
+
+  const title = opts.filenameTitle
+    || (opts.lang === 'bn' ? 'লেবেল টেস্ট প্রিন্ট' : opts.lang === 'hi' ? 'लेबल टेस्ट प्रिंट' : 'Label Test Print');
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>${escHtml(title)} — ${escHtml(opts.shopName)}</title>
+<style>
+  @page { size: ${wMm}mm ${hMm}mm; margin: 0; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; background: #fff; }
+  ${cardCss(3.7795)}
+</style>
+</head>
+<body>
+  <div class="ps-label-card" style="width:${wMm}mm;height:${hMm}mm;border:none">${cardInnerHtml(card, opts)}</div>
+</body>
+</html>`;
+  printHtml(html);
+  return { printed: 1 };
+}
+
 // ── PDF download (jsPDF — real .pdf, Android WebView friendly) ──
 
 /**
@@ -319,7 +452,7 @@ export async function downloadLabelPdf(opts: LabelSheetOpts & { filename: string
     import('jspdf'),
   ]);
 
-  const { wMm, hMm } = LABEL_SIZES[opts.size];
+  const { wMm, hMm } = sizeDims(opts.size, opts.custom);
   const { expanded, skipped } = expandCapped(opts.cards);
   if (expanded.length === 0) throw new Error('No labels to print');
 
@@ -337,8 +470,8 @@ export async function downloadLabelPdf(opts: LabelSheetOpts & { filename: string
     await new Promise((r) => setTimeout(r, 120)); // images/layout settle
 
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    const grid = labelGrid(opts.size);
-    const margin = 10, gap = 2;
+    const grid = labelGrid(opts.size, opts.custom);
+    const margin = grid.margin, gap = grid.gap;
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
     const usableW = Math.min(pageW, 210) - 2 * margin;
@@ -382,15 +515,25 @@ export async function downloadLabelPdf(opts: LabelSheetOpts & { filename: string
 const LS_SIZE = 'ps-label-size';
 const LS_PRICE = 'ps-label-price';
 const LS_SHOP = 'ps-label-shop';
+const LS_CUSTOM = 'ps-label-custom';
 
 export function getLabelSizePref(): LabelSize {
   try {
     const v = localStorage.getItem(LS_SIZE);
-    return v === 'small' || v === 'large' ? v : 'medium';
+    return v === 'small' || v === 'large' || v === 'narrow5025' || v === 'square4030' || v === 'custom' ? v : 'medium';
   } catch { return 'medium'; }
 }
 export function setLabelSizePref(s: LabelSize): void {
   try { localStorage.setItem(LS_SIZE, s); } catch { /* private mode */ }
+}
+export function getLabelCustomPref(): LabelCustomSize {
+  try {
+    const raw = localStorage.getItem(LS_CUSTOM);
+    return clampCustomSize(raw ? JSON.parse(raw) : undefined);
+  } catch { return clampCustomSize(undefined); }
+}
+export function setLabelCustomPref(c: LabelCustomSize): void {
+  try { localStorage.setItem(LS_CUSTOM, JSON.stringify(clampCustomSize(c))); } catch { /* private mode */ }
 }
 export function getLabelShowPrice(): boolean {
   try { return localStorage.getItem(LS_PRICE) !== '0'; } catch { return true; }

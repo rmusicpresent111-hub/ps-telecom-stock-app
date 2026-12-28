@@ -33,6 +33,7 @@ import {
   offlinePurchaseItems,
   offlineGoodsReceipts,
   offlineGoodsReceiptItems,
+  offlineLabelJobs,
   clearOfflineData,
   getOfflineDB,
   type OfflineDBSchema,
@@ -42,7 +43,7 @@ import { generateRecordId } from './id';
 import { notifyLocalDataChanged, notifyLocalWipe } from './sync-events';
 import { computeGst, normalizeGstMode, round2 } from './gst';
 import { Category, Product, Transaction, Expense, CashEntry, ServiceTransaction, ServiceCategoryType, Bill, BillItem, BillingSettings, PaymentMethod, StaffPayment, StaffPaymentKind, Investment, DueEntry, DueScheduleItem, DuePaymentMethod, DuePaymentRecord, DuePaymentPlan, DuePlanFrequency, DuePlanItem, BillTemplateId, ExtraIncome } from './types';
-import type { AuditLog, GoodsReceipt, GoodsReceiptItem, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
+import type { AuditLog, GoodsReceipt, GoodsReceiptItem, LabelJob, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
 import { BILL_TEMPLATE_IDS } from './bill-templates';
 
 // ============ DATE HELPERS (local timezone — never use UTC for business days) ============
@@ -102,7 +103,7 @@ function stripSync<T>(row: Record<string, unknown>): T {
  * the cloud on device B.
  */
 async function recordPendingDelete(
-  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories' | 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers' | 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems',
+  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories' | 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers' | 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems' | 'labelJobs',
   itemId: string,
   userId: string
 ): Promise<void> {
@@ -4585,7 +4586,7 @@ export async function markBillPaidOffline(
 // ============ BACKUP (Local) ============
 
 export async function exportBackupOffline(userId: string) {
-  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, localPurchases, localPurchaseItems, localGoodsReceipts, localGoodsReceiptItems, billingSettings] = await Promise.all([
+  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, localPurchases, localPurchaseItems, localGoodsReceipts, localGoodsReceiptItems, localLabelJobs, billingSettings] = await Promise.all([
     offlineCategories.getAll(userId),
     offlineProducts.getAll(userId),
     offlineTransactions.getAll(userId),
@@ -4606,6 +4607,7 @@ export async function exportBackupOffline(userId: string) {
     offlinePurchaseItems.getAll(userId),
     offlineGoodsReceipts.getAll(userId),
     offlineGoodsReceiptItems.getAll(userId),
+    offlineLabelJobs.getAll(userId),
     getBillingSettingsOffline(userId),
   ]);
 
@@ -4638,6 +4640,8 @@ export async function exportBackupOffline(userId: string) {
     purchaseItems: localPurchaseItems.map(r => stripSync(r)),
     goodsReceipts: localGoodsReceipts.map(r => stripSync(r)),
     goodsReceiptItems: localGoodsReceiptItems.map(r => stripSync(r)),
+    // v2.65.0 Master PRD Phase 3 — label print jobs (optional for older backups).
+    labelJobs: localLabelJobs.map(r => stripSync(r)),
     billingSettings,
     exportedAt: new Date().toISOString(),
   };
@@ -4667,6 +4671,8 @@ export async function importBackupOffline(userId: string, backupData: {
   purchaseItems?: unknown[];
   goodsReceipts?: unknown[];
   goodsReceiptItems?: unknown[];
+  /** v2.65.0 Master PRD Phase 3 — label print jobs; optional (older backups lack them). */
+  labelJobs?: unknown[];
   billingSettings?: unknown;
 }) {
   const now = Date.now();
@@ -4732,11 +4738,12 @@ export async function importBackupOffline(userId: string, backupData: {
   const purchaseItems = asRows(backupData.purchaseItems || []);
   const goodsReceipts = asRows(backupData.goodsReceipts || []);
   const goodsReceiptItems = asRows(backupData.goodsReceiptItems || []);
+  const labelJobs = asRows(backupData.labelJobs || []);
   const billingSettings = (backupData.billingSettings && typeof backupData.billingSettings === 'object')
     ? backupData.billingSettings as Record<string, unknown>
     : null;
 
-  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && purchases.length === 0 && purchaseItems.length === 0 && goodsReceipts.length === 0 && goodsReceiptItems.length === 0 && !billingSettings) {
+  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && purchases.length === 0 && purchaseItems.length === 0 && goodsReceipts.length === 0 && goodsReceiptItems.length === 0 && labelJobs.length === 0 && !billingSettings) {
     // A settings-only backup (fresh shop, no rows yet) is legitimate — only
     // reject a file that has literally nothing usable.
     throw new Error('Backup file contains no valid data');
@@ -5050,16 +5057,36 @@ export async function importBackupOffline(userId: string, backupData: {
       _dirty: Date.now(),
     }, { receivedQty: 'int', damagedQty: 'int', unitCost: 'num' }) as unknown as OfflineDBSchema['goodsReceiptItems']['value']
   );
+  // v2.65.0 Master PRD Phase 3 — label jobs. Status/size shape-defended;
+  // counters coerced so a hand-edited backup can never corrupt the queue.
+  const LJ_STATUSES = ['pending', 'printed', 'verified', 'applied'];
+  const LJ_SIZES = ['small', 'medium', 'large', 'narrow5025', 'square4030', 'custom'];
+  const ljRows: OfflineDBSchema['labelJobs']['value'][] = labelJobs
+    .filter((r) => typeof r.productId === 'string' && r.productId)
+    .map((row) => coerce({
+      ...fixDates(row),
+      userId,
+      productId: String(row.productId),
+      productName: typeof row.productName === 'string' ? row.productName : '',
+      status: LJ_STATUSES.includes(String(row.status)) ? String(row.status) : 'pending',
+      sizeKey: LJ_SIZES.includes(String(row.sizeKey)) ? String(row.sizeKey) : 'medium',
+      sourceType: row.sourceType === 'receiving' ? 'receiving' : 'manual',
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { quantity: 'int', printedCount: 'int', verifiedCount: 'int', printSessions: 'int' }) as unknown as OfflineDBSchema['labelJobs']['value']
+  );
 
   // 2. One readwrite transaction across ALL stores: wipe this user's rows,
   //    write the imported ones, swap billingSettings — all or nothing.
   const db = await getOfflineDB();
   const tx = db.transaction(
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'billingSettings'],
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'billingSettings'],
     'readwrite'
   );
 
-  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems'] as const) {
+  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs'] as const) {
     const os = tx.objectStore(store);
     const keys = await os.index('by-userId').getAllKeys(userId);
     for (const key of keys) void os.delete(key);
@@ -5085,6 +5112,7 @@ export async function importBackupOffline(userId: string, backupData: {
   for (const row of pitemRows) void tx.objectStore('purchaseItems').put(row);
   for (const row of grRows) void tx.objectStore('goodsReceipts').put(row);
   for (const row of griRows) void tx.objectStore('goodsReceiptItems').put(row);
+  for (const row of ljRows) void tx.objectStore('labelJobs').put(row);
 
   if (billingSettings) {
     void tx.objectStore('billingSettings').put({
@@ -5135,6 +5163,7 @@ export async function importBackupOffline(userId: string, backupData: {
     addPairs('purchaseItems', pitemRows);
     addPairs('goodsReceipts', grRows);
     addPairs('goodsReceiptItems', griRows);
+    addPairs('labelJobs', ljRows);
     const pdTx = db.transaction('pendingDeletes', 'readwrite');
     const pending = await pdTx.store.getAll();
     for (const p of pending) {
@@ -6312,7 +6341,7 @@ export async function deletePurchaseDraftOffline(input: {
  *  updates counters, and resolves the PO status. Idempotency/duplicate
  *  prevention lives here: the receipt MUST be in 'draft' status or the tx
  *  aborts (double-tap / double-device can never double-count stock). */
-type PurchaseStores = 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems' | 'products' | 'transactions';
+type PurchaseStores = 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems' | 'products' | 'transactions' | 'labelJobs';
 type PurchaseTx = import('idb').IDBPTransaction<OfflineDBSchema, PurchaseStores[], 'readwrite'>;
 
 async function applyReceiptConfirmInTx(
@@ -6325,6 +6354,7 @@ async function applyReceiptConfirmInTx(
   const piStore = tx.objectStore('purchaseItems');
   const prodStore = tx.objectStore('products');
   const txnStore = tx.objectStore('transactions');
+  const ljStore = tx.objectStore('labelJobs');
 
   const receipt = await receiptStore.get(input.receiptIdRef);
   if (!receipt || receipt.userId !== input.userId) {
@@ -6473,6 +6503,41 @@ async function applyReceiptConfirmInTx(
   } as OfflineDBSchema['purchases']['value'];
   poStore.put(updatedPo);
 
+  // Master PRD Phase 3 — AUTO LABEL-JOB GENERATION: when the receipt carries
+  // autoLabelJobs (the receive form's checkbox), each stocked line mints ONE
+  // labelJob (quantity = receivedQty) in the SAME atomic tx. Jobs carry
+  // counters, never one row per physical sticker (risk R5). Printing NEVER
+  // touches stock — these rows only ever live in the labelJobs queue.
+  if (receipt.autoLabelJobs === true) {
+    for (const line of lineRows) {
+      const receivedQty = Math.max(0, Math.floor(Number(line.receivedQty) || 0));
+      if (receivedQty <= 0) continue;
+      ljStore.put({
+        id: generateRecordId(),
+        userId: input.userId,
+        productId: line.productId,
+        productName: line.productName,
+        quantity: receivedQty,
+        printedCount: 0,
+        verifiedCount: 0,
+        status: 'pending' as const,
+        // PRD default sticker: narrow 50×25 mm, price + shop on.
+        sizeKey: 'narrow5025' as const,
+        showPrice: true,
+        showShop: true,
+        sourceType: 'receiving' as const,
+        sourceId: receipt.id,
+        grnNumber: receipt.receiptNumber,
+        poNumber: po.poNumber,
+        printSessions: 0,
+        createdAt: now,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['labelJobs']['value']);
+    }
+  }
+
   const confirmedReceipt = {
     ...receipt,
     status: 'confirmed' as const,
@@ -6505,6 +6570,8 @@ export async function createGoodsReceiptOffline(input: {
   note?: string;
   receivedBy?: string;
   confirm: boolean;
+  /** Master PRD Phase 3 — mint one label job per stocked line on confirm. */
+  autoLabelJobs?: boolean;
   lines: { purchaseItemId: string; receivedQty: number; damagedQty?: number; unitCost?: number }[];
 }): Promise<{ receipt: GoodsReceipt; items: GoodsReceiptItem[] }> {
   const db = await getOfflineDB();
@@ -6555,7 +6622,7 @@ export async function createGoodsReceiptOffline(input: {
   if (lineMap.size === 0) throw new Error('Enter received or damaged quantity for at least one item');
 
   const tx = db.transaction(
-    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions'],
+    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions', 'labelJobs'],
     'readwrite'
   ) as unknown as PurchaseTx;
   const grStore = tx.objectStore('goodsReceipts');
@@ -6577,6 +6644,8 @@ export async function createGoodsReceiptOffline(input: {
     totalCost: 0,
     ...(cleanOptionalStr(input.invoiceNo, 100) ? { invoiceNo: cleanOptionalStr(input.invoiceNo, 100) } : {}),
     ...(cleanOptionalStr(input.note, 300) ? { note: cleanOptionalStr(input.note, 300) } : {}),
+    // Master PRD Phase 3 — auto label jobs flag read by the confirm core.
+    ...(input.autoLabelJobs === true ? { autoLabelJobs: true } : {}),
     createdAt: now,
     updatedAt: now,
     _synced: Date.now(),
@@ -6643,7 +6712,7 @@ export async function confirmGoodsReceiptOffline(input: {
 }): Promise<{ receipt: GoodsReceipt; items: GoodsReceiptItem[] }> {
   const db = await getOfflineDB();
   const tx = db.transaction(
-    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions'],
+    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions', 'labelJobs'],
     'readwrite'
   ) as unknown as PurchaseTx;
   const applied = await applyReceiptConfirmInTx(tx, {
@@ -6747,4 +6816,270 @@ export async function suggestSuppliersOffline(userId: string): Promise<string[]>
     if (s) names.add(s);
   }
   return [...names].sort((a, b) => a.localeCompare(b)).slice(0, 50);
+}
+
+// ============ LABEL PRINTING MANAGEMENT (v2.65.0 — Master PRD Phase 3) ============
+//
+// Print-job queue with the PRD lifecycle pending → printed → verified →
+// applied. Jobs are OPERATIONAL work items (not financial history): the
+// queue owns its rows, so deletes are allowed (tombstoned like every other
+// synced store). PRINTING NEVER TOUCHES STOCK — a print/verify/apply action
+// only mutates the job's own counters/status. Counters live on the job, not
+// one row per physical sticker (Phase-1 audit risk R5).
+
+const LABEL_JOB_SIZE_KEYS = ['small', 'medium', 'large', 'narrow5025', 'square4030', 'custom'];
+
+/**
+ * Create a label print job (pending). Product must exist and belong to the
+ * account. quantity = number of stickers this job is for (1..200 — the same
+ * hard cap the printer enforces per pass).
+ */
+export async function createLabelJobOffline(input: {
+  userId: string;
+  productId: string;
+  productName?: string;
+  quantity: number;
+  sizeKey?: LabelJob['sizeKey'];
+  custom?: LabelJob['custom'];
+  showPrice?: boolean;
+  showShop?: boolean;
+  sourceType?: 'manual' | 'receiving';
+  sourceId?: string;
+  grnNumber?: string;
+  poNumber?: string;
+  note?: string;
+}): Promise<{ job: LabelJob }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const quantity = Math.floor(Number(input.quantity));
+  if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Label quantity must be a positive whole number');
+  if (quantity > 200) throw new Error('Label quantity is capped at 200 per job');
+  const sizeKey = LABEL_JOB_SIZE_KEYS.includes(String(input.sizeKey)) ? String(input.sizeKey) as LabelJob['sizeKey'] : 'medium';
+  if (sizeKey === 'custom' && !input.custom) throw new Error('Custom size requires custom dimensions');
+
+  const tx = db.transaction(['products', 'labelJobs'], 'readwrite');
+  const product = await tx.objectStore('products').get(input.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Product not found');
+  }
+  const row = {
+    id: generateRecordId(),
+    userId: input.userId,
+    productId: product.id,
+    productName: String(input.productName ?? product.name ?? '').trim().slice(0, 200) || product.name,
+    quantity,
+    printedCount: 0,
+    verifiedCount: 0,
+    status: 'pending' as const,
+    sizeKey,
+    ...(sizeKey === 'custom' && input.custom ? { custom: input.custom } : {}),
+    showPrice: input.showPrice !== false,
+    showShop: input.showShop !== false,
+    ...(input.sourceType === 'receiving' ? { sourceType: 'receiving' as const } : { sourceType: 'manual' as const }),
+    ...(input.sourceId ? { sourceId: String(input.sourceId).slice(0, 100) } : {}),
+    ...(input.grnNumber ? { grnNumber: String(input.grnNumber).slice(0, 100) } : {}),
+    ...(input.poNumber ? { poNumber: String(input.poNumber).slice(0, 100) } : {}),
+    ...(input.note ? { note: String(input.note).trim().slice(0, 300) } : {}),
+    printSessions: 0,
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['labelJobs']['value'];
+  tx.objectStore('labelJobs').put(row);
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  return { job: stripSync<LabelJob>(row) };
+}
+
+/** All label jobs, newest first. */
+export async function listLabelJobsOffline(userId: string): Promise<LabelJob[]> {
+  const rows = await offlineLabelJobs.getAll(userId);
+  return rows
+    .map((r) => stripSync<LabelJob>(r))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+/**
+ * Stamp a print pass on a job (counters + status). Idempotent-safe via an
+ * in-tx re-read; count defaults to the REMAINING stickers (quantity −
+ * printedCount), clamped to ≥1. Reprints simply add to printedCount — the
+ * queue never lies about how many stickers went through the printer.
+ */
+export async function printLabelJobOffline(input: {
+  userId: string;
+  jobId: string;
+  count?: number;
+  printedBy?: string;
+}): Promise<{ job: LabelJob; printedNow: number }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['labelJobs'], 'readwrite');
+  const store = tx.objectStore('labelJobs');
+  const job = await store.get(input.jobId);
+  if (!job || job.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Label job not found');
+  }
+  const remaining = Math.max(1, job.quantity - job.printedCount);
+  let count = input.count === undefined || input.count === null
+    ? remaining
+    : Math.floor(Number(input.count));
+  if (!Number.isFinite(count) || count <= 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Print count must be a positive whole number');
+  }
+  if (count > 200) count = 200;
+
+  const updated = {
+    ...job,
+    printedCount: job.printedCount + count,
+    printSessions: (job.printSessions || 0) + 1,
+    lastPrintedAt: now,
+    // pending → printed on the first pass; verified/applied are never demoted
+    // by a reprint (the stickers were already verified/applied before).
+    status: job.status === 'pending' ? 'printed' as const : job.status,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['labelJobs']['value'];
+  store.put(updated);
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: String(input.printedBy ?? '').trim().slice(0, 100),
+    action: 'label.print',
+    entityType: 'labelJob',
+    entityId: job.id,
+    summary: `${job.productName}: +${count} printed (${updated.printedCount}/${job.quantity})`,
+  });
+  return { job: stripSync<LabelJob>(updated), printedNow: count };
+}
+
+/**
+ * Stamp verified stickers on a job (verification counters). count defaults
+ * to the remaining unverified stickers; status flips to 'verified' once
+ * verifiedCount reaches quantity.
+ */
+export async function verifyLabelJobOffline(input: {
+  userId: string;
+  jobId: string;
+  count?: number;
+  verifiedBy?: string;
+}): Promise<{ job: LabelJob; verifiedNow: number }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['labelJobs'], 'readwrite');
+  const store = tx.objectStore('labelJobs');
+  const job = await store.get(input.jobId);
+  if (!job || job.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Label job not found');
+  }
+  const remainingToVerify = Math.max(0, job.quantity - job.verifiedCount);
+  let count = input.count === undefined || input.count === null
+    ? remainingToVerify
+    : Math.floor(Number(input.count));
+  if (!Number.isFinite(count) || count < 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Verify count must be non-negative');
+  }
+  count = Math.min(count, remainingToVerify);
+  if (count === 0 && remainingToVerify === 0 && job.status === 'verified') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('This job is already fully verified');
+  }
+
+  const verifiedCount = job.verifiedCount + count;
+  const updated = {
+    ...job,
+    verifiedCount,
+    ...(count > 0 ? { verifiedBy: String(input.verifiedBy ?? '').trim().slice(0, 100) || undefined } : {}),
+    status: verifiedCount >= job.quantity ? ('verified' as const) : job.status,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['labelJobs']['value'];
+  store.put(updated);
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: String(input.verifiedBy ?? '').trim().slice(0, 100),
+    action: 'label.verify',
+    entityType: 'labelJob',
+    entityId: job.id,
+    summary: `${job.productName}: verified ${verifiedCount}/${job.quantity}`,
+  });
+  return { job: stripSync<LabelJob>(updated), verifiedNow: count };
+}
+
+/** Mark a job's stickers as physically APPLIED to the goods. */
+export async function applyLabelJobOffline(input: {
+  userId: string;
+  jobId: string;
+  appliedBy?: string;
+}): Promise<{ job: LabelJob }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['labelJobs'], 'readwrite');
+  const store = tx.objectStore('labelJobs');
+  const job = await store.get(input.jobId);
+  if (!job || job.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Label job not found');
+  }
+  if (job.status === 'applied') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('This job is already applied');
+  }
+  const updated = {
+    ...job,
+    status: 'applied' as const,
+    appliedAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['labelJobs']['value'];
+  store.put(updated);
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: String(input.appliedBy ?? '').trim().slice(0, 100),
+    action: 'label.apply',
+    entityType: 'labelJob',
+    entityId: job.id,
+    summary: `${job.productName}: stickers applied (${job.quantity})`,
+  });
+  return { job: stripSync<LabelJob>(updated) };
+}
+
+/**
+ * Delete a label job. Jobs are operational work items (not financial
+ * history), so deletes are allowed and tombstoned for the cloud mirror —
+ * unlike transactions/receipts which are permanent.
+ */
+export async function deleteLabelJobOffline(input: {
+  userId: string;
+  jobId: string;
+}): Promise<{ success: boolean }> {
+  const db = await getOfflineDB();
+  const job = await db.get('labelJobs', input.jobId);
+  if (!job || job.userId !== input.userId) throw new Error('Label job not found');
+  await offlineLabelJobs.delete(input.jobId);
+  await recordPendingDelete('labelJobs', input.jobId, input.userId);
+  notifyLocalDataChanged(input.userId);
+  return { success: true };
 }

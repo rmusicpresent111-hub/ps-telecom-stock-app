@@ -24,7 +24,7 @@ import {
 import { registerBackModal } from '@/lib/modal-back';
 import {
   ArrowLeft, BadgeCheck, Ban, ChevronRight, ClipboardList, PackageCheck,
-  Pencil, Plus, Search, Send, Trash2, TriangleAlert, TruckIcon, X,
+  Pencil, Plus, Search, Send, Tags, Trash2, TriangleAlert, TruckIcon, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -78,6 +78,8 @@ export default function PurchaseScreen() {
   const [receiveLines, setReceiveLines] = useState<ReceiveLine[]>([]);
   const [rInvoiceNo, setRInvoiceNo] = useState('');
   const [rNote, setRNote] = useState('');
+  // Master PRD Phase 3 — auto-create one label job per stocked line on confirm
+  const [rAutoJobs, setRAutoJobs] = useState(true);
   const [showReceiveConfirm, setShowReceiveConfirm] = useState(false);
 
   // ---- cancel dialog ----
@@ -186,6 +188,7 @@ export default function PurchaseScreen() {
     })));
     setRInvoiceNo('');
     setRNote('');
+    setRAutoJobs(true);
     setView('receive');
   };
 
@@ -374,6 +377,7 @@ export default function PurchaseScreen() {
       await createGoodsReceiptOffline({
         userId: user.id, purchaseId: detail.purchase.id,
         invoiceNo: rInvoiceNo, note: rNote, receivedBy: shopName, confirm, lines,
+        autoLabelJobs: rAutoJobs,
       });
       toast.success(confirm
         ? (language === 'bn' ? 'মাল গ্রহণ হয়েছে — স্টক আপডেট হয়েছে' : language === 'hi' ? 'माल प्राप्त हुआ — स्टॉक अपडेट हुआ' : 'Goods received — stock updated')
@@ -525,6 +529,20 @@ export default function PurchaseScreen() {
                 className="w-full px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white resize-none"
               />
             </div>
+            {/* Master PRD Phase 3 — auto label jobs on confirm */}
+            <button
+              onClick={() => setRAutoJobs((v) => !v)}
+              aria-pressed={rAutoJobs}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-left transition-colors ${rAutoJobs ? 'bg-emerald-500/10 border-emerald-400/30' : 'bg-white/5 border-white/10'}`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Tags size={15} className={rAutoJobs ? 'text-emerald-400' : 'text-white/40'} />
+                <span className="text-xs text-white/70 leading-snug">{t('ljAutoLabel', language)}</span>
+              </span>
+              <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${rAutoJobs ? 'bg-emerald-500/30 border-emerald-400/50' : 'border-white/20'}`}>
+                {rAutoJobs && <BadgeCheck size={13} className="text-emerald-300" />}
+              </span>
+            </button>
           </div>
 
           <div className="flex gap-3">

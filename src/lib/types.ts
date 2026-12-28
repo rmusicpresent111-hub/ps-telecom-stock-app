@@ -663,6 +663,11 @@ export type GoodsReceipt = {
   note?: string;
   /** STOCK_IN transaction ids minted by the confirm (lines with qty > 0). */
   transactionIds?: string[];
+  /** Master PRD Phase 3 — when true, the confirm ALSO mints one labelJob
+   *  per stocked line (quantity = receivedQty). Set by the receive form's
+   *  "auto label jobs" checkbox. Additive optional — legacy rows decode
+   *  untouched (absent = no auto jobs, preserving v2.64 behaviour). */
+  autoLabelJobs?: boolean;
   receivedBy?: string;
   confirmedAt?: string;
   createdAt: string;
@@ -686,6 +691,66 @@ export type GoodsReceiptItem = {
   damagedQty: number;
   /** Actual per-unit cost applied to the STOCK_IN row. */
   unitCost: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ==================== MASTER PRD v2.0 — PHASE 3: BARCODE/QR & LABEL PRINTING MANAGEMENT ====================
+
+/** Label print-job lifecycle (Master PRD Phase 3).
+ *  pending → printed → verified → applied. The PRD's "generated" step is
+ *  folded into "printed": in this app printing IS pdf generation — the same
+ *  action produces the PDF and stamps the job atomically. Printing NEVER
+ *  touches stock — a job only mutates its own counters/status. */
+export type LabelJobStatus = 'pending' | 'printed' | 'verified' | 'applied';
+
+/** Size preset key. `narrow5025` = 50×25, `square4030` = 40×30 (Master PRD
+ *  sizes); small/medium/large are the legacy v2.60 presets; `custom` reads
+ *  its dimensions from the job's `custom` config. */
+export type LabelSizeKey = 'small' | 'medium' | 'large' | 'narrow5025' | 'square4030' | 'custom';
+
+/** Custom label geometry (mm) — PRD "custom w/h/margins/gaps". */
+export type LabelCustomSize = {
+  wMm: number;
+  hMm: number;
+  marginMm: number;
+  gapMm: number;
+};
+
+/** Label print job. Counters live on the job (NOT one row per physical
+ *  label — Phase-1 audit risk R5 decision: 200 received units must never
+ *  become 200 sync rows). One job per product line. */
+export type LabelJob = {
+  id: string;
+  userId: string;
+  productId: string;
+  /** Display snapshot — the product may be renamed/deleted later. */
+  productName: string;
+  /** How many stickers this job is for. */
+  quantity: number;
+  /** Cumulative stickers actually printed (reprints add up). */
+  printedCount: number;
+  /** Stickers physically verified (scanned/checked) by the shop. */
+  verifiedCount: number;
+  status: LabelJobStatus;
+  sizeKey: LabelSizeKey;
+  /** Present ONLY when sizeKey === 'custom'. */
+  custom?: LabelCustomSize;
+  showPrice: boolean;
+  showShop: boolean;
+  /** Where the job came from: a goods receipt (auto) or manual creation. */
+  sourceType?: 'manual' | 'receiving';
+  /** goodsReceipts.id when sourceType === 'receiving'. */
+  sourceId?: string;
+  /** Display snapshots for the receiving source. */
+  grnNumber?: string;
+  poNumber?: string;
+  note?: string;
+  /** Print history counters. */
+  printSessions: number;
+  lastPrintedAt?: string;
+  verifiedBy?: string;
+  appliedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
