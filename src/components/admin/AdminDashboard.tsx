@@ -23,6 +23,7 @@ import {
   Wallet,
   AlertTriangle,
   PackageX,
+  PackageOpen,
   ArrowRight,
   ShoppingCart,
   PiggyBank,
@@ -613,6 +614,41 @@ export default function AdminDashboard({
           })}
         </div>
       </AdminCard>
+
+      {/* ── v2.66.0 Phase 4 (R4) — damaged-stock strip (only when damage exists) ── */}
+      {(inv?.damagedCount ?? 0) > 0 && (
+        <AdminCard
+          className="psa-fade-up border-[#F04458]/30"
+          title={
+            <span className="flex items-center gap-2">
+              <PackageOpen size={16} className="text-[#F04458]" />
+              {t('dash.damaged')}
+            </span>
+          }
+          action={
+            <button onClick={() => goSection('damaged')} className="text-xs font-semibold text-[#1769FF] hover:underline flex items-center gap-0.5">
+              {t('dash.manageDamaged')} <ArrowRight size={12} />
+            </button>
+          }
+        >
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
+            <span className="text-[var(--psa-sub)]">
+              {t('dash.damagedUnits')}: <b className="text-[#F04458] tabular-nums">{inv!.damagedQty}</b>
+            </span>
+            <span className="text-[var(--psa-sub)]">
+              {t('dmg.statProducts')}: <b className="text-[var(--psa-ink)] tabular-nums">{inv!.damagedCount}</b>
+            </span>
+            <span className="text-[var(--psa-sub)]">
+              {t('dmg.statValue')}: <b className="text-[var(--psa-ink)] tabular-nums">{fmtMoney(inv!.damagedValue)}</b>
+            </span>
+          </div>
+          {inv!.damagedProducts.length > 0 && (
+            <p className="text-[11px] text-[var(--psa-muted)] mt-1.5 truncate">
+              {inv!.damagedProducts.slice(0, 3).map((p) => `${p.name} (${p.damagedQty})`).join(' · ')}
+            </p>
+          )}
+        </AdminCard>
+      )}
 
       {/* ── category stock + low stock ── */}
       <div className="grid lg:grid-cols-2 gap-4 psa-fade-up" style={fade(0.24)}>

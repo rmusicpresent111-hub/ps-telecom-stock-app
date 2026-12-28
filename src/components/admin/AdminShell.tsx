@@ -51,6 +51,7 @@ import {
   Home,
   ChevronRight,
   Truck,
+  PackageOpen,
 } from 'lucide-react';
 import { ensureDefaultUser, DEFAULT_USER_ID } from '@/lib/local-auth';
 import { APP_VERSION } from '@/lib/app-version'; // v2.33.0: footer version no longer hardcoded
@@ -81,6 +82,7 @@ import AdminReports from './AdminReports';
 import AdminBillSettings from './AdminBillSettings';
 import AdminSync from './AdminSync';
 import AdminPurchases from './AdminPurchases';
+import AdminDamaged from './AdminDamaged';
 
 /**
  * v2.44.0 — Due Entry is no longer a standalone section: it lives INSIDE
@@ -92,6 +94,7 @@ const NAV: { key: AdminSection; icon: React.ComponentType<{ size?: number | stri
   { key: 'invest', icon: Sprout, navKey: 'nav.invest' },
   { key: 'products', icon: Package, navKey: 'nav.products' },
   { key: 'purchases', icon: Truck, navKey: 'nav.purchases' }, // v2.64.0 — Master PRD Phase 2
+  { key: 'damaged', icon: PackageOpen, navKey: 'nav.damaged' }, // v2.66.0 — Master PRD Phase 4
   { key: 'categories', icon: Shapes, navKey: 'nav.categories' }, // v2.48.0 — Manage Categories
   { key: 'bills', icon: ReceiptText, navKey: 'nav.bills' },
   { key: 'due', icon: Wallet, navKey: 'nav.due' },
@@ -107,7 +110,7 @@ const NAV: { key: AdminSection; icon: React.ComponentType<{ size?: number | stri
 /** v2.51.0 — logical sidebar groups. EVERY one of the 14 sections stays. */
 const NAV_GROUPS: { labelKey: string; keys: AdminSection[] }[] = [
   { labelKey: 'grp.overview', keys: ['dashboard'] },
-  { labelKey: 'grp.business', keys: ['cash', 'invest', 'products', 'purchases', 'categories'] },
+  { labelKey: 'grp.business', keys: ['cash', 'invest', 'products', 'purchases', 'damaged', 'categories'] },
   { labelKey: 'grp.sales', keys: ['bills', 'due', 'parties'] },
   { labelKey: 'grp.finance', keys: ['expenses', 'extraincome', 'staff'] },
   { labelKey: 'grp.system', keys: ['reports', 'billsettings', 'sync'] },
@@ -121,6 +124,7 @@ const SECTION_TITLE: Record<AdminSection, string> = {
   invest: 'nav.invest',
   products: 'nav.products',
   purchases: 'nav.purchases', // v2.64.0 — Master PRD Phase 2
+  damaged: 'nav.damaged', // v2.66.0 — Master PRD Phase 4
   categories: 'nav.categories', // v2.48.0
   bills: 'nav.bills',
   due: 'nav.due',
@@ -909,6 +913,7 @@ function AdminShellInner() {
           {section === 'invest' && <AdminInvest />}
           {section === 'products' && <AdminProducts onQuickSell={(p) => openQuickSell(p)} />}
           {section === 'purchases' && <AdminPurchases />}
+          {section === 'damaged' && <AdminDamaged />}
           {section === 'categories' && <AdminCategories />}
           {section === 'bills' && <AdminBills />}
           {section === 'due' && <AdminDueBook />}

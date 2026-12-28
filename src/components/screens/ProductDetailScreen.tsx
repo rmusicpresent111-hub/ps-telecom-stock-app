@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { Product, Transaction } from '@/lib/types';
-import { ArrowLeft, Edit, Trash2, Package, Archive, IndianRupee, Tag, SlidersHorizontal, Tags } from 'lucide-react';
+import { ArrowLeft, Edit, Trash2, Package, Archive, IndianRupee, Tag, SlidersHorizontal, Tags, PackageX } from 'lucide-react';
 import { toast } from 'sonner';
 import { deleteProductOffline, getProductByIdOffline, getTransactionsOffline } from '@/lib/offline-service';
 import { registerBackModal } from '@/lib/modal-back';
@@ -20,6 +20,8 @@ export default function ProductDetailScreen() {
   const setStockOperationType = useAppStore(s => s.setStockOperationType);
   const setAdjustmentPrefillProductId = useAppStore(s => s.setAdjustmentPrefillProductId);
   const setLabelPrefillProductId = useAppStore(s => s.setLabelPrefillProductId);
+  // v2.66.0 Phase 4 — damaged-stock handoff (ephemeral prefill, same pattern)
+  const setDamagedPrefillProductId = useAppStore(s => s.setDamagedPrefillProductId);
   const categories = useAppStore(s => s.categories);
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -112,6 +114,14 @@ export default function ProductDetailScreen() {
     navigateTo('labels');
   }, [product, setLabelPrefillProductId, navigateTo]);
 
+  // v2.66.0 Master PRD Phase 4 — open the Damaged Stock manager with this
+  // product preselected in the mark-damaged form.
+  const handleMarkDamaged = useCallback(() => {
+    if (!product) return;
+    setDamagedPrefillProductId(product.id);
+    navigateTo('damaged');
+  }, [product, setDamagedPrefillProductId, navigateTo]);
+
   if (loading) {
     return (
       <div className="animated-bg min-h-screen flex items-center justify-center">
@@ -132,6 +142,8 @@ export default function ProductDetailScreen() {
   // making profit NaN ("₹NaN") and the low-stock check silently false
   const profit = (Number(product.sellingPrice) || 0) - (Number(product.purchasePrice) || 0);
   const isLow = (Number(product.quantity) || 0) <= (Number(product.lowStockThreshold) || 0);
+  // v2.66.0 Phase 4 — tracked damaged units (mirror field; legacy = 0)
+  const damagedQty = Math.max(0, Math.floor(Number(product.damagedQty) || 0));
 
   return (
     <div className="animated-bg min-h-screen pb-24">
@@ -210,6 +222,13 @@ export default function ProductDetailScreen() {
               <span className="text-xs text-white/40">{t('lowStock', language)} Threshold</span>
               <span className="text-xs text-white/60">{Number(product.lowStockThreshold) || 0}</span>
             </div>
+            {/* v2.66.0 Phase 4 — tracked damaged state (only when it exists) */}
+            {damagedQty > 0 && (
+              <div className="flex justify-between items-center mt-2">
+                <span className="text-xs text-white/40">{t('dmgDamagedLabel', language)}</span>
+                <span className="text-xs font-bold text-red-400">{damagedQty}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -244,6 +263,14 @@ export default function ProductDetailScreen() {
           className="neon-btn w-full py-2.5 mb-3 text-xs font-semibold flex items-center justify-center gap-2 text-center"
         >
           <SlidersHorizontal size={14} /> {t('adjRequestFor', language)}
+        </button>
+
+        {/* v2.66.0 Phase 4 — mark THIS product damaged (tracked state, R4) */}
+        <button
+          onClick={handleMarkDamaged}
+          className="neon-btn w-full py-2.5 mb-3 text-xs font-semibold flex items-center justify-center gap-2 text-center"
+        >
+          <PackageX size={14} /> {t('dmgMark', language)}
         </button>
 
         {/* v2.60.0 Phase 7 — Label generator for THIS product (PRD §8) */}

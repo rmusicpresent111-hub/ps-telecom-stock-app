@@ -222,6 +222,8 @@ export default function DashboardScreen() {
   const [loading, setLoading] = useState(true);
   // v2.59.0 PRD Phase 6 — pending adjustment requests badge on the dashboard
   const [pendingAdjCount, setPendingAdjCount] = useState(0);
+  // v2.66.0 Phase 4 (R4) — tracked damaged units (dashboard entry badge)
+  const [damagedQtyTotal, setDamagedQtyTotal] = useState(0);
 
   const fetchPendingAdj = useCallback(async () => {
     if (!user?.id) return;
@@ -260,6 +262,8 @@ export default function DashboardScreen() {
       // already-loaded transactions). The old code re-imported the service and
       // re-scanned the entire transactions store a second time on every load/focus.
       setTodayProfit((data.todayProfit as number | undefined) ?? 0);
+      // v2.66.0 Phase 4 — damaged-stock badge (additive dashboard field)
+      setDamagedQtyTotal(Math.max(0, Number(data.damagedQtyTotal) || 0));
     } catch {
       if (!isBackground) toast.error(t('error', language));
     } finally {
@@ -575,6 +579,31 @@ export default function DashboardScreen() {
             </div>
           </div>
           <ChevronRight size={18} className="text-white/40" />
+        </button>
+
+        {/* v2.66.0 Master PRD Phase 4 — Damaged Stock entry (badge = tracked damaged units) */}
+        <button
+          onClick={() => navigateTo('damaged')}
+          className="glass-card p-4 mb-4 w-full flex items-center justify-between hover:border-orange-500/40 transition-colors"
+          aria-label={t('damagedStock', language)}
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-orange-500/15 flex items-center justify-center">
+              <PackageX size={18} className="text-orange-400" />
+            </div>
+            <div className="text-left">
+              <p className="text-sm font-semibold text-white/90">{t('damagedStock', language)}</p>
+              <p className="text-xs text-white/50">{t('damagedDesc', language)}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {damagedQtyTotal > 0 && (
+              <span className="text-[10px] px-2 py-1 rounded-full bg-red-500/20 border border-red-500/30 text-red-300 font-bold">
+                {damagedQtyTotal}
+              </span>
+            )}
+            <ChevronRight size={18} className="text-white/40" />
+          </div>
         </button>
 
         {/* Categories section */}

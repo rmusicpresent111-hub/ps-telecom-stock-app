@@ -10,6 +10,7 @@ import type { DuePaymentPlan, DuePaymentRecord } from './types';
 import type { AuditLog, ProductCode, StaffUser, StockAdjustment } from './types';
 import type { GoodsReceipt, GoodsReceiptItem, PurchaseItem, PurchaseOrder } from './types';
 import type { LabelJob } from './types';
+import type { DamagedMovement } from './types';
 
 const DB_NAME = 'ps-telecom-offline';
 // v10 (v2.23.0): + 'dueEntries' — custom due ledger (customer/product photos,
@@ -28,7 +29,12 @@ const DB_NAME = 'ps-telecom-offline';
 // Printing Management). One job per product line carrying quantity +
 // printed/verified counters (risk R5: NEVER one row per physical label).
 // ADDITIVE ONLY: existing stores and rows are untouched.
-const DB_VERSION = 15;
+// v16 (v2.66.0): + 'damagedMovements' — Master PRD v2.0 Phase 4 (Inventory
+// Management, owner decision R4): the damaged-state ledger (append-only).
+// products gains the additive optional mirror `damagedQty` — legacy rows
+// decode untouched (absent = 0 damaged). ADDITIVE ONLY: existing stores,
+// rows and indexes are untouched.
+const DB_VERSION = 16;
 
 // ============ LOCAL USERS (authentication) ============
 
@@ -86,6 +92,9 @@ export interface OfflineDBSchema {
       imageUrl?: string;
       status?: 'active' | 'archived';
       internalCode?: string;
+      /** v2.66.0 Phase 4 (R4) — tracked damaged state (mirror of the Product
+       *  type addition; legacy rows lack it ⇒ 0). NOT sellable stock. */
+      damagedQty?: number;
       userId: string;
       createdAt: string;
       updatedAt: string;
@@ -395,6 +404,14 @@ export interface OfflineDBSchema {
     };
     indexes: { 'by-userId': string; 'by-status': string; 'by-productId': string; 'by-dirty': number };
   };
+  damagedMovements: {
+    key: string;
+    value: DamagedMovement & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-productId': string; 'by-kind': string; 'by-dirty': number };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<OfflineDBSchema>> | null = null;
@@ -558,6 +575,15 @@ function getDB(): Promise<IDBPDatabase<OfflineDBSchema>> {
           ljStore.createIndex('by-status', 'status');
           ljStore.createIndex('by-productId', 'productId');
           ljStore.createIndex('by-dirty', '_dirty');
+        }
+        // v16 (v2.66.0): Master PRD Phase 4 — damaged-state ledger (R4).
+        // One additive store; nothing existing is touched.
+        if (!db.objectStoreNames.contains('damagedMovements')) {
+          const dmStore = db.createObjectStore('damagedMovements', { keyPath: 'id' });
+          dmStore.createIndex('by-userId', 'userId');
+          dmStore.createIndex('by-productId', 'productId');
+          dmStore.createIndex('by-kind', 'kind');
+          dmStore.createIndex('by-dirty', '_dirty');
         }
       },
     }).catch((err) => {
@@ -905,6 +931,30 @@ export const offlineLabelJobs = {
   delete: (id: string) => deleteItem('labelJobs', id),
 };
 
+// ============ DAMAGED-STOCK LEDGER (v2.66.0 — Master PRD Phase 4, R4) ============
+
+/** Append-only damaged-state ledger. NO delete API on purpose — history is
+ *  never rewritten (only clearOfflineData / backup-restore wipe it). */
+export const offlineDamagedMovements = {
+  getAll: (userId: string) => getAllByUser('damagedMovements', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('damagedMovements', id);
+  },
+  getByProduct: async (userId: string, productId: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('damagedMovements', 'by-productId', productId);
+    return rows.filter((r) => r.userId === userId);
+  },
+  getByKind: async (userId: string, kind: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('damagedMovements', 'by-kind', kind);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['damagedMovements']['value']) => putItem('damagedMovements', row),
+  putBulk: (rows: OfflineDBSchema['damagedMovements']['value'][]) => putBulk('damagedMovements', rows),
+};
+
 // ============ CLEAR ALL ============
 
 // NOTE: the legacy `syncMeta` / `pendingDeletes` object stores are kept in the
@@ -914,7 +964,7 @@ export const offlineLabelJobs = {
 export async function clearOfflineData(userId: string): Promise<void> {
   const db = await getDB();
   const userStores = (
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'syncMeta', 'pendingDeletes', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs'] as const
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'syncMeta', 'pendingDeletes', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements'] as const
   ).filter(s => db.objectStoreNames.contains(s));
   const txStores: (keyof OfflineDBSchema)[] = [...userStores];
   if (db.objectStoreNames.contains('billingSettings')) txStores.push('billingSettings');

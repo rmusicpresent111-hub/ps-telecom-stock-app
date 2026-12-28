@@ -25,7 +25,8 @@ export type Screen =
   | 'adjustments'
   | 'scanner'
   | 'labels'
-  | 'purchase';
+  | 'purchase'
+  | 'damaged';
 
 /** Extra Income (v2.38.0) — one-off income entries (commission, scrap sale,
  *  old-device resale…) that are added DIRECTLY to the displayed profit. */
@@ -87,6 +88,12 @@ export interface Product {
   status?: 'active' | 'archived';
   /** Internal QR identifier payload (generated label). */
   internalCode?: string;
+  /** v2.66.0 Master PRD Phase 4 (owner decision R4) — units physically in the
+   *  shop but NOT sellable: tracked damaged state. Mirror field, additive
+   *  optional — legacy rows lack it ⇒ 0 damaged. Good stock stays
+   *  `quantity` (every report/FIFO/POS surface untouched); damaged units are
+   *  managed (restored / written off) via the `damagedMovements` ledger. */
+  damagedQty?: number;
   userId: string;
   createdAt: string;
   updatedAt: string;
@@ -791,3 +798,55 @@ export type StaffUser = {
 };
 
 export type StockOutReason = 'sale' | 'damaged' | 'lost' | 'internal-use' | 'return-to-supplier' | 'other';
+
+// ==================== MASTER PRD v2.0 — PHASE 4: INVENTORY MANAGEMENT (DAMAGED-STOCK STATE, R4) ====================
+
+/** Damaged-state movement kinds (Master PRD Phase 4, owner decision R4).
+ *  - to_damaged        good stock → damaged state (quantity--, damagedQty++)
+ *                      — mints an immutable STOCK_OUT row (reason 'damaged').
+ *  - restore           damaged → good stock (damagedQty--, quantity++)
+ *                      — mints an immutable STOCK_IN row (manual stock-in
+ *                      convention: unit price = current purchase price).
+ *  - writeoff          damaged → disposed (damagedQty--, good stock untouched)
+ *                      — NO transactions row (the unit was never in
+ *                      `quantity`); this ledger row IS the audit trail.
+ *  - receiving_damaged damaged units captured on a confirmed GRN — they never
+ *                      entered good stock, they land straight in the damaged
+ *                      state (Phase-2 deferred behaviour, resolved here). */
+export type DamagedMovementKind = 'to_damaged' | 'restore' | 'writeoff' | 'receiving_damaged';
+
+/** One immutable damaged-state ledger row (v2.66.0). Append-only — history is
+ *  never rewritten or deleted. Serialized (mobile) units carry their IMEIs in
+ *  `serials` so a restore can put the EXACT units back into good stock. */
+export type DamagedMovement = {
+  id: string;
+  userId: string;
+  productId: string;
+  /** Display snapshot — the product may be renamed/deleted later. */
+  productName: string;
+  kind: DamagedMovementKind;
+  /** Units moved in THIS entry (always > 0). */
+  quantity: number;
+  previousDamaged: number;
+  newDamaged: number;
+  /** Good-stock before/after — present only when kind touched `quantity`
+ *  (to_damaged / restore). Absent on writeoff/receiving_damaged rows. */
+  previousGood?: number;
+  newGood?: number;
+  /** link → transactions.id when kind touched good stock. */
+  txId?: string;
+  /** link → the receiving session when kind === 'receiving_damaged'. */
+  purchaseId?: string;
+  receiptId?: string;
+  /** GRN display snapshot for receiving rows. */
+  grnNumber?: string;
+  poNumber?: string;
+  /** Serials/IMEIs moved with the units (serialized products only). */
+  serials?: string[];
+  /** Free-text why (damage reason / write-off disposal note). */
+  reason?: string;
+  note?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}

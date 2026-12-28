@@ -17,6 +17,7 @@ export type AdminSection =
   | 'invest'
   | 'products'
   | 'purchases' // v2.64.0 — Master PRD Phase 2: Purchase Orders & Goods Receiving
+  | 'damaged'   // v2.66.0 — Master PRD Phase 4 (R4): Damaged Stock manager
   | 'categories' // v2.48.0 — Manage Categories (drawer + desktop sidebar)
   | 'bills'
   | 'due'
@@ -83,6 +84,7 @@ export const useAdminStore = create<AdminState>()(
           'cash',
           'invest',
           'products',
+          'damaged', // v2.66.0 — added v2.66.0; a stale value must not bounce off Damaged Stock
           'categories', // v2.53.0 — added v2.48.0; a stale value must not bounce off Manage Categories
           'bills',
           'due',

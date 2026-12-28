@@ -34,6 +34,7 @@ import {
   offlineGoodsReceipts,
   offlineGoodsReceiptItems,
   offlineLabelJobs,
+  offlineDamagedMovements,
   clearOfflineData,
   getOfflineDB,
   type OfflineDBSchema,
@@ -43,7 +44,7 @@ import { generateRecordId } from './id';
 import { notifyLocalDataChanged, notifyLocalWipe } from './sync-events';
 import { computeGst, normalizeGstMode, round2 } from './gst';
 import { Category, Product, Transaction, Expense, CashEntry, ServiceTransaction, ServiceCategoryType, Bill, BillItem, BillingSettings, PaymentMethod, StaffPayment, StaffPaymentKind, Investment, DueEntry, DueScheduleItem, DuePaymentMethod, DuePaymentRecord, DuePaymentPlan, DuePlanFrequency, DuePlanItem, BillTemplateId, ExtraIncome } from './types';
-import type { AuditLog, GoodsReceipt, GoodsReceiptItem, LabelJob, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
+import type { AuditLog, DamagedMovement, DamagedMovementKind, GoodsReceipt, GoodsReceiptItem, LabelJob, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
 import { BILL_TEMPLATE_IDS } from './bill-templates';
 
 // ============ DATE HELPERS (local timezone — never use UTC for business days) ============
@@ -1311,6 +1312,12 @@ export async function getDashboardOffline(userId: string) {
     saleOverview,
     stockOverview,
     todayProfit,
+    // v2.66.0 Phase 4 (R4) — tracked damaged state for the dashboard entry
+    // badge (additive; legacy consumers decode the extra fields untouched).
+    // Damaged units are NEVER folded into totalQty/stockValue — good stock
+    // only, exactly like every other surface.
+    damagedQtyTotal: products.reduce((sum, p) => sum + Math.max(0, Math.floor(Number(p.damagedQty) || 0)), 0),
+    damagedCount: products.filter((p) => Math.max(0, Math.floor(Number(p.damagedQty) || 0)) > 0).length,
   };
 }
 
@@ -1352,6 +1359,14 @@ export interface InventoryDashboardData {
   lowProducts: (Product & { categoryName: string })[];
   /** Newest-first audit trail (createTransactionOffline rows). */
   recentActivities: Transaction[];
+  /** v2.66.0 Phase 4 (R4) — tracked damaged state. Additive: legacy
+   *  consumers decode the extra fields untouched. damagedQty counts units
+   *  physically in the shop but NOT sellable (never part of `totalQty`). */
+  damagedCount: number;
+  damagedQty: number;
+  damagedValue: number;
+  /** damagedQty > 0, most damaged first, category name attached. */
+  damagedProducts: (Product & { categoryName: string })[];
 }
 
 export async function getInventoryDashboardOffline(userId: string): Promise<InventoryDashboardData> {
@@ -1385,6 +1400,17 @@ export async function getInventoryDashboardOffline(userId: string): Promise<Inve
     .sort((a, b) => qtyOf(a) - qtyOf(b) || String(a.name || '').localeCompare(String(b.name || '')))
     .map(withCat);
 
+  // v2.66.0 Phase 4 (R4) — tracked damaged state (mirror field, 0 on legacy
+  // rows). NEVER folded into totalQty/stockValue: those stay good-stock-only
+  // so every existing report/POS/FIFO surface keeps its exact semantics.
+  const damagedQtyOf = (p: Product) => Math.max(0, Math.floor(Number(p.damagedQty) || 0));
+  const damagedProducts = products
+    .filter(p => damagedQtyOf(p) > 0)
+    .sort((a, b) => damagedQtyOf(b) - damagedQtyOf(a) || String(a.name || '').localeCompare(String(b.name || '')))
+    .map(withCat);
+  const damagedQty = damagedProducts.reduce((sum, p) => sum + damagedQtyOf(p), 0);
+  const damagedValue = damagedProducts.reduce((sum, p) => sum + damagedQtyOf(p) * (Number(p.purchasePrice) || 0), 0);
+
   let inCount = 0;
   let inQty = 0;
   let outCount = 0;
@@ -1415,6 +1441,10 @@ export async function getInventoryDashboardOffline(userId: string): Promise<Inve
     oosProducts,
     lowProducts,
     recentActivities: transactions.slice(0, 10),
+    damagedCount: damagedProducts.length,
+    damagedQty,
+    damagedValue: round2(damagedValue),
+    damagedProducts,
   };
 }
 
@@ -4586,7 +4616,7 @@ export async function markBillPaidOffline(
 // ============ BACKUP (Local) ============
 
 export async function exportBackupOffline(userId: string) {
-  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, localPurchases, localPurchaseItems, localGoodsReceipts, localGoodsReceiptItems, localLabelJobs, billingSettings] = await Promise.all([
+  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, localPurchases, localPurchaseItems, localGoodsReceipts, localGoodsReceiptItems, localLabelJobs, localDamagedMovements, billingSettings] = await Promise.all([
     offlineCategories.getAll(userId),
     offlineProducts.getAll(userId),
     offlineTransactions.getAll(userId),
@@ -4608,6 +4638,7 @@ export async function exportBackupOffline(userId: string) {
     offlineGoodsReceipts.getAll(userId),
     offlineGoodsReceiptItems.getAll(userId),
     offlineLabelJobs.getAll(userId),
+    offlineDamagedMovements.getAll(userId),
     getBillingSettingsOffline(userId),
   ]);
 
@@ -4642,6 +4673,8 @@ export async function exportBackupOffline(userId: string) {
     goodsReceiptItems: localGoodsReceiptItems.map(r => stripSync(r)),
     // v2.65.0 Master PRD Phase 3 — label print jobs (optional for older backups).
     labelJobs: localLabelJobs.map(r => stripSync(r)),
+    // v2.66.0 Master PRD Phase 4 — damaged-state ledger (optional for older backups).
+    damagedMovements: localDamagedMovements.map(r => stripSync(r)),
     billingSettings,
     exportedAt: new Date().toISOString(),
   };
@@ -4673,6 +4706,8 @@ export async function importBackupOffline(userId: string, backupData: {
   goodsReceiptItems?: unknown[];
   /** v2.65.0 Master PRD Phase 3 — label print jobs; optional (older backups lack them). */
   labelJobs?: unknown[];
+  /** v2.66.0 Master PRD Phase 4 — damaged-state ledger; optional (older backups lack it). */
+  damagedMovements?: unknown[];
   billingSettings?: unknown;
 }) {
   const now = Date.now();
@@ -4739,11 +4774,12 @@ export async function importBackupOffline(userId: string, backupData: {
   const goodsReceipts = asRows(backupData.goodsReceipts || []);
   const goodsReceiptItems = asRows(backupData.goodsReceiptItems || []);
   const labelJobs = asRows(backupData.labelJobs || []);
+  const damagedMovements = asRows(backupData.damagedMovements || []);
   const billingSettings = (backupData.billingSettings && typeof backupData.billingSettings === 'object')
     ? backupData.billingSettings as Record<string, unknown>
     : null;
 
-  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && purchases.length === 0 && purchaseItems.length === 0 && goodsReceipts.length === 0 && goodsReceiptItems.length === 0 && labelJobs.length === 0 && !billingSettings) {
+  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && purchases.length === 0 && purchaseItems.length === 0 && goodsReceipts.length === 0 && goodsReceiptItems.length === 0 && labelJobs.length === 0 && damagedMovements.length === 0 && !billingSettings) {
     // A settings-only backup (fresh shop, no rows yet) is legitimate — only
     // reject a file that has literally nothing usable.
     throw new Error('Backup file contains no valid data');
@@ -4766,6 +4802,7 @@ export async function importBackupOffline(userId: string, backupData: {
       purchasePrice: 'num',
       sellingPrice: 'num',
       lowStockThreshold: 'int',
+      damagedQty: 'int',
     }) as OfflineDBSchema['products']['value']
   );
   const txnRows: OfflineDBSchema['transactions']['value'][] = transactions.map(
@@ -5077,16 +5114,34 @@ export async function importBackupOffline(userId: string, backupData: {
       _dirty: Date.now(),
     }, { quantity: 'int', printedCount: 'int', verifiedCount: 'int', printSessions: 'int' }) as unknown as OfflineDBSchema['labelJobs']['value']
   );
+  // v2.66.0 Master PRD Phase 4 — damaged-state ledger. Kind shape-defended;
+  // counters coerced (the rows are display/audit records — product mirrors
+  // come from the products rows in the same backup, never recomputed).
+  const DM_KINDS: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged'];
+  const dmRows: OfflineDBSchema['damagedMovements']['value'][] = damagedMovements
+    .filter((r) => typeof r.productId === 'string' && r.productId)
+    .map((row) => coerce({
+      ...fixDates(row),
+      userId,
+      productId: String(row.productId),
+      productName: typeof row.productName === 'string' ? row.productName : '',
+      kind: DM_KINDS.includes(String(row.kind) as DamagedMovementKind) ? String(row.kind) : 'to_damaged',
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { quantity: 'int', previousDamaged: 'int', newDamaged: 'int' }) as unknown as OfflineDBSchema['damagedMovements']['value']
+  );
 
   // 2. One readwrite transaction across ALL stores: wipe this user's rows,
   //    write the imported ones, swap billingSettings — all or nothing.
   const db = await getOfflineDB();
   const tx = db.transaction(
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'billingSettings'],
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements', 'billingSettings'],
     'readwrite'
   );
 
-  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs'] as const) {
+  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements'] as const) {
     const os = tx.objectStore(store);
     const keys = await os.index('by-userId').getAllKeys(userId);
     for (const key of keys) void os.delete(key);
@@ -5113,6 +5168,7 @@ export async function importBackupOffline(userId: string, backupData: {
   for (const row of grRows) void tx.objectStore('goodsReceipts').put(row);
   for (const row of griRows) void tx.objectStore('goodsReceiptItems').put(row);
   for (const row of ljRows) void tx.objectStore('labelJobs').put(row);
+  for (const row of dmRows) void tx.objectStore('damagedMovements').put(row);
 
   if (billingSettings) {
     void tx.objectStore('billingSettings').put({
@@ -5164,6 +5220,7 @@ export async function importBackupOffline(userId: string, backupData: {
     addPairs('goodsReceipts', grRows);
     addPairs('goodsReceiptItems', griRows);
     addPairs('labelJobs', ljRows);
+    addPairs('damagedMovements', dmRows);
     const pdTx = db.transaction('pendingDeletes', 'readwrite');
     const pending = await pdTx.store.getAll();
     for (const p of pending) {
@@ -6341,7 +6398,7 @@ export async function deletePurchaseDraftOffline(input: {
  *  updates counters, and resolves the PO status. Idempotency/duplicate
  *  prevention lives here: the receipt MUST be in 'draft' status or the tx
  *  aborts (double-tap / double-device can never double-count stock). */
-type PurchaseStores = 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems' | 'products' | 'transactions' | 'labelJobs';
+type PurchaseStores = 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems' | 'products' | 'transactions' | 'labelJobs' | 'damagedMovements';
 type PurchaseTx = import('idb').IDBPTransaction<OfflineDBSchema, PurchaseStores[], 'readwrite'>;
 
 async function applyReceiptConfirmInTx(
@@ -6355,6 +6412,7 @@ async function applyReceiptConfirmInTx(
   const prodStore = tx.objectStore('products');
   const txnStore = tx.objectStore('transactions');
   const ljStore = tx.objectStore('labelJobs');
+  const dmStore = tx.objectStore('damagedMovements');
 
   const receipt = await receiptStore.get(input.receiptIdRef);
   if (!receipt || receipt.userId !== input.userId) {
@@ -6468,8 +6526,12 @@ async function applyReceiptConfirmInTx(
     }
 
     if (damagedQty > 0) {
-      // Damaged units are RECORDED (receipt + PO line) but never stocked —
-      // the damaged-stock inventory state is the Phase 4 decision (R4).
+      // Damaged units are RECORDED (receipt + PO line) and — v2.66.0 Phase 4
+      // (owner decision R4) — land in the TRACKED DAMAGED STATE: the product
+      // mirror `damagedQty` grows and ONE append-only damagedMovements row is
+      // minted in this same tx. They never enter good stock, so NO
+      // transactions row exists for them (the good-stock ledger tracks
+      // products.quantity only); this ledger row is the damaged audit trail.
       const freshPi = (await piStore.get(line.purchaseItemId))!;
       await piStore.put({
         ...freshPi,
@@ -6478,6 +6540,35 @@ async function applyReceiptConfirmInTx(
         _synced: Date.now(),
         _dirty: Date.now(),
       } as OfflineDBSchema['purchaseItems']['value']);
+      const freshProduct = (await prodStore.get(line.productId))!;
+      const previousDamaged = Math.max(0, Math.floor(Number(freshProduct.damagedQty) || 0));
+      const newDamaged = previousDamaged + damagedQty;
+      dmStore.put({
+        id: generateRecordId(),
+        userId: input.userId,
+        productId: product.id,
+        productName: line.productName,
+        kind: 'receiving_damaged' as const,
+        quantity: damagedQty,
+        previousDamaged,
+        newDamaged,
+        purchaseId: po.id,
+        receiptId: receipt.id,
+        grnNumber: receipt.receiptNumber,
+        poNumber: po.poNumber,
+        ...(receivedBy ? { createdBy: receivedBy } : {}),
+        createdAt: now,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['damagedMovements']['value']);
+      await prodStore.put({
+        ...freshProduct,
+        damagedQty: newDamaged,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['products']['value']);
       totalDamaged += damagedQty;
     }
   }
@@ -6622,7 +6713,7 @@ export async function createGoodsReceiptOffline(input: {
   if (lineMap.size === 0) throw new Error('Enter received or damaged quantity for at least one item');
 
   const tx = db.transaction(
-    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions', 'labelJobs'],
+    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions', 'labelJobs', 'damagedMovements'],
     'readwrite'
   ) as unknown as PurchaseTx;
   const grStore = tx.objectStore('goodsReceipts');
@@ -6712,7 +6803,7 @@ export async function confirmGoodsReceiptOffline(input: {
 }): Promise<{ receipt: GoodsReceipt; items: GoodsReceiptItem[] }> {
   const db = await getOfflineDB();
   const tx = db.transaction(
-    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions', 'labelJobs'],
+    ['purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'products', 'transactions', 'labelJobs', 'damagedMovements'],
     'readwrite'
   ) as unknown as PurchaseTx;
   const applied = await applyReceiptConfirmInTx(tx, {
@@ -7082,4 +7173,479 @@ export async function deleteLabelJobOffline(input: {
   await recordPendingDelete('labelJobs', input.jobId, input.userId);
   notifyLocalDataChanged(input.userId);
   return { success: true };
+}
+
+// ============ DAMAGED-STOCK STATE (v2.66.0 — Master PRD Phase 4, owner decision R4) ============
+//
+// The PRD wants damaged quantity as a TRACKED INVENTORY STATE (not "units
+// vanish on a damaged stock-out"). Owner decision R4 resolved additively:
+//  - products.damagedQty  additive mirror — units in the shop, NOT sellable.
+//                         Legacy rows lack the field ⇒ 0 (decode untouched).
+//  - damagedMovements     NEW append-only ledger store (DB_VERSION 16) —
+//                         every state change mints ONE immutable row.
+//  - Existing rows/flows are NEVER reclassified: the old "Stock Out →
+//    damaged" quick path keeps its exact semantics (units leave inventory),
+//    and every pre-2.66 ledger row stays byte-identical. The managed flow
+//    below adds the two-step path: good → damaged → (restore | write-off).
+//  - Good stock (`quantity`) and damaged stock are NEVER mixed in totals:
+//    totalQty/stockValue/FIFO/POS keep counting good stock only.
+//
+// Ledger ↔ transactions interaction (B4 invariant preserved):
+//  to_damaged / restore change products.quantity → they ALSO mint immutable
+//  transactions rows (previousStock → newStock) in the SAME atomic tx.
+//  writeoff / receiving_damaged never touch products.quantity → no
+//  transactions row (the damagedMovements row IS the audit trail).
+
+const DAMAGED_MOVEMENT_KINDS: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged'];
+
+function cleanDamageText(v: unknown, max: number): string | undefined {
+  const s = String(v ?? '').trim();
+  return s ? s.slice(0, max) : undefined;
+}
+
+/** Collects the damaged units' serials/IMEIs oldest-first from prior
+ *  damaged-movement rows (the units arrived in damaged state in that order).
+ *  Used by restore (put them BACK into good stock) and write-off (record
+ *  which IMEIs were disposed). Pure read — caller decides. */
+type DamagedMovementStore = import('idb').IDBPObjectStore<OfflineDBSchema, string[], 'damagedMovements', 'readwrite'>;
+async function collectDamagedSerials(
+  dmStore: DamagedMovementStore,
+  userId: string,
+  productId: string,
+  max: number
+): Promise<string[]> {
+  if (max <= 0) return [];
+  const rows = (await dmStore.index('by-productId').getAll(productId))
+    .filter((r) => r.userId === userId && (r.kind === 'to_damaged' || r.kind === 'receiving_damaged'))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const out: string[] = [];
+  for (const r of rows) {
+    for (const s of r.serials || []) {
+      if (out.length >= max) return out;
+      if (!out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
+    }
+  }
+  return out;
+}
+
+/**
+ * MARK DAMAGED — good stock → damaged state (PRD Phase 4, R4).
+ * ONE atomic tx across products + transactions + damagedMovements:
+ *  - validates ownership + good stock INSIDE the tx (fresh re-read, the
+ *    established lost-update pattern — concurrent overselling impossible),
+ *  - mints ONE immutable STOCK_OUT row (reason 'damaged', ₹0, FIFO cost
+ *    snapshot — same semantics as the manual damaged stock-out),
+ *  - mints ONE append-only damagedMovements row (kind 'to_damaged'),
+ *  - moves quantity-- / damagedQty++ (+ serials ride along for mobile
+ *    products, restorable later),
+ *  - writes the append-only audit log ('damage.mark').
+ */
+export async function markDamagedOffline(input: {
+  userId: string;
+  productId: string;
+  quantity: number;
+  reason?: string;
+  note?: string;
+  createdBy?: string;
+}): Promise<{ movement: DamagedMovement; transaction: Transaction }> {
+  const quantity = Math.floor(Number(input.quantity));
+  if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Quantity must be a positive whole number');
+
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['products', 'transactions', 'damagedMovements'], 'readwrite');
+  const prodStore = tx.objectStore('products');
+  const txnStore = tx.objectStore('transactions');
+  const dmStore = tx.objectStore('damagedMovements');
+
+  const product = await prodStore.get(input.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Product not found');
+  }
+  const goodQty = Math.max(0, Math.floor(Number(product.quantity) || 0));
+  if (goodQty < quantity) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error(`Insufficient stock — only ${goodQty} in good stock`);
+  }
+
+  // FIFO cost snapshot — identical to the manual stock-out path so profit
+  // bookkeeping for this row matches every other damaged stock-out.
+  const history = await txnStore.index('by-userId').getAll(input.userId);
+  const fifoUnitCost = computeFifoUnitCost(product, history, quantity);
+
+  // Serialized (mobile) units: the damaged units' IMEIs leave good stock
+  // WITH the units (restorable later from the movement row).
+  const inStockSerials = normalizeSerialList(product.serialNumbers);
+  const movedSerials = inStockSerials.length > 0
+    ? inStockSerials.slice(0, Math.min(quantity, inStockSerials.length))
+    : [];
+  const remainingSerials = movedSerials.length
+    ? inStockSerials.filter((s) => !movedSerials.some((x) => x.toLowerCase() === s.toLowerCase()))
+    : inStockSerials;
+
+  const newGood = goodQty - quantity;
+  const previousDamaged = Math.max(0, Math.floor(Number(product.damagedQty) || 0));
+  const newDamaged = previousDamaged + quantity;
+  const createdBy = cleanDamageText(input.createdBy, 100);
+  const note = cleanDamageText(input.note, 500);
+  // v2.66.0 audit fix (E2E): the STOCK_OUT row's reason MUST stay inside the
+  // canonical non-sale whitelist ('damaged') — isNonSaleStockOut/isRevenueSale
+  // whitelist the reason, so a free-text reason would reclassify the row as a
+  // REVENUE sale. The free text lives on the note + the damagedMovements row.
+  const reason = 'damaged' as const;
+  const freeReason = cleanDamageText(input.reason, 60);
+  const txNote = [`→ damaged stock`, freeReason, note].filter(Boolean).join(' · ').slice(0, 500);
+
+  const txId = generateRecordId();
+  const stockOutRow = {
+    id: txId,
+    productId: product.id,
+    type: 'STOCK_OUT' as const,
+    quantity,
+    unitPrice: 0,
+    totalAmount: 0,
+    date: localDateStr(),
+    userId: input.userId,
+    createdAt: now,
+    previousStock: goodQty,
+    newStock: newGood,
+    reason,
+    ...(txNote ? { note: txNote } : {}),
+    ...(createdBy ? { createdBy } : {}),
+    product: {
+      id: product.id,
+      name: product.name,
+      purchasePrice: fifoUnitCost,
+      sellingPrice: product.sellingPrice,
+    },
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['transactions']['value'];
+  txnStore.put(stockOutRow);
+
+  const movementRow = {
+    id: generateRecordId(),
+    userId: input.userId,
+    productId: product.id,
+    productName: product.name,
+    kind: 'to_damaged' as const,
+    quantity,
+    previousDamaged,
+    newDamaged,
+    previousGood: goodQty,
+    newGood,
+    txId,
+    ...(movedSerials.length ? { serials: movedSerials } : {}),
+    ...(freeReason ? { reason: freeReason } : {}),
+    ...(note ? { note } : {}),
+    ...(createdBy ? { createdBy } : {}),
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['damagedMovements']['value'];
+  dmStore.put(movementRow);
+
+  await prodStore.put({
+    ...product,
+    quantity: newGood,
+    damagedQty: newDamaged,
+    ...(movedSerials.length ? { serialNumbers: remainingSerials, serialNumber: remainingSerials[0] ?? '' } : {}),
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['products']['value']);
+
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: createdBy,
+    action: 'damage.mark',
+    entityType: 'product',
+    entityId: product.id,
+    summary: `${product.name}: ${quantity} good → damaged (good ${goodQty}→${newGood}, damaged ${previousDamaged}→${newDamaged})`,
+  });
+  return { movement: stripSync<DamagedMovement>(movementRow), transaction: stripSync<Transaction>(stockOutRow) };
+}
+
+/**
+ * RESTORE DAMAGED — damaged state → good stock (repair / re-check passed).
+ * ONE atomic tx: validates the damaged mirror INSIDE the tx, mints ONE
+ * immutable STOCK_IN row (manual stock-in convention: unit price = current
+ * purchase price, so FIFO never meets a ₹0 phantom lot), mints the
+ * damagedMovements row (kind 'restore') and re-attaches the units' IMEIs
+ * (oldest damaged movement first) when the product is serialized.
+ */
+export async function restoreDamagedOffline(input: {
+  userId: string;
+  productId: string;
+  quantity: number;
+  note?: string;
+  createdBy?: string;
+}): Promise<{ movement: DamagedMovement; transaction: Transaction }> {
+  const quantity = Math.floor(Number(input.quantity));
+  if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Quantity must be a positive whole number');
+
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['products', 'transactions', 'damagedMovements'], 'readwrite');
+  const prodStore = tx.objectStore('products');
+  const txnStore = tx.objectStore('transactions');
+  const dmStore = tx.objectStore('damagedMovements');
+
+  const product = await prodStore.get(input.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Product not found');
+  }
+  const damagedQty = Math.max(0, Math.floor(Number(product.damagedQty) || 0));
+  if (damagedQty < quantity) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error(`Only ${damagedQty} damaged unit(s) in stock for this product`);
+  }
+  const goodQty = Math.max(0, Math.floor(Number(product.quantity) || 0));
+  const newGood = goodQty + quantity;
+  const newDamaged = damagedQty - quantity;
+  const createdBy = cleanDamageText(input.createdBy, 100);
+  const note = cleanDamageText(input.note, 500);
+
+  // Manual stock-in convention: the restored unit re-enters FIFO at the
+  // product's current purchase price (never a ₹0 lot — profit stays honest).
+  const unitPrice = Math.max(0, Number(product.purchasePrice) || 0);
+
+  const restoredSerials = await collectDamagedSerials(dmStore, input.userId, product.id, quantity);
+
+  const txId = generateRecordId();
+  const stockInRow = {
+    id: txId,
+    productId: product.id,
+    type: 'STOCK_IN' as const,
+    quantity,
+    unitPrice,
+    totalAmount: round2(unitPrice * quantity),
+    date: localDateStr(),
+    userId: input.userId,
+    createdAt: now,
+    previousStock: goodQty,
+    newStock: newGood,
+    ...(note ? { note: `restored from damaged stock · ${note}`.slice(0, 500) } : { note: 'restored from damaged stock' }),
+    ...(createdBy ? { createdBy } : {}),
+    product: {
+      id: product.id,
+      name: product.name,
+      purchasePrice: unitPrice,
+      sellingPrice: product.sellingPrice,
+    },
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['transactions']['value'];
+  txnStore.put(stockInRow);
+
+  const movementRow = {
+    id: generateRecordId(),
+    userId: input.userId,
+    productId: product.id,
+    productName: product.name,
+    kind: 'restore' as const,
+    quantity,
+    previousDamaged: damagedQty,
+    newDamaged,
+    previousGood: goodQty,
+    newGood,
+    txId,
+    ...(restoredSerials.length ? { serials: restoredSerials } : {}),
+    ...(note ? { note } : {}),
+    ...(createdBy ? { createdBy } : {}),
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['damagedMovements']['value'];
+  dmStore.put(movementRow);
+
+  await prodStore.put({
+    ...product,
+    quantity: newGood,
+    damagedQty: newDamaged,
+    ...(restoredSerials.length
+      ? {
+          serialNumbers: [...normalizeSerialList(product.serialNumbers), ...restoredSerials],
+          serialNumber: normalizeSerialList(product.serialNumbers)[0] ?? restoredSerials[0] ?? '',
+        }
+      : {}),
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['products']['value']);
+
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: createdBy,
+    action: 'damage.restore',
+    entityType: 'product',
+    entityId: product.id,
+    summary: `${product.name}: ${quantity} damaged → good (good ${goodQty}→${newGood}, damaged ${damagedQty}→${newDamaged})`,
+  });
+  return { movement: stripSync<DamagedMovement>(movementRow), transaction: stripSync<Transaction>(stockInRow) };
+}
+
+/**
+ * WRITE OFF DAMAGED — damaged state → disposed. Good stock (`quantity`) is
+ * NOT touched and NO transactions row is minted (the unit was never in good
+ * stock) — the append-only damagedMovements row is the permanent audit
+ * trail. Serialized units' IMEIs are recorded on the row as disposed.
+ */
+export async function writeOffDamagedOffline(input: {
+  userId: string;
+  productId: string;
+  quantity: number;
+  reason?: string;
+  note?: string;
+  createdBy?: string;
+}): Promise<{ movement: DamagedMovement }> {
+  const quantity = Math.floor(Number(input.quantity));
+  if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Quantity must be a positive whole number');
+
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['products', 'damagedMovements'], 'readwrite');
+  const prodStore = tx.objectStore('products');
+  const dmStore = tx.objectStore('damagedMovements');
+
+  const product = await prodStore.get(input.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Product not found');
+  }
+  const damagedQty = Math.max(0, Math.floor(Number(product.damagedQty) || 0));
+  if (damagedQty < quantity) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error(`Only ${damagedQty} damaged unit(s) in stock for this product`);
+  }
+  const newDamaged = damagedQty - quantity;
+  const createdBy = cleanDamageText(input.createdBy, 100);
+  const reason = cleanDamageText(input.reason, 60);
+  const note = cleanDamageText(input.note, 500);
+
+  const disposedSerials = await collectDamagedSerials(dmStore, input.userId, product.id, quantity);
+
+  const movementRow = {
+    id: generateRecordId(),
+    userId: input.userId,
+    productId: product.id,
+    productName: product.name,
+    kind: 'writeoff' as const,
+    quantity,
+    previousDamaged: damagedQty,
+    newDamaged,
+    ...(disposedSerials.length ? { serials: disposedSerials } : {}),
+    ...(reason ? { reason } : {}),
+    ...(note ? { note } : {}),
+    ...(createdBy ? { createdBy } : {}),
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['damagedMovements']['value'];
+  dmStore.put(movementRow);
+
+  await prodStore.put({
+    ...product,
+    damagedQty: newDamaged,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['products']['value']);
+
+  await tx.done;
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: createdBy,
+    action: 'damage.writeoff',
+    entityType: 'product',
+    entityId: product.id,
+    summary: `${product.name}: ${quantity} damaged written off (damaged ${damagedQty}→${newDamaged})${reason ? ` (${reason})` : ''}`,
+  });
+  return { movement: stripSync<DamagedMovement>(movementRow) };
+}
+
+/** All damaged-state movements, newest first (optional product filter). */
+export async function listDamagedMovementsOffline(
+  userId: string,
+  options?: { productId?: string; limit?: number }
+): Promise<DamagedMovement[]> {
+  const rows = options?.productId
+    ? await offlineDamagedMovements.getByProduct(userId, options.productId)
+    : await offlineDamagedMovements.getAll(userId);
+  const sorted = rows
+    .map((r) => stripSync<DamagedMovement>(r))
+    .sort((a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
+      (a.id < b.id ? 1 : -1)
+    );
+  return options?.limit && options.limit > 0 ? sorted.slice(0, options.limit) : sorted;
+}
+
+/** Damaged-stock summary — powers the app screen, the admin section and the
+ *  dashboard tiles: per-product damaged list (+category name), totals and
+ *  the newest movements. Good-stock metrics are never mixed in. */
+export interface DamagedStockData {
+  totalDamagedQty: number;
+  damagedProducts: (Product & { categoryName: string })[];
+  damagedValue: number;
+  kindCounts: Record<DamagedMovementKind, number>;
+  recentMovements: DamagedMovement[];
+}
+
+export async function getDamagedStockOffline(userId: string): Promise<DamagedStockData> {
+  const [localProducts, localCategories, movements] = await Promise.all([
+    offlineProducts.getAll(userId),
+    offlineCategories.getAll(userId),
+    offlineDamagedMovements.getAll(userId),
+  ]);
+  const products = localProducts.map((p) => stripSync<Product>(p));
+  const catName = new Map(localCategories.map((c) => [stripSync<Category>(c).id, stripSync<Category>(c).name]));
+  const damagedQtyOf = (p: Product) => Math.max(0, Math.floor(Number(p.damagedQty) || 0));
+
+  const damagedProducts = products
+    .filter((p) => damagedQtyOf(p) > 0)
+    .sort((a, b) => damagedQtyOf(b) - damagedQtyOf(a) || String(a.name || '').localeCompare(String(b.name || '')))
+    .map((p) => ({ ...p, categoryName: catName.get(p.categoryId) || '' }));
+
+  const kindCounts: Record<DamagedMovementKind, number> = {
+    to_damaged: 0,
+    restore: 0,
+    writeoff: 0,
+    receiving_damaged: 0,
+  };
+  for (const m of movements) {
+    if (DAMAGED_MOVEMENT_KINDS.includes(m.kind)) kindCounts[m.kind] += 1;
+  }
+
+  const recentMovements = movements
+    .map((r) => stripSync<DamagedMovement>(r))
+    .sort((a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
+      (a.id < b.id ? 1 : -1)
+    )
+    .slice(0, 20);
+
+  return {
+    totalDamagedQty: damagedProducts.reduce((sum, p) => sum + damagedQtyOf(p), 0),
+    damagedProducts,
+    damagedValue: round2(damagedProducts.reduce((sum, p) => sum + damagedQtyOf(p) * (Number(p.purchasePrice) || 0), 0)),
+    kindCounts,
+    recentMovements,
+  };
 }

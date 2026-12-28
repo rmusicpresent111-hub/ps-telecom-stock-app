@@ -632,6 +632,36 @@ export type TranslationKeys = {
   ljSaveAsJob: string;
   ljSaveJobOk: string;
   ljFormat: string;
+  // v2.66.0 Master PRD Phase 4 — damaged stock (owner decision R4)
+  damagedStock: string;
+  damagedDesc: string;
+  dmgTotalUnits: string;
+  dmgProducts: string;
+  dmgValue: string;
+  dmgMark: string;
+  dmgRestore: string;
+  dmgWriteOff: string;
+  dmgQtyToMove: string;
+  dmgReason: string;
+  dmgNote: string;
+  dmgConfirmMark: string;
+  dmgConfirmRestore: string;
+  dmgConfirmWriteOff: string;
+  dmgEmpty: string;
+  dmgEmptyHint: string;
+  dmgMovements: string;
+  dmgKindToDamaged: string;
+  dmgKindRestore: string;
+  dmgKindWriteOff: string;
+  dmgKindReceiving: string;
+  dmgMarkOk: string;
+  dmgRestoreOk: string;
+  dmgWriteOffOk: string;
+  dmgSelectProduct: string;
+  dmgGoodStock: string;
+  dmgDamagedLabel: string;
+  dmgHistory: string;
+  dmgAll: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -1237,6 +1267,36 @@ const translations: Record<Language, TranslationKeys> = {
     ljSaveAsJob: 'জব সেভ করুন',
     ljSaveJobOk: 'লেবেল জব সেভ হয়েছে',
     ljFormat: 'ফরম্যাট',
+    // v2.66.0 Master PRD Phase 4 — damaged stock
+    damagedStock: 'নষ্ট স্টক',
+    damagedDesc: 'নষ্ট পণ্য ট্র্যাক ও ম্যানেজ করুন',
+    dmgTotalUnits: 'নষ্ট ইউনিট',
+    dmgProducts: 'পণ্য',
+    dmgValue: 'নষ্ট মূল্য',
+    dmgMark: 'নষ্ট চিহ্নিত করুন',
+    dmgRestore: 'স্টকে ফেরত',
+    dmgWriteOff: 'বাতিল (রাইট-অফ)',
+    dmgQtyToMove: 'কত ইউনিট?',
+    dmgReason: 'কারণ',
+    dmgNote: 'নোট',
+    dmgConfirmMark: 'নিশ্চিত করুন — ইউনিটগুলো নষ্ট হিসেবে চিহ্নিত হবে (বিক্রিতে আসবে না, ট্র্যাকে থাকবে)',
+    dmgConfirmRestore: 'নিশ্চিত করুন — ইউনিটগুলো বিক্রয়যোগ্য স্টকে ফেরত যাবে',
+    dmgConfirmWriteOff: 'নিশ্চিত করুন — ইউনিটগুলো সম্পূর্ণ বাতিল হবে',
+    dmgEmpty: 'কোনো নষ্ট স্টক নেই',
+    dmgEmptyHint: 'গ্রহণ বা চিহ্নিত করার সময় নষ্ট ইউনিট এখানে দেখা যাবে',
+    dmgMovements: 'সাম্প্রতিক মুভমেন্ট',
+    dmgKindToDamaged: 'নষ্ট চিহ্নিত',
+    dmgKindRestore: 'স্টকে ফেরত',
+    dmgKindWriteOff: 'বাতিল',
+    dmgKindReceiving: 'গ্রহণে নষ্ট',
+    dmgMarkOk: 'নষ্ট স্টকে যোগ হয়েছে',
+    dmgRestoreOk: 'স্টকে ফেরত এসেছে',
+    dmgWriteOffOk: 'বাতিল হয়েছে',
+    dmgSelectProduct: 'পণ্য নির্বাচন করুন',
+    dmgGoodStock: 'ভালো স্টক',
+    dmgDamagedLabel: 'নষ্ট',
+    dmgHistory: 'নষ্ট স্টক ইতিহাস',
+    dmgAll: 'সব',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1840,6 +1900,36 @@ const translations: Record<Language, TranslationKeys> = {
     ljSaveAsJob: 'Save as Job',
     ljSaveJobOk: 'Label job saved',
     ljFormat: 'Format',
+    // v2.66.0 Master PRD Phase 4 — damaged stock
+    damagedStock: 'Damaged Stock',
+    damagedDesc: 'Track & manage damaged units',
+    dmgTotalUnits: 'Damaged units',
+    dmgProducts: 'Products',
+    dmgValue: 'Damaged value',
+    dmgMark: 'Mark Damaged',
+    dmgRestore: 'Restore to Stock',
+    dmgWriteOff: 'Write Off',
+    dmgQtyToMove: 'How many units?',
+    dmgReason: 'Reason',
+    dmgNote: 'Note',
+    dmgConfirmMark: 'Confirm — these units will be marked damaged (out of sellable stock, still tracked)',
+    dmgConfirmRestore: 'Confirm — these units will return to sellable stock',
+    dmgConfirmWriteOff: 'Confirm — these units will be permanently written off',
+    dmgEmpty: 'No damaged stock',
+    dmgEmptyHint: 'Damaged units from receiving or marking appear here',
+    dmgMovements: 'Recent movements',
+    dmgKindToDamaged: 'Marked damaged',
+    dmgKindRestore: 'Restored',
+    dmgKindWriteOff: 'Written off',
+    dmgKindReceiving: 'Damaged in receiving',
+    dmgMarkOk: 'Moved to damaged stock',
+    dmgRestoreOk: 'Restored to good stock',
+    dmgWriteOffOk: 'Written off',
+    dmgSelectProduct: 'Select product',
+    dmgGoodStock: 'Good stock',
+    dmgDamagedLabel: 'Damaged',
+    dmgHistory: 'Damaged stock history',
+    dmgAll: 'All',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -2443,6 +2533,36 @@ const translations: Record<Language, TranslationKeys> = {
     ljSaveAsJob: 'जॉब सेव करें',
     ljSaveJobOk: 'लेबल जॉब सेव हुआ',
     ljFormat: 'फॉर्मेट',
+    // v2.66.0 Master PRD Phase 4 — damaged stock
+    damagedStock: 'डैमेज स्टॉक',
+    damagedDesc: 'डैमेज यूनिट ट्रैक और मैनेज करें',
+    dmgTotalUnits: 'डैमेज यूनिट',
+    dmgProducts: 'उत्पाद',
+    dmgValue: 'डैमेज मूल्य',
+    dmgMark: 'डैमेज मार्क करें',
+    dmgRestore: 'स्टॉक में वापस',
+    dmgWriteOff: 'राइट-ऑफ',
+    dmgQtyToMove: 'कितने यूनिट?',
+    dmgReason: 'कारण',
+    dmgNote: 'नोट',
+    dmgConfirmMark: 'पुष्टि करें — ये यूनिट डैमेज मार्क होंगे (बिक्री से हटेंगे, ट्रैक रहेंगे)',
+    dmgConfirmRestore: 'पुष्टि करें — ये यूनिट बिक्री योग्य स्टॉक में लौटेंगे',
+    dmgConfirmWriteOff: 'पुष्टि करें — ये यूनिट स्थायी रूप से राइट-ऑफ होंगे',
+    dmgEmpty: 'कोई डैमेज स्टॉक नहीं',
+    dmgEmptyHint: 'ग्रहण या मार्किंग से डैमेज यूनिट यहाँ दिखेंगे',
+    dmgMovements: 'हाल की मूवमेंट',
+    dmgKindToDamaged: 'डैमेज मार्क',
+    dmgKindRestore: 'स्टॉक में वापस',
+    dmgKindWriteOff: 'राइट-ऑफ',
+    dmgKindReceiving: 'ग्रहण में डैमेज',
+    dmgMarkOk: 'डैमेज स्टॉक में जोड़ा गया',
+    dmgRestoreOk: 'स्टॉक में वापस आया',
+    dmgWriteOffOk: 'राइट-ऑफ हो गया',
+    dmgSelectProduct: 'उत्पाद चुनें',
+    dmgGoodStock: 'अच्छा स्टॉक',
+    dmgDamagedLabel: 'डैमेज',
+    dmgHistory: 'डैमेज स्टॉक इतिहास',
+    dmgAll: 'सभी',
   },
 };
 

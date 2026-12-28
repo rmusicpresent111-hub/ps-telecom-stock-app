@@ -91,6 +91,12 @@ interface AppState {
   // same no-stale-prefill rule as scannerPrefillCode.
   labelPrefillProductId: string | null;
   setLabelPrefillProductId: (id: string | null) => void;
+
+  // v2.66.0 Master PRD Phase 4 — damaged stock: product handed to the
+  // Damaged Stock screen so "Mark Damaged" from a product detail page opens
+  // the mark-damaged form with that product already selected. Ephemeral.
+  damagedPrefillProductId: string | null;
+  setDamagedPrefillProductId: (id: string | null) => void;
 }
 
 export interface PendingBillData {
@@ -217,6 +223,10 @@ export const useAppStore = create<AppState>()(
       // Label prefill (ephemeral — see interface note)
       labelPrefillProductId: null,
       setLabelPrefillProductId: (id) => set({ labelPrefillProductId: id }),
+
+      // v2.66.0 Master PRD Phase 4 — damaged-stock prefill (ephemeral).
+      damagedPrefillProductId: null,
+      setDamagedPrefillProductId: (id) => set({ damagedPrefillProductId: id }),
     }),
     {
       name: 'ps-telecom-store',
