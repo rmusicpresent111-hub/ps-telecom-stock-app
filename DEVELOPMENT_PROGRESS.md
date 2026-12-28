@@ -5,14 +5,14 @@
 
 | Field | Value |
 |---|---|
-| Current Phase | **Phase 4 — COMPLETE, awaiting owner approval for Phase 5** |
-| Completed Tasks | Phase 1 audit (read-only) · Phase 2 purchase orders + goods receiving (DB v14) · Phase 3 label printing management (DB v15) · Phase 4 damaged-stock state (R4) + dashboard tiles + damaged/ledger verification (DB v16) |
-| Pending Tasks | Phase 5 start (owner approval pending) — Fast POS & GST Billing (scan = auto-add +1, cart GST columns; draft/confirm/cancel semantics already exact) |
-| Failed Tests | none (tsc 0 / eslint 0 / guard CLEAN / prod build exit 0; agent-browser E2E full damaged lifecycle + receiving-damaged + admin actions verified) |
-| Modified Files (Phase 4) | `src/lib/types.ts`, `src/lib/offline-db.ts`, `src/lib/offline-service.ts`, `src/lib/d1-sync.ts`, `src/lib/i18n.ts`, `src/lib/admin-i18n.ts`, `src/store/appStore.ts`, `src/store/adminStore.ts`, `src/app/page.tsx`, `src/components/screens/DashboardScreen.tsx`, `src/components/screens/ProductDetailScreen.tsx`, `src/components/admin/AdminShell.tsx`, `src/components/admin/AdminDashboard.tsx`, version triple (`app-version.ts`, `package.json`, `public/sw.js`) |
-| Files Added (Phase 4) | `src/components/screens/DamagedStockScreen.tsx`, `src/components/admin/AdminDamaged.tsx` |
-| Database Changes (Phase 4) | **IndexedDB DB_VERSION 15 → 16 (ADDITIVE ONLY)**: 1 new store `damagedMovements` (by-userId/by-productId/by-kind/by-dirty) + products gains additive optional mirror `damagedQty?` — legacy rows decode untouched (absent = 0). Zero existing store/index/row touched. SYNCED_STORES += 1; clearOfflineData + backup export/import extended additively. **R4 decision applied (additive): damaged units become a TRACKED inventory state — products.damagedQty mirror + append-only damagedMovements ledger; legacy flows/rows NEVER reclassified (old damaged STOCK_OUT semantics unchanged); good stock (quantity) and damaged stock never mixed in totals.** |
-| Next Phase Requirements | Phase 5 — Fast POS & GST Billing: scan = auto-add +1 (SKU) / duplicate-guard (unique item), repeated-scan increment w/o extra confirm, cart GST columns (CGST/SGST visible), wedge focus field stays ready; keep draft/confirm/cancel semantics (already exact); regression-gate invoice templates |
+| Current Phase | **Phase 5 — COMPLETE, awaiting owner approval for Phase 6** |
+| Completed Tasks | Phase 1 audit (read-only) · Phase 2 purchase orders + goods receiving (DB v14) · Phase 3 label printing management (DB v15) · Phase 4 damaged-stock state (R4) + dashboard tiles + damaged/ledger verification (DB v16) · Phase 5 Fast POS (scan=+1, repeat-scan increment, serialized duplicate-guard, quick-scan bar) + cart GST columns (per-line CGST/SGST, split totals) |
+| Pending Tasks | Phase 6 start (owner approval pending) — Serial/IMEI Tracking, Returns & Exchange (serialItems registry, per-item return vs invoice, exchange invoice) |
+| Failed Tests | none (tsc 0 / eslint 0 / guard CLEAN / prod build exit 0; agent-browser E2E fast-scan lifecycle + GST money math + draft/confirm regression verified, console clean) |
+| Modified Files (Phase 5) | `src/components/admin/SellCartModal.tsx`, `src/lib/admin-i18n.ts`, version triple (`app-version.ts`, `package.json`, `public/sw.js`) |
+| Files Added (Phase 5) | none (pure additive behaviour inside the existing POS surface) |
+| Database Changes (Phase 5) | **NONE — schema-free phase.** DB_VERSION stays 16; no store/index/row touched. Fast-scan preference lives in localStorage (`ps-admin-fast-scan`), GST cart columns are display-only (bill money stays computed by the untouched `createCartBillOffline` breakup at cart level) |
+| Next Phase Requirements | Phase 6 — Serial/IMEI Tracking, Returns & Exchange: serialItems registry (IMEI1/IMEI2/serial + unique item barcode + warranty fields + lifecycle available→sold→returned); scan resolution chain gains serialItems first (audit R6); dup IMEI refused; per-item return against original invoice w/ condition (good→available stock, damaged→damaged state, defective→quarantine); exchange invoice w/ price difference/refund |
 
 ## Phase log
 
@@ -69,7 +69,24 @@
 - **Gates**: tsc 0 · eslint 0 · guard-check CLEAN · prod build exit 0.
 - Status: **complete — awaiting owner approval → Phase 5**.
 
-### Phase 5 — Fast POS & GST Billing — NOT STARTED ⏸
+### Phase 5 — Fast POS & GST Billing (2026-12-29) — COMPLETE ✅
+**App version v2.67.0 (versionCode 26700). ALL ADDITIVE — zero schema/store/index/row change (DB_VERSION stays 16).**
+
+- **FAST SCAN (PRD 5.4, `SellCartModal.tsx`)**: scan = auto-add +1 — the first scan of a SKU lands the line in the cart instantly (qty 1 @ sellingPrice), a repeat scan of the same SKU increments the line with NO extra confirm (toast `+১ {name} — কার্টে {n}টি`). Guards that keep it honest:
+  - **Serialized/unique items are the duplicate-guard**: their scan ALWAYS opens the serial-picker qty/price sheet (never blind-adds a unit) + info toast `cart.serialScan` — one IMEI can never double-sell through fast scan.
+  - **Zero-stock scan** still opens the sheet (stock + price visible) — checkout's atomic validation stays the real gate.
+  - **Over-stock repeat scan** (line already at stock cap) → error toast `স্টকে যথেষ্ট নেই (n)` + sheet prefilled with the line — no silent oversell.
+  - Fast-add is skipped while the qty/price sheet is open (never swap a sheet beneath a mid-edit seller) and on the done screen (a stray scan can't silently start a new cart).
+  - **1500ms duplicate-scan dedupe kept** — a gun double-fire inside 1.5s is still ONE intent; real repeat scans (>1.5s apart) increment.
+  - **R7 fallback**: Fast scan toggle (persisted `localStorage ps-admin-fast-scan`, default ON per PRD) — OFF restores the legacy scan→qty/price-sheet confirm byte-for-byte. Toggle visible as an ON/OFF chip in the POS scan bar (trilingual tooltip).
+  - In FAST mode a device hit never flashes the scan dialog — toast + growing cart ARE the feedback; camera/manual stay available via the Scan button.
+- **Quick-scan focus field (PRD 5.4 — wedge stays ready)**: a permanent scan bar (ScanLine + input `Enter` submits + Fast-scan chip) rendered at the top of BOTH the shop and cart steps — the counter always has a visible, ready field; the hardware wedge listener stays bound for the modal's whole lifetime as before.
+- **CART GST COLUMNS (PRD 5.5)**: per-line GST chip on every cart line (`incl./+ CGST ₹x · SGST ₹y` — inclusive carves out, exclusive adds on top, via the same `computeGst`), and the cart + checkout totals now split the tax onto explicit rows — inclusive: TAXABLE / CGST @h% / SGST @h%; exclusive: CGST / SGST. **Money single-source**: these are display-only; the bill's amounts remain computed by the untouched `createCartBillOffline` breakup at cart level, so the booked totals can never drift from the displayed split (verified exact in E2E to the paisa).
+- **Preserved exactly (regression-gated)**: draft/confirm/cancel semantics (v2.61 D7.2), all 5 invoice templates / A4 / thermal printing paths (zero code change — bill row + receipt data verified), cash/due checkout paths, FIFO costing, ledger semantics, app-side Instant Sell scan-to-pick (already scan→pick without a sheet).
+- **i18n**: 6 new admin keys × 3 languages (bn/en/hi): `cart.scanAdded`, `cart.fastScan`, `cart.fastScanOn`, `cart.fastScanOff`, `cart.quickScan`, `cart.serialScan`.
+- **E2E (agent-browser, live UI-seeded data)**: fresh admin DB → products seeded through UI (Phase5 Data Cable 10@60/90 barcode 8901234567890 via app Add-Product; Phase5 Phone Red 2@5000/6500 w/ IMEI5P0001/IMEI5P0002 via admin Mobile serials; QR internal code PST-MY7II80P-GO minted via Labels Generate-QR) → GST enabled 18% inclusive via বিল সেটিংস → POS: scan bar + Fast scan ON → cable scan = cart bar instantly, NO sheet → repeat scan = 2×₹90 no confirm → cart scan bar adds again → per-line chips + TAXABLE ₹152.54 / CGST ₹13.73 / SGST ₹13.73 (sum 180.00 exact) → phone QR scan = serial-picker sheet (guard) → IMEI5P0001 picked → line 1×₹6,500 w/ serial chip, chips `incl. CGST ₹495.77 · SGST ₹495.76` → toggle OFF → scan = legacy sheet opens (byte-identical fallback) → toggle ON → scan = toast `+১ … কার্টে 2টি` → over-stock guard: line qty set 10 → scan = toast `স্টকে যথেষ্ট নেই (10)` + prefilled sheet, no add → qty 2 → checkout split TAXABLE ₹5,661.02 / CGST ₹509.49 / SGST ₹509.49 (= ₹6,680.00 exact) → Complete Sale → bill PS-2612-0001 confirmed: subtotal 6680, taxableValue 5661.02, cgstAmount 509.49, sgstAmount 509.49, gstAmount 1018.98, total 6680 — DB == display to the paisa; stock cable 10→8, phone 2→1, sold IMEI removed from product, 2 immutable SELL ledger rows minted → draft regression: new cart cable ×1 (fast) → ড্রাফট সেভ → PS-2612-0002 draft, cable stock STILL 8, no SELL row → admin Bills draft tab → নিশ্চিত → confirmed, stock 8→7, 3rd SELL row → admin footer shows v2.67.0 → ZERO page errors, console clean (only pre-existing 403 sync noise).
+- **Gates**: tsc 0 · eslint 0 · guard-check CLEAN · prod build exit 0 (Next compiled successfully; APK gradle step runs on the owner's build machine — sandbox has no `javac`, pre-existing environment limit; version stamped 2.67.0/26700 into `android/app/build.gradle` by build script).
+- Status: **complete — awaiting owner approval → Phase 6**.
 
 ### Phase 6 — Serial/IMEI Tracking, Returns & Exchange — NOT STARTED ⏸
 

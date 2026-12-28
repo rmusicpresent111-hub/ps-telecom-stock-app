@@ -51,6 +51,7 @@ import {
   Pencil,
   Plus,
   PackageOpen,
+  Zap,
 } from 'lucide-react';
 import {
   getProductsOffline,
@@ -147,6 +148,45 @@ export default function SellCartModal({
   // the cart itself
   const [cart, setCart] = useState<CartLine[]>([]);
   const [confirmClear, setConfirmClear] = useState(false);
+
+  // PRD Phase 5 — FAST SCAN (5.4): a scan = the item lands in the cart +1
+  // immediately, a repeat scan of the same SKU increments the line with NO
+  // extra confirm. Serialized/unique items keep the serial-picker sheet as
+  // the duplicate-guard. OFF → the legacy qty/price sheet confirm (owner
+  // decision R7 keeps it as the fallback). The shop's choice sticks in
+  // localStorage — default ON per the PRD.
+  const [fastScan, setFastScan] = useState(true);
+  useEffect(() => {
+    try {
+      setFastScan(localStorage.getItem('ps-admin-fast-scan') !== '0');
+    } catch {
+      /* storage blocked — PRD default stays ON */
+    }
+  }, []);
+  const toggleFastScan = () => {
+    setFastScan((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('ps-admin-fast-scan', next ? '1' : '0');
+      } catch {
+        /* private mode — session-only toggle */
+      }
+      return next;
+    });
+  };
+
+  // PRD Phase 5 — quick-scan focus field: an always-present scan input on the
+  // shop + cart steps. A scanner-gun burst is consumed by the global wedge
+  // listener for the modal's whole lifetime; this field keeps a visible,
+  // ready box for typed codes (Enter submits) so the counter never hunts for
+  // a focused field.
+  const [quickScan, setQuickScan] = useState('');
+  const submitQuickScan = () => {
+    const code = quickScan.trim();
+    if (!code) return;
+    void scanHitRef.current({ code, source: 'manual', at: Date.now() });
+    setQuickScan('');
+  };
 
   // checkout state
   const [customerName, setCustomerName] = useState('');
@@ -307,8 +347,10 @@ export default function SellCartModal({
     // (camera bounce, gun double-fire, manual double-tap)
     if (last && last.code === code && now - last.at < 1500) return;
     scanLastRef.current = { code, at: now };
-    // a hardware hit opens the dialog too (camera/manual are already inside)
-    setScanOpen(true);
+    // FAST SCAN keeps the dialog closed — a gun burst must never flash a
+    // modal; the toast + the growing cart ARE the feedback. The legacy sheet
+    // path still opens it exactly like before (camera/manual start inside).
+    if (!fastScan) setScanOpen(true);
     if (scanLookupBusyRef.current) return;
     scanLookupBusyRef.current = true;
     try {
@@ -320,6 +362,70 @@ export default function SellCartModal({
       }
       playScanHitFeedback();
       closeScanDialog();
+
+      // ── PRD Phase 5 · FAST-ADD path ─────────────────────────
+      // Conditions: fast scan ON · no qty/price sheet open (swapping a sheet
+      // beneath a mid-edit seller would be surprising) · SKU product (no
+      // per-unit serials — a serialized unit must NEVER be blind-added, the
+      // serial-picker sheet below IS the duplicate-guard) · not the done
+      // screen (a stray scan there would silently start a new cart).
+      const pSerials = serialsOf(product);
+      if (fastScan && !editing && step !== 'done' && pSerials.length === 0) {
+        if (product.quantity <= 0) {
+          // nothing on the shelf — the sheet (stock + price visible) is the
+          // honest answer; checkout's atomic validation stays the real gate
+          adminToast(t('bills.scanZero'), 'info');
+          setStep('shop');
+          setCategoryId(product.categoryId);
+          setEditing({
+            product,
+            qty: '1',
+            rate: String(product.sellingPrice || ''),
+            serials: [],
+            editIndex: -1,
+          });
+          return;
+        }
+        const idx = cart.findIndex((l) => l.productId === product.id);
+        if (idx >= 0) {
+          if (cart[idx].quantity + 1 > product.quantity) {
+            // repeat scan would exceed the shelf — surface the sheet prefilled
+            // with the line so the seller sees the real stock left
+            adminToast(`${t('qsell.errStock')} (${product.quantity})`, 'err');
+            setEditing({
+              product,
+              qty: String(cart[idx].quantity),
+              rate: String(cart[idx].unitPrice),
+              serials: [...cart[idx].serials],
+              editIndex: idx,
+            });
+            return;
+          }
+          const nextQty = cart[idx].quantity + 1;
+          setCart((prev) => prev.map((l, i) => (i === idx ? { ...l, quantity: l.quantity + 1 } : l)));
+          adminToast(taf('cart.scanAdded', lang, { name: product.name, n: nextQty }));
+        } else {
+          const line: CartLine = {
+            productId: product.id,
+            name: product.name,
+            categoryName: catNameOf(product.categoryId),
+            unitPrice: product.sellingPrice || 0,
+            quantity: 1,
+            serials: [],
+            stock: product.quantity,
+            availableSerials: [],
+          };
+          setCart((prev) => [...prev, line]);
+          adminToast(taf('cart.scanAdded', lang, { name: product.name, n: 1 }));
+        }
+        return;
+      }
+
+      // ── legacy sheet-confirm path (R7 fallback + unique items) ──
+      if (fastScan && pSerials.length > 0 && step !== 'done') {
+        // serialized item scanned in fast mode — say WHY the sheet opened
+        adminToast(t('cart.serialScan'), 'info');
+      }
       // zero stock still opens the sheet — checkout's atomic validation is the real gate
       if (product.quantity <= 0) adminToast(t('bills.scanZero'), 'info');
       // prefill EXACTLY like the Products-page prefill effect above
@@ -433,6 +539,14 @@ export default function SellCartModal({
   const gstMode = normalizeGstMode(billSettings?.gstMode);
   const breakup = gstOn && cartSubtotal > 0 ? computeGst(cartSubtotal, billSettings?.gstRate || 0, gstMode) : null;
   const grand = breakup ? breakup.total : cartSubtotal;
+
+  // PRD Phase 5 (5.5) — per-line GST column (display): the same computeGst
+  // applied to the line total. The BILL's money stays breakup-based at cart
+  // level (createCartBillOffline computes the grand split from the subtotal),
+  // so these chips can never drift the booked amounts — they only make the
+  // CGST/SGST carve-out visible per line while the cashier builds the cart.
+  const lineGst = (l: CartLine) =>
+    gstOn && breakup ? computeGst(lineTotal(l), billSettings?.gstRate || 0, gstMode) : null;
 
   // ── checkout: paid-now preview + what stays in the Due Book ──
   const paidPreview = method === 'due' ? 0 : paidNow.trim() === '' ? grand : Math.min(Math.max(0, Number(paidNow) || 0), grand);
@@ -743,6 +857,44 @@ export default function SellCartModal({
     </button>
   );
 
+  // PRD Phase 5 — the POS scan bar: quick-scan focus field + fast-scan
+  // toggle, rendered at the top of the shop AND cart steps so a scan is
+  // always one keystroke away and the mode is always visible.
+  const posScanBar = (
+    <div className="flex items-center gap-2 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-2" data-testid="pos-scan-bar">
+      <ScanLine size={15} className="text-[#258BFF] shrink-0" />
+      <TextInput
+        value={quickScan}
+        onChange={(e) => setQuickScan(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') submitQuickScan();
+        }}
+        placeholder={t('cart.quickScan')}
+        className="!px-0 !border-0 !bg-transparent grow min-w-0 text-[13px]"
+        data-testid="pos-quick-scan"
+      />
+      <kbd className="shrink-0 rounded border border-[var(--psa-border)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--psa-faint)] hidden sm:block">Enter</kbd>
+      <button
+        type="button"
+        onClick={toggleFastScan}
+        title={fastScan ? t('cart.fastScanOn') : t('cart.fastScanOff')}
+        aria-label={fastScan ? t('cart.fastScanOn') : t('cart.fastScanOff')}
+        data-testid="pos-fast-scan"
+        className={`shrink-0 flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+          fastScan
+            ? 'bg-[var(--psa-soft-green)] border-[#10B981]/30 text-[#10B981]'
+            : 'bg-[var(--psa-hover)] border-[var(--psa-border)] text-[var(--psa-muted)]'
+        }`}
+      >
+        <Zap size={12} className={fastScan ? '' : 'opacity-50'} />
+        {t('cart.fastScan')}
+        <span className={`ml-0.5 rounded px-1 py-px text-[9px] font-black ${fastScan ? 'bg-[#10B981] text-white' : 'bg-[var(--psa-faint)]/40 text-[var(--psa-muted)]'}`}>
+          {fastScan ? 'ON' : 'OFF'}
+        </span>
+      </button>
+    </div>
+  );
+
   // ══════════════════════════════════════════════════════════════
   // DONE — sale completed
   // ══════════════════════════════════════════════════════════════
@@ -994,9 +1146,14 @@ export default function SellCartModal({
           </div>
         ) : (
           <div className="space-y-3">
+            {/* PRD Phase 5 — scan bar rides along in the cart: a scan adds
+                +1 to the lines without leaving the view */}
+            {posScanBar}
             {/* lines */}
             <div className="rounded-xl border border-[var(--psa-border)] divide-y divide-[var(--psa-line)]">
-              {cart.map((l, idx) => (
+              {cart.map((l, idx) => {
+                const lg = lineGst(l);
+                return (
                 <div key={`${l.productId}-${idx}`} className="flex items-start justify-between gap-2 px-3.5 py-3">
                   <div className="min-w-0 grow">
                     <p className="text-sm font-bold text-[var(--psa-ink)] truncate">{l.name}</p>
@@ -1010,6 +1167,15 @@ export default function SellCartModal({
                         {l.quantity} × {fmtMoney(l.unitPrice)}
                       </span>
                     </div>
+                    {/* PRD Phase 5 (5.5) — the line's CGST/SGST carve-out, visible while billing */}
+                    {lg && (
+                      <span
+                        data-testid={`cart-line-gst-${idx}`}
+                        className="mt-1 inline-flex items-center gap-1 rounded-md bg-[var(--psa-hover)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--psa-muted)] tabular-nums"
+                      >
+                        {gstMode === 'inclusive' ? 'incl. ' : '+ '}CGST {fmtMoney(lg.cgst)} · SGST {fmtMoney(lg.sgst)}
+                      </span>
+                    )}
                     {l.serials.length > 0 && (
                       <div className="mt-1 flex items-center gap-1 flex-wrap">
                         {l.serials.map((sn) => (
@@ -1044,7 +1210,8 @@ export default function SellCartModal({
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* totals */}
@@ -1056,14 +1223,35 @@ export default function SellCartModal({
                 <span className="font-bold text-[var(--psa-ink)] tabular-nums">{fmtMoney(cartSubtotal)}</span>
               </div>
               {gstOn && breakup && (
-                <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
-                  <span>
-                    {gstMode === 'inclusive'
-                      ? `CGST + SGST @ ${halfRate(billSettings?.gstRate || 0)} + ${halfRate(billSettings?.gstRate || 0)}%`
-                      : `GST @ ${billSettings?.gstRate || 0}%`}
-                  </span>
-                  <span className="tabular-nums">{fmtMoney(breakup.gstAmount)}</span>
-                </div>
+                gstMode === 'inclusive' ? (
+                  // inclusive — the tax is carved OUT of the subtotal:
+                  // TAXABLE + CGST + SGST must read back exactly the plate
+                  <>
+                    <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                      <span>TAXABLE</span>
+                      <span className="tabular-nums" data-testid="cart-gst-taxable">{fmtMoney(breakup.taxable)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                      <span>CGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                      <span className="tabular-nums" data-testid="cart-gst-cgst">{fmtMoney(breakup.cgst)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                      <span>SGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                      <span className="tabular-nums" data-testid="cart-gst-sgst">{fmtMoney(breakup.sgst)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                      <span>CGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                      <span className="tabular-nums" data-testid="cart-gst-cgst">{fmtMoney(breakup.cgst)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                      <span>SGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                      <span className="tabular-nums" data-testid="cart-gst-sgst">{fmtMoney(breakup.sgst)}</span>
+                    </div>
+                  </>
+                )
               )}
               <div className="flex items-center justify-between border-t border-[var(--psa-border)] pt-2">
                 <span className="text-sm font-bold text-[var(--psa-ink)]">{t('bills.grandTotal')}</span>
@@ -1233,21 +1421,32 @@ export default function SellCartModal({
                 // v2.52.0 audit — inclusive plate on the checkout summary:
                 // the tax is carved OUT of the total, so show taxable + CGST/SGST
                 // instead of a misleading "+ GST" row above the grand total.
+                // PRD Phase 5 (5.5) — CGST and SGST now split onto their own rows.
                 <>
                   <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
                     <span>TAXABLE</span>
-                    <span className="tabular-nums">{fmtMoney(breakup.taxable)}</span>
+                    <span className="tabular-nums" data-testid="checkout-gst-taxable">{fmtMoney(breakup.taxable)}</span>
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
-                    <span>CGST + SGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
-                    <span className="tabular-nums">{fmtMoney(breakup.gstAmount)}</span>
+                    <span>CGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                    <span className="tabular-nums" data-testid="checkout-gst-cgst">{fmtMoney(breakup.cgst)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                    <span>SGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                    <span className="tabular-nums" data-testid="checkout-gst-sgst">{fmtMoney(breakup.sgst)}</span>
                   </div>
                 </>
               ) : (
-                <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
-                  <span>GST @ {billSettings?.gstRate || 0}%</span>
-                  <span className="tabular-nums">{fmtMoney(breakup.gstAmount)}</span>
-                </div>
+                <>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                    <span>CGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                    <span className="tabular-nums" data-testid="checkout-gst-cgst">{fmtMoney(breakup.cgst)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--psa-muted)]">
+                    <span>SGST @ {halfRate(billSettings?.gstRate || 0)}%</span>
+                    <span className="tabular-nums" data-testid="checkout-gst-sgst">{fmtMoney(breakup.sgst)}</span>
+                  </div>
+                </>
               )
             )}
             <div className="flex items-center justify-between border-t border-[var(--psa-border)] pt-2">
@@ -1303,6 +1502,10 @@ export default function SellCartModal({
       }
       footer={cartBar || <Btn variant="outline" onClick={close}>{t('c.close')}</Btn>}
     >
+      {/* PRD Phase 5 — quick-scan focus field + fast-scan toggle stay ready at
+          the top of the shop step (category AND product views) */}
+      {posScanBar}
+      <div className="mt-3">
       {!activeCat ? (
         <>
           <Field label={t('qsell.pickCategory')}>
@@ -1425,6 +1628,7 @@ export default function SellCartModal({
           </div>
         </>
       )}
+      </div>
     </Modal>
     {scanDialog}
     </>

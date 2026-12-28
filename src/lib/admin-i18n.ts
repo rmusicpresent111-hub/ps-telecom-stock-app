@@ -499,6 +499,13 @@ const D: Record<string, Entry> = {
   'cart.pastDueBillTag': { bn: 'বিল', en: 'Bill', hi: 'बिल' },
   'cart.pastDueEntryTag': { bn: 'বাকি এন্ট্রি', en: 'Due entry', hi: 'बाकी एंट्री' },
   'cart.pastDueMore': { bn: 'আরও', en: 'more', hi: 'और' },
+  // PRD Phase 5 — Fast POS: scan bar + fast-scan mode (5.4)
+  'cart.scanAdded': { bn: '+১ {name} — কার্টে {n}টি', en: '+1 {name} — {n} in cart', hi: '+1 {name} — {n} कार्ट में' },
+  'cart.fastScan': { bn: 'ফাস্ট স্ক্যান', en: 'Fast scan', hi: 'फास्ट स्कैन' },
+  'cart.fastScanOn': { bn: 'স্ক্যান = সাথে সাথে +১, আবার স্ক্যান = +১ (কোনো কনফার্ম নেই)', en: 'Scan = +1 instantly, repeat scan = +1 more (no confirm)', hi: 'स्कैन = तुरंत +1, दोबारा स्कैन = +1 (कोई कन्फर्म नहीं)' },
+  'cart.fastScanOff': { bn: 'স্ক্যান = শিট কনফার্ম (পুরনো নিয়ম)', en: 'Scan = sheet confirm (legacy)', hi: 'स्कैन = शीट कन्फर्म (पुराना)' },
+  'cart.quickScan': { bn: 'কোড টাইপ করুন → Enter', en: 'Type a code → Enter', hi: 'कोड टाइप करें → Enter' },
+  'cart.serialScan': { bn: 'সিরিয়াল আইটেম — ইউনিট বেছে নিন (ডুপ্লিকেট গার্ড)', en: 'Serialized item — pick the exact unit (duplicate guard)', hi: 'सीरियल आइटम — सही यूनिट चुनें (डुप्लिकेट गार्ड)' },
   'qsell.address': { bn: 'ঠিকানা (ঐচ্ছিক)', en: 'Address (optional)', hi: 'पता (वैकल्पिक)' },
   'qsell.updatedInCart': { bn: 'এই প্রোডাক্ট আগেই কার্টে আছে — এডিট করুন', en: 'Already in cart — edit its line', hi: 'पहले से कार्ट में — लाइन संपादित करें' },
   'qsell.cartEmptyErr': { bn: 'কার্ট খালি — আগে প্রোডাক্ট যোগ করুন', en: 'Cart is empty — add products first', hi: 'कार्ट खाली — पहले प्रोडक्ट जोड़ें' },
