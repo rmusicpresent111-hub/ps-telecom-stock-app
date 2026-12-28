@@ -18,6 +18,8 @@ export type AdminSection =
   | 'products'
   | 'purchases' // v2.64.0 — Master PRD Phase 2: Purchase Orders & Goods Receiving
   | 'damaged'   // v2.66.0 — Master PRD Phase 4 (R4): Damaged Stock manager
+  | 'serials'   // v2.68.0 — Master PRD Phase 6: Serial/IMEI registry
+  | 'returns'   // v2.68.0 — Master PRD Phase 6: Returns & Exchange
   | 'categories' // v2.48.0 — Manage Categories (drawer + desktop sidebar)
   | 'bills'
   | 'due'

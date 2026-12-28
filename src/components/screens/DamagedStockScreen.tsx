@@ -68,6 +68,7 @@ export default function DamagedStockScreen() {
     kindRestore: t('dmgKindRestore', language),
     kindWriteOff: t('dmgKindWriteOff', language),
     kindReceiving: t('dmgKindReceiving', language),
+    kindReturnDamaged: t('dmgKindReturnDamaged', language),
     markOk: t('dmgMarkOk', language),
     restoreOk: t('dmgRestoreOk', language),
     writeOffOk: t('dmgWriteOffOk', language),
@@ -191,6 +192,7 @@ export default function DamagedStockScreen() {
       case 'restore': return { label: L.kindRestore, cls: 'bg-green-500/20 text-green-400 border-green-500/30' };
       case 'writeoff': return { label: L.kindWriteOff, cls: 'bg-slate-500/20 text-slate-300 border-slate-500/30' };
       case 'receiving_damaged': return { label: L.kindReceiving, cls: 'bg-amber-500/20 text-amber-400 border-amber-500/30' };
+      case 'return_damaged': return { label: L.kindReturnDamaged, cls: 'bg-red-500/20 text-red-400 border-red-500/30' };
     }
   };
 

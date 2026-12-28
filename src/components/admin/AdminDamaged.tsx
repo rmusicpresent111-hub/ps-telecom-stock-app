@@ -30,7 +30,7 @@ import type { DamagedMovement, DamagedMovementKind, Product } from '@/lib/types'
 type ActionKind = 'mark' | 'restore' | 'writeoff';
 type KindFilter = 'all' | DamagedMovementKind;
 
-const KIND_FILTERS: KindFilter[] = ['all', 'to_damaged', 'receiving_damaged', 'restore', 'writeoff'];
+const KIND_FILTERS: KindFilter[] = ['all', 'to_damaged', 'receiving_damaged', 'return_damaged', 'restore', 'writeoff'];
 
 function kindLabel(k: DamagedMovementKind, t: (key: string) => string): string {
   switch (k) {
@@ -38,15 +38,17 @@ function kindLabel(k: DamagedMovementKind, t: (key: string) => string): string {
     case 'receiving_damaged': return t('dmg.kindReceiving');
     case 'restore': return t('dmg.kindRestore');
     case 'writeoff': return t('dmg.kindWriteOff');
+    case 'return_damaged': return t('dmg.kindReturnDamaged');
   }
 }
 
-function kindTone(k: DamagedMovementKind): 'orange' | 'amber' | 'green' | 'slate' {
+function kindTone(k: DamagedMovementKind): 'orange' | 'amber' | 'green' | 'slate' | 'red' {
   switch (k) {
     case 'to_damaged': return 'orange';
     case 'receiving_damaged': return 'amber';
     case 'restore': return 'green';
     case 'writeoff': return 'slate';
+    case 'return_damaged': return 'red';
   }
 }
 

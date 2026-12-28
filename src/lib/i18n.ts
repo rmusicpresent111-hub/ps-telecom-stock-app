@@ -654,6 +654,49 @@ export type TranslationKeys = {
   dmgKindRestore: string;
   dmgKindWriteOff: string;
   dmgKindReceiving: string;
+  dmgKindReturnDamaged: string;
+  retTitle: string;
+  retSub: string;
+  retFindBill: string;
+  retSearchHint: string;
+  retNoBill: string;
+  retSelectBill: string;
+  retChange: string;
+  retCustomer: string;
+  retItems: string;
+  retReturnQty: string;
+  retLeft: string;
+  retCondition: string;
+  retCondGood: string;
+  retCondDamaged: string;
+  retCondDefective: string;
+  retReason: string;
+  retPickUnit: string;
+  retModeReturn: string;
+  retModeExchange: string;
+  retRefundMethod: string;
+  retMCash: string;
+  retMUpi: string;
+  retMCard: string;
+  retMDue: string;
+  retReplacement: string;
+  retPickProduct: string;
+  retPrice: string;
+  retCredit: string;
+  retNewTotal: string;
+  retCustomerPays: string;
+  retShopRefunds: string;
+  retNote: string;
+  retConfirm: string;
+  retConfirmTitle: string;
+  retConfirmReturn: string;
+  retConfirmExchange: string;
+  retRecent: string;
+  retNoRecent: string;
+  retOkReturn: string;
+  retOkExchange: string;
+  retNothing: string;
+  retExchangeNeedsProduct: string;
   dmgMarkOk: string;
   dmgRestoreOk: string;
   dmgWriteOffOk: string;
@@ -1289,6 +1332,49 @@ const translations: Record<Language, TranslationKeys> = {
     dmgKindRestore: 'স্টকে ফেরত',
     dmgKindWriteOff: 'বাতিল',
     dmgKindReceiving: 'গ্রহণে নষ্ট',
+    dmgKindReturnDamaged: 'রিটার্নে নষ্ট',
+    retTitle: 'রিটার্ন ও এক্সচেঞ্জ',
+    retSub: 'মূল ইনভয়েস ধরে প্রতি-আইটেম রিটার্ন / এক্সচেঞ্জ',
+    retFindBill: 'ইনভয়েস খুঁজুন',
+    retSearchHint: 'বিল নম্বর / মোবাইল / নাম',
+    retNoBill: 'কোনো কনফার্মড বিল পাওয়া যায়নি',
+    retSelectBill: 'রিটার্নের জন্য বিল বাছুন',
+    retChange: 'বদলান',
+    retCustomer: 'কাস্টমার',
+    retItems: 'আইটেম',
+    retReturnQty: 'ফেরত পরিমাণ',
+    retLeft: 'বাকি',
+    retCondition: 'অবস্থা',
+    retCondGood: 'ভালো',
+    retCondDamaged: 'নষ্ট',
+    retCondDefective: 'ডিফেক্টিভ',
+    retReason: 'কারণ (ঐচ্ছিক)',
+    retPickUnit: 'IMEI বাছুন',
+    retModeReturn: 'রিটার্ন',
+    retModeExchange: 'এক্সচেঞ্জ',
+    retRefundMethod: 'রিফান্ড পদ্ধতি',
+    retMCash: 'নগদ',
+    retMUpi: 'UPI',
+    retMCard: 'কার্ড',
+    retMDue: 'বাকি কাটবে',
+    retReplacement: 'বিনিময়ে নতুন পণ্য',
+    retPickProduct: 'পণ্য বাছুন',
+    retPrice: 'দাম',
+    retCredit: 'রিটার্ন ক্রেডিট',
+    retNewTotal: 'নতুন পণ্যের মান',
+    retCustomerPays: 'কাস্টমার দেবে',
+    retShopRefunds: 'দোকান ফেরত দেবে',
+    retNote: 'নোট (ঐচ্ছিক)',
+    retConfirm: 'নিশ্চিত করুন',
+    retConfirmTitle: 'রিটার্ন বুক করবেন?',
+    retConfirmReturn: 'ক্রেডিট নোট + লেজার রো তৈরি হবে — ইতিহাস কখনো মুছে না যায়',
+    retConfirmExchange: 'এক্সচেঞ্জ বিল + ক্রেডিট নোট তৈরি হবে — পার্থক্য হিসাব হবে',
+    retRecent: 'সাম্প্রতিক রিটার্ন',
+    retNoRecent: 'এখনো কোনো রিটার্ন হয়নি',
+    retOkReturn: 'রিটার্ন বুক হয়েছে',
+    retOkExchange: 'এক্সচেঞ্জ বুক হয়েছে',
+    retNothing: 'কোনো লাইনে ফেরত পরিমাণ দিন',
+    retExchangeNeedsProduct: 'পার্থক্য বেশি হলে বিনিময় পণ্যের দাম/পরিমাণ ঠিক করুন',
     dmgMarkOk: 'নষ্ট স্টকে যোগ হয়েছে',
     dmgRestoreOk: 'স্টকে ফেরত এসেছে',
     dmgWriteOffOk: 'বাতিল হয়েছে',
@@ -1922,6 +2008,49 @@ const translations: Record<Language, TranslationKeys> = {
     dmgKindRestore: 'Restored',
     dmgKindWriteOff: 'Written off',
     dmgKindReceiving: 'Damaged in receiving',
+    dmgKindReturnDamaged: 'Damaged in return',
+    retTitle: 'Returns & Exchange',
+    retSub: 'Per-item returns / exchange against the original invoice',
+    retFindBill: 'Find the invoice',
+    retSearchHint: 'Bill no / mobile / name',
+    retNoBill: 'No confirmed bill found',
+    retSelectBill: 'Pick the bill to return against',
+    retChange: 'Change',
+    retCustomer: 'Customer',
+    retItems: 'Items',
+    retReturnQty: 'Return qty',
+    retLeft: 'left',
+    retCondition: 'Condition',
+    retCondGood: 'Good',
+    retCondDamaged: 'Damaged',
+    retCondDefective: 'Defective',
+    retReason: 'Reason (optional)',
+    retPickUnit: 'Pick IMEI',
+    retModeReturn: 'Return',
+    retModeExchange: 'Exchange',
+    retRefundMethod: 'Refund method',
+    retMCash: 'Cash',
+    retMUpi: 'UPI',
+    retMCard: 'Card',
+    retMDue: 'Due adj.',
+    retReplacement: 'Replacement item',
+    retPickProduct: 'Pick product',
+    retPrice: 'Price',
+    retCredit: 'Return credit',
+    retNewTotal: 'New item value',
+    retCustomerPays: 'Customer pays',
+    retShopRefunds: 'Shop refunds',
+    retNote: 'Note (optional)',
+    retConfirm: 'Confirm',
+    retConfirmTitle: 'Book this return?',
+    retConfirmReturn: 'A credit note + ledger rows are minted — history is never deleted',
+    retConfirmExchange: 'An exchange bill + credit note are minted — difference settled',
+    retRecent: 'Recent returns',
+    retNoRecent: 'No returns yet',
+    retOkReturn: 'Return booked',
+    retOkExchange: 'Exchange booked',
+    retNothing: 'Enter a return quantity on a line',
+    retExchangeNeedsProduct: 'Difference is positive — adjust the replacement price/qty',
     dmgMarkOk: 'Moved to damaged stock',
     dmgRestoreOk: 'Restored to good stock',
     dmgWriteOffOk: 'Written off',
@@ -2555,6 +2684,49 @@ const translations: Record<Language, TranslationKeys> = {
     dmgKindRestore: 'स्टॉक में वापस',
     dmgKindWriteOff: 'राइट-ऑफ',
     dmgKindReceiving: 'ग्रहण में डैमेज',
+    dmgKindReturnDamaged: 'रिटर्न में डैमेज',
+    retTitle: 'रिटर्न और एक्सचेंज',
+    retSub: 'मूल इनवॉइस के आधार पर प्रति-आइटम रिटर्न / एक्सचेंज',
+    retFindBill: 'इनवॉइस खोजें',
+    retSearchHint: 'बिल नंबर / मोबाइल / नाम',
+    retNoBill: 'कोई कन्फर्म बिल नहीं मिला',
+    retSelectBill: 'रिटर्न के लिए बिल चुनें',
+    retChange: 'बदलें',
+    retCustomer: 'कस्टमर',
+    retItems: 'आइटम',
+    retReturnQty: 'रिटर्न मात्रा',
+    retLeft: 'बाकी',
+    retCondition: 'स्थिति',
+    retCondGood: 'अच्छा',
+    retCondDamaged: 'डैमेज',
+    retCondDefective: 'डिफेक्टिव',
+    retReason: 'कारण (वैकल्पिक)',
+    retPickUnit: 'IMEI चुनें',
+    retModeReturn: 'रिटर्न',
+    retModeExchange: 'एक्सचेंज',
+    retRefundMethod: 'रीफंड तरीका',
+    retMCash: 'नकद',
+    retMUpi: 'UPI',
+    retMCard: 'कार्ड',
+    retMDue: 'बाकी कटेगा',
+    retReplacement: 'एक्सचेंज में नया उत्पाद',
+    retPickProduct: 'उत्पाद चुनें',
+    retPrice: 'कीमत',
+    retCredit: 'रिटर्न क्रेडिट',
+    retNewTotal: 'नए उत्पाद का मूल्य',
+    retCustomerPays: 'कस्टमर देगा',
+    retShopRefunds: 'दुकान वापस देगी',
+    retNote: 'नोट (वैकल्पिक)',
+    retConfirm: 'पुष्टि करें',
+    retConfirmTitle: 'यह रिटर्न बुक करें?',
+    retConfirmReturn: 'क्रेडिट नोट + लेजर रो बनेंगे — इतिहास कभी नहीं मिटता',
+    retConfirmExchange: 'एक्सचेंज बिल + क्रेडिट नोट बनेंगे — अंतर हिसाब होगा',
+    retRecent: 'हाल के रिटर्न',
+    retNoRecent: 'अभी कोई रिटर्न नहीं',
+    retOkReturn: 'रिटर्न बुक हो गया',
+    retOkExchange: 'एक्सचेंज बुक हो गया',
+    retNothing: 'किसी लाइन पर रिटर्न मात्रा दर्ज करें',
+    retExchangeNeedsProduct: 'अंतर ज़्यादा है — रिप्लेसमेंट कीमत/मात्रा ठीक करें',
     dmgMarkOk: 'डैमेज स्टॉक में जोड़ा गया',
     dmgRestoreOk: 'स्टॉक में वापस आया',
     dmgWriteOffOk: 'राइट-ऑफ हो गया',

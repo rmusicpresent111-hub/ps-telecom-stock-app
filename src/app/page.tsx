@@ -39,6 +39,7 @@ const AdjustmentsScreen = lazy(() => import('@/components/screens/AdjustmentsScr
 const LabelsScreen = lazy(() => import('@/components/screens/LabelsScreen'));
 const PurchaseScreen = lazy(() => import('@/components/screens/PurchaseScreen'));
 const DamagedStockScreen = lazy(() => import('@/components/screens/DamagedStockScreen'));
+const ReturnsScreen = lazy(() => import('@/components/screens/ReturnsScreen'));
 
 const screenComponents: Record<Screen, React.ComponentType> = {
   splash: SplashScreen,
@@ -69,6 +70,7 @@ const screenComponents: Record<Screen, React.ComponentType> = {
   scanner: ScannerScreen,
   purchase: PurchaseScreen,
   damaged: DamagedStockScreen,
+  returns: ReturnsScreen,
 };
 
 // ✅ Use Set for O(1) lookup instead of Array.includes()

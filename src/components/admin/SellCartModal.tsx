@@ -58,7 +58,7 @@ import {
   getCategoriesOffline,
   createCartBillOffline,
   createDraftBillOffline,
-  findProductByCodeOffline,
+  resolveScanOffline,
   getBillingSettingsOffline,
   getBillsOffline,
   getDueEntriesOffline,
@@ -354,14 +354,41 @@ export default function SellCartModal({
     if (scanLookupBusyRef.current) return;
     scanLookupBusyRef.current = true;
     try {
-      const product = await findProductByCodeOffline(DEFAULT_USER_ID, code);
-      if (!product) {
+      // v2.68.0 Phase 6 (audit R6) — the scan chain resolves registry units
+      // FIRST: serialItems imei1/imei2/serial/itemBarcode → product codes →
+      // product fields. A registry hit selects the unit's product and (when
+      // the unit is available) pre-picks its IMEI in the sheet — the sheet
+      // stays open (the duplicate-guard is not bypassed by a scan).
+      const resolved = await resolveScanOffline(DEFAULT_USER_ID, code);
+      if (!resolved) {
         playScanNotFoundFeedback();
         adminToast(t('bills.scanNotFound'), 'err');
         return;
       }
+      const product = resolved.product;
+      // A registry hit pre-picks its IMEI when the unit is physically
+      // sellable: 'available', or 'returned' with the unit already back in
+      // the product's stock list (a re-sell — the return flow re-listed it).
+      // A 'sold' hit (or a returned unit not in stock) never pre-picks.
+      const inStockList = (product.serialNumbers || []).map((s) => String(s).toLowerCase());
+      const registryPrefill = resolved.type === 'serialItem' &&
+        (resolved.item.status === 'available' ||
+          (resolved.item.status === 'returned' && inStockList.includes(String(resolved.item.imei1).toLowerCase())))
+        ? [resolved.item.imei1]
+        : [];
       playScanHitFeedback();
       closeScanDialog();
+      if (resolved.type === 'serialItem') {
+        if (registryPrefill.length > 0) {
+          // available OR a re-sellable returned unit — the IMEI is pre-picked
+          adminToast(`${t('cart.registryScan')} · IMEI ${resolved.item.imei1}`, 'info');
+        } else {
+          adminToast(taf('cart.registrySold', lang, {
+            imei: resolved.item.imei1,
+            status: resolved.item.status === 'sold' ? t('si.statusSold') : t('si.statusReturned'),
+          }), 'info');
+        }
+      }
 
       // ── PRD Phase 5 · FAST-ADD path ─────────────────────────
       // Conditions: fast scan ON · no qty/price sheet open (swapping a sheet
@@ -422,20 +449,22 @@ export default function SellCartModal({
       }
 
       // ── legacy sheet-confirm path (R7 fallback + unique items) ──
-      if (fastScan && pSerials.length > 0 && step !== 'done') {
+      if (fastScan && pSerials.length > 0 && step !== 'done' && registryPrefill.length === 0) {
         // serialized item scanned in fast mode — say WHY the sheet opened
+        // (a registry-prefilled scan already announced itself above)
         adminToast(t('cart.serialScan'), 'info');
       }
       // zero stock still opens the sheet — checkout's atomic validation is the real gate
       if (product.quantity <= 0) adminToast(t('bills.scanZero'), 'info');
-      // prefill EXACTLY like the Products-page prefill effect above
+      // prefill EXACTLY like the Products-page prefill effect above — a
+      // registry hit additionally pre-picks the scanned unit's IMEI
       setStep('shop');
       setCategoryId(product.categoryId);
       setEditing({
         product,
         qty: '1',
         rate: String(product.sellingPrice || ''),
-        serials: [],
+        serials: registryPrefill,
         editIndex: -1,
       });
     } catch (err) {

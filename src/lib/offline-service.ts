@@ -35,6 +35,8 @@ import {
   offlineGoodsReceiptItems,
   offlineLabelJobs,
   offlineDamagedMovements,
+  offlineSerialItems,
+  offlineReturnExchanges,
   clearOfflineData,
   getOfflineDB,
   type OfflineDBSchema,
@@ -44,7 +46,7 @@ import { generateRecordId } from './id';
 import { notifyLocalDataChanged, notifyLocalWipe } from './sync-events';
 import { computeGst, normalizeGstMode, round2 } from './gst';
 import { Category, Product, Transaction, Expense, CashEntry, ServiceTransaction, ServiceCategoryType, Bill, BillItem, BillingSettings, PaymentMethod, StaffPayment, StaffPaymentKind, Investment, DueEntry, DueScheduleItem, DuePaymentMethod, DuePaymentRecord, DuePaymentPlan, DuePlanFrequency, DuePlanItem, BillTemplateId, ExtraIncome } from './types';
-import type { AuditLog, DamagedMovement, DamagedMovementKind, GoodsReceipt, GoodsReceiptItem, LabelJob, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
+import type { AuditLog, DamagedMovement, DamagedMovementKind, ExchangeNewItem, GoodsReceipt, GoodsReceiptItem, LabelJob, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, ReturnCondition, ReturnExchange, ReturnExchangeKind, ReturnLine, ReturnRefundMethod, SerialItem, SerialItemStatus, SerialRegistrySummary, ReturnsSummaryData, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
 import { BILL_TEMPLATE_IDS } from './bill-templates';
 
 // ============ DATE HELPERS (local timezone — never use UTC for business days) ============
@@ -738,6 +740,15 @@ export async function createProductOffline(productData: {
   if (openingTxn) tx.objectStore('transactions').put(openingTxn);
   await tx.done;
 
+  // v2.68.0 Phase 6 — serials on a NEW product auto-register in the IMEI
+  // registry (post-commit, non-fatal — the sync service heals any miss).
+  {
+    const newSerials = normalizeSerialList(productRow.serialNumbers);
+    if (newSerials.length) {
+      void registerSerialItemsSafe(productData.userId, product.id, String(product.name || ''), newSerials, 'stock-in');
+    }
+  }
+
   notifyLocalDataChanged(productData.userId);
   return { product };
 }
@@ -894,6 +905,21 @@ export async function updateProductOffline(id: string, updates: Partial<Product>
   if (adjustment) tx.objectStore('transactions').put(adjustment);
   await tx.done;
 
+  // v2.68.0 Phase 6 — serials ADDED through the product form auto-register in
+  // the IMEI registry (post-commit, non-fatal — the sync service heals any
+  // miss). Only genuinely NEW identities register; existing rows are never
+  // duplicated or reclassified. Removed serials are NOT touched here (they
+  // left through a real movement path).
+  {
+    const prevSerials = normalizeSerialList(product.serialNumbers);
+    const nextSerials = normalizeSerialList(updatedProduct.serialNumbers);
+    const prevSet = new Set(prevSerials.map((s) => s.toLowerCase()));
+    const added = nextSerials.filter((s) => !prevSet.has(s.toLowerCase()));
+    if (added.length) {
+      void registerSerialItemsSafe(updates.userId, id, String(updatedProduct.name || ''), added, 'stock-in');
+    }
+  }
+
   const { _synced, _dirty, ...prodData } = updatedProduct;
   notifyLocalDataChanged(updates.userId);
   return { product: prodData as Product };
@@ -967,9 +993,14 @@ export async function createTransactionOffline(transactionData: {
   const now = new Date().toISOString();
   const id = generateRecordId();
 
-  const tx = db.transaction(['products', 'transactions'], 'readwrite');
+  // v2.68.0 Phase 6 — the serial/IMEI registry rides in the same atomic tx
+  // so a sold unit's registry row can never drift from the stock list.
+  // ADDITIVE: only registry rows are written here — no existing store/row
+  // semantics change.
+  const tx = db.transaction(['products', 'transactions', 'serialItems'], 'readwrite');
   const productsStore = tx.objectStore('products');
   const transactionsStore = tx.objectStore('transactions');
+  const serialItemsStore = tx.objectStore('serialItems');
 
   // Validate BEFORE writing anything — a readwrite tx with no writes commits empty.
   const product = await productsStore.get(transactionData.productId);
@@ -1109,6 +1140,12 @@ export async function createTransactionOffline(transactionData: {
   });
 
   // Commit — rejects (and rolls back both stores) if anything failed.
+  // v2.68.0 Phase 6 — a SOLD unit leaves the registry as 'sold' too (only
+  // SELL rows: manual non-sale stock-outs leave the registry untouched, the
+  // drift flag in listSerialItemsOffline surfaces those honestly).
+  if (transactionData.type === 'SELL' && soldSerials.length) {
+    await markSerialItemsSoldInTx(serialItemsStore, transactionData.userId, soldSerials, null);
+  }
   await tx.done;
 
   notifyLocalDataChanged(transactionData.userId);
@@ -2117,7 +2154,9 @@ export type { CashDailyPoint } from './cash-daily';
 
 export interface CashLedgerEntry {
   id: string;
-  kind: 'sale' | 'invest' | 'expense';
+  /** v2.68.0 Phase 6 — 'return' = customer-return refund credit (money back
+   *  to the customer; cashOut only, profit reversed via the credit row). */
+  kind: 'sale' | 'invest' | 'expense' | 'return';
   date: string;      // YYYY-MM-DD
   at: number;        // createdAt epoch ms (tie-breaker within a day)
   title: string;     // bill no · customer / product name / purpose / category
@@ -2129,10 +2168,13 @@ export interface CashLedgerEntry {
 }
 
 export interface CashBook {
-  balance: number;    // cash in hand = salesIn + investIn − expenseOut
+  balance: number;    // cash in hand = salesIn + investIn − expenseOut − returnOut
   salesIn: number;    // collected sale money (sell amount, profit included)
   investIn: number;   // Others Invest total
   expenseOut: number; // Expenses total
+  /** v2.68.0 Phase 6 — customer refunds actually paid out (cash/upi/card +
+   *  exchange leftovers). Additive field — legacy consumers decode untouched. */
+  returnOut: number;
   todayIn: number;
   todayOut: number;
   entries: CashLedgerEntry[];
@@ -2237,11 +2279,20 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
 
     // v2.48.0: split the bill's cash by payment day. kistiSum = money taken
     // AFTER creation via the installment ledger; the rest arrived on bill day.
+    // v2.68.0 Phase 6 — nonCash records (return credits against the due) are
+    // NOT money: they are skipped as entries AND subtracted from the base so
+    // the bill-day cash stays real (paidAmount carries the credit to keep
+    // total = paid + due intact, but the credit never entered the drawer).
     const payments = Array.isArray(b.duePayments) ? b.duePayments : [];
     let kistiSum = 0;
+    let nonCashKistiSum = 0;
     for (const p of payments) {
       const amount = round2(Number(p?.amount) || 0);
       if (amount <= 0) continue;
+      if ((p as DuePaymentRecord).nonCash) {
+        nonCashKistiSum = round2(nonCashKistiSum + amount);
+        continue;
+      }
       kistiSum = round2(kistiSum + amount);
       const atMs = Date.parse(p.at || '') || 0;
       // v2.53.0 audit — an unparseable `at` (hand-edited import) used to leak
@@ -2266,7 +2317,7 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
         due: 0,
       });
     }
-    const base = round2(paid - kistiSum);
+    const base = round2(paid - kistiSum - nonCashKistiSum);
     if (base > 0) {
       entries.push({
         id: `b:${b.id}`,
@@ -2303,6 +2354,28 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
     if (!isRevenueSale(t)) continue; // v2.47.0: corrections are not sales
     if (billTxnIds.has(t.id)) continue; // the bill entry above already counts it
     if (legacyCartCreatedAt.has(t.createdAt) && !billTxnIds.has(t.id)) continue; // legacy cart sibling line
+    // v2.68.0 Phase 6 — RETURN CREDIT rows (negative SELL rows minted by
+    // customer returns/exchanges): shown as their own cash-book entries. The
+    // cashOut is only the money actually paid back (cash/upi/card refunds and
+    // exchange leftovers); a due-credit return moved no cash. The negative
+    // fifoProfit reverses the returned units' profit here rather than inside
+    // the original bill's entry — history stays day-accurate.
+    if (t.reason === 'customer-return' && (t.quantity || 0) < 0) {
+      const cashOut = round2(Math.max(0, Number(t.returnCashOut) || 0));
+      entries.push({
+        id: `ret:${t.id}`,
+        kind: 'return',
+        date: t.date,
+        at: Date.parse(t.createdAt) || 0,
+        title: t.product?.name || 'Return',
+        sub: String(t.note || '').slice(0, 80),
+        cashIn: 0,
+        cashOut,
+        profit: fifoProfit(t),
+        due: 0,
+      });
+      continue;
+    }
     entries.push({
       id: `t:${t.id}`,
       kind: 'sale',
@@ -2391,10 +2464,11 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   });
 
   const today = localDateStr();
-  let salesIn = 0, investIn = 0, expenseOut = 0, todayIn = 0, todayOut = 0;
+  let salesIn = 0, investIn = 0, expenseOut = 0, returnOut = 0, todayIn = 0, todayOut = 0;
   for (const e of entries) {
     if (e.kind === 'sale') salesIn += e.cashIn;
     else if (e.kind === 'invest') investIn += e.cashIn;
+    else if (e.kind === 'return') returnOut += e.cashOut; // v2.68.0 Phase 6
     else expenseOut += e.cashOut;
     if (e.date === today) {
       todayIn += e.cashIn;
@@ -2403,10 +2477,11 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   }
 
   return {
-    balance: round2(salesIn + investIn - expenseOut),
+    balance: round2(salesIn + investIn - expenseOut - returnOut),
     salesIn: round2(salesIn),
     investIn: round2(investIn),
     expenseOut: round2(expenseOut),
+    returnOut: round2(returnOut),
     todayIn: round2(todayIn),
     todayOut: round2(todayOut),
     entries: entries.slice(0, options?.limit ?? 400),
@@ -3511,9 +3586,12 @@ export async function createBillOffline(data: {
   // cost). The sale row is now restated to the after-discount revenue
   // (pre-GST, same basis cart SELL rows use) inside the same atomic tx.
   const db = await getOfflineDB();
-  const tx = db.transaction(['bills', 'transactions'], 'readwrite');
+  // v2.68.0 Phase 6 — the registry rides in the tx: the bill context (bill id
+  // + number) lands on the sold units' registry rows atomically.
+  const tx = db.transaction(['bills', 'transactions', 'serialItems'], 'readwrite');
   const billsOs = tx.objectStore('bills');
   const txnsOs = tx.objectStore('transactions');
+  const serialItemsStore = tx.objectStore('serialItems');
   const existingBills = await billsOs.index('by-userId').getAll(data.userId);
 
   // v2.48.0 audit fix: cart bills store EVERY cart-line txn id in
@@ -3623,6 +3701,15 @@ export async function createBillOffline(data: {
       });
     }
   }
+
+  // v2.68.0 Phase 6 — the single-sale path's sold serials get their invoice
+  // context on the registry rows (same atomic tx as the bill).
+  if (data.soldSerials?.length) {
+    await markSerialItemsSoldInTx(serialItemsStore, data.userId, data.soldSerials, {
+      billId: bill.id,
+      billNumber,
+    });
+  }
   await tx.done;
 
   notifyLocalDataChanged(data.userId);
@@ -3724,10 +3811,13 @@ export async function createCartBillOffline(data: {
   const gstMode = normalizeGstMode(settings.gstMode);
 
   // ---- ONE atomic transaction: transactions + products + bills together ----
-  const tx = db.transaction(['transactions', 'products', 'bills'], 'readwrite');
+  // v2.68.0 Phase 6 — serialItems rides in the tx (sold units' registry rows
+  // get the invoice context atomically).
+  const tx = db.transaction(['transactions', 'products', 'bills', 'serialItems'], 'readwrite');
   const transactionsStore = tx.objectStore('transactions');
   const productsStore = tx.objectStore('products');
   const billsOs = tx.objectStore('bills');
+  const serialItemsStore = tx.objectStore('serialItems');
 
   const items: BillItem[] = [];
   const createdTxnIds: string[] = [];
@@ -3891,6 +3981,17 @@ export async function createCartBillOffline(data: {
     _dirty: Date.now(),
   };
   void billsOs.put(bill);
+
+  // v2.68.0 Phase 6 — every sold serial's registry row flips to 'sold' with
+  // the invoice context, in the SAME atomic tx (an IMEI can never stay
+  // 'available' in the registry while its unit left through this bill).
+  const cartSoldSerials = entries.flatMap((e) => e.soldSerials);
+  if (cartSoldSerials.length) {
+    await markSerialItemsSoldInTx(serialItemsStore, data.userId, cartSoldSerials, {
+      billId: bill.id,
+      billNumber,
+    });
+  }
 
   // Commit — ANY failure above rolls back stock, serials, transactions and bill.
   await tx.done;
@@ -4201,10 +4302,13 @@ export async function confirmDraftBillOffline(
   opts?: { actor?: string }
 ): Promise<{ bill: Bill }> {
   const db = await getOfflineDB();
-  const tx = db.transaction(['transactions', 'products', 'bills'], 'readwrite');
+  // v2.68.0 Phase 6 — serialItems rides in the confirm tx (sold registry rows
+  // get the invoice context atomically).
+  const tx = db.transaction(['transactions', 'products', 'bills', 'serialItems'], 'readwrite');
   const billsOs = tx.objectStore('bills');
   const productsStore = tx.objectStore('products');
   const transactionsStore = tx.objectStore('transactions');
+  const serialItemsStore = tx.objectStore('serialItems');
 
   const row = await billsOs.get(id);
   if (!row || row.userId !== userId) {
@@ -4341,6 +4445,16 @@ export async function confirmDraftBillOffline(
   };
   void billsOs.put(confirmed);
 
+  // v2.68.0 Phase 6 — the draft's serials leave with invoice context on the
+  // registry rows, same atomic tx as the confirm itself.
+  const draftSoldSerials = items.flatMap((it) => normalizeSerialList(it.serialNumbers));
+  if (draftSoldSerials.length) {
+    await markSerialItemsSoldInTx(serialItemsStore, userId, draftSoldSerials, {
+      billId: row.id,
+      billNumber: String(row.billNumber || ''),
+    });
+  }
+
   await tx.done;
 
   notifyLocalDataChanged(userId);
@@ -4371,10 +4485,14 @@ export async function cancelBillOffline(
   opts?: { reason?: string; actor?: string }
 ): Promise<{ bill: Bill; restockedLines: number }> {
   const db = await getOfflineDB();
-  const tx = db.transaction(['bills', 'transactions', 'products'], 'readwrite');
+  // v2.68.0 Phase 6 — serialItems rides in the cancel tx: a cancelled bill's
+  // units come back to the registry as 'available' (re-sellable) exactly
+  // when their serials re-enter the product's stock list.
+  const tx = db.transaction(['bills', 'transactions', 'products', 'serialItems'], 'readwrite');
   const billsOs = tx.objectStore('bills');
   const txnsOs = tx.objectStore('transactions');
   const productsStore = tx.objectStore('products');
+  const serialItemsStore = tx.objectStore('serialItems');
 
   const row = await billsOs.get(id);
   if (!row || row.userId !== userId) {
@@ -4480,6 +4598,11 @@ export async function cancelBillOffline(
         _synced: Date.now(),
         _dirty: Date.now(),
       } as OfflineDBSchema['products']['value']);
+      // v2.68.0 Phase 6 — the cancelled bill's units re-enter the registry as
+      // 'available' (same atomic tx).
+      if (returned.length) {
+        await markSerialItemsAvailableInTx(serialItemsStore, userId, returned);
+      }
       restockedLines += 1;
       // The visible reversing transaction (D7.2): history shows exactly what
       // came back, when, and why — nothing was rewritten or deleted.
@@ -4616,7 +4739,7 @@ export async function markBillPaidOffline(
 // ============ BACKUP (Local) ============
 
 export async function exportBackupOffline(userId: string) {
-  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, localPurchases, localPurchaseItems, localGoodsReceipts, localGoodsReceiptItems, localLabelJobs, localDamagedMovements, billingSettings] = await Promise.all([
+  const [localCategories, localProducts, localTransactions, localExpenses, localCashEntries, localServiceTxns, localBills, localStaffPayments, localInvestments, localDueEntries, localExtraIncome, localDuePlans, localProductCodes, localAdjustments, localAuditLogs, localStaffUsers, localPurchases, localPurchaseItems, localGoodsReceipts, localGoodsReceiptItems, localLabelJobs, localDamagedMovements, localSerialItems, localReturnExchanges, billingSettings] = await Promise.all([
     offlineCategories.getAll(userId),
     offlineProducts.getAll(userId),
     offlineTransactions.getAll(userId),
@@ -4639,6 +4762,8 @@ export async function exportBackupOffline(userId: string) {
     offlineGoodsReceiptItems.getAll(userId),
     offlineLabelJobs.getAll(userId),
     offlineDamagedMovements.getAll(userId),
+    offlineSerialItems.getAll(userId),
+    offlineReturnExchanges.getAll(userId),
     getBillingSettingsOffline(userId),
   ]);
 
@@ -4675,6 +4800,10 @@ export async function exportBackupOffline(userId: string) {
     labelJobs: localLabelJobs.map(r => stripSync(r)),
     // v2.66.0 Master PRD Phase 4 — damaged-state ledger (optional for older backups).
     damagedMovements: localDamagedMovements.map(r => stripSync(r)),
+    // v2.68.0 Master PRD Phase 6 — serial/IMEI registry + returns & exchanges
+    // (optional for older backups; fresh installs may have empty ones).
+    serialItems: localSerialItems.map(r => stripSync(r)),
+    returnExchanges: localReturnExchanges.map(r => stripSync(r)),
     billingSettings,
     exportedAt: new Date().toISOString(),
   };
@@ -4708,6 +4837,9 @@ export async function importBackupOffline(userId: string, backupData: {
   labelJobs?: unknown[];
   /** v2.66.0 Master PRD Phase 4 — damaged-state ledger; optional (older backups lack it). */
   damagedMovements?: unknown[];
+  /** v2.68.0 Master PRD Phase 6 — serial/IMEI registry + returns; optional (older backups lack them). */
+  serialItems?: unknown[];
+  returnExchanges?: unknown[];
   billingSettings?: unknown;
 }) {
   const now = Date.now();
@@ -4775,11 +4907,13 @@ export async function importBackupOffline(userId: string, backupData: {
   const goodsReceiptItems = asRows(backupData.goodsReceiptItems || []);
   const labelJobs = asRows(backupData.labelJobs || []);
   const damagedMovements = asRows(backupData.damagedMovements || []);
+  const serialItems = asRows(backupData.serialItems || []);
+  const returnExchanges = asRows(backupData.returnExchanges || []);
   const billingSettings = (backupData.billingSettings && typeof backupData.billingSettings === 'object')
     ? backupData.billingSettings as Record<string, unknown>
     : null;
 
-  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && purchases.length === 0 && purchaseItems.length === 0 && goodsReceipts.length === 0 && goodsReceiptItems.length === 0 && labelJobs.length === 0 && damagedMovements.length === 0 && !billingSettings) {
+  if (categories.length === 0 && products.length === 0 && transactions.length === 0 && expenses.length === 0 && cashEntries.length === 0 && serviceTransactions.length === 0 && bills.length === 0 && staffPayments.length === 0 && investments.length === 0 && dueEntries.length === 0 && extraIncome.length === 0 && duePlans.length === 0 && productCodes.length === 0 && adjustments.length === 0 && auditLogs.length === 0 && staffUsers.length === 0 && purchases.length === 0 && purchaseItems.length === 0 && goodsReceipts.length === 0 && goodsReceiptItems.length === 0 && labelJobs.length === 0 && damagedMovements.length === 0 && serialItems.length === 0 && returnExchanges.length === 0 && !billingSettings) {
     // A settings-only backup (fresh shop, no rows yet) is legitimate — only
     // reject a file that has literally nothing usable.
     throw new Error('Backup file contains no valid data');
@@ -5117,7 +5251,7 @@ export async function importBackupOffline(userId: string, backupData: {
   // v2.66.0 Master PRD Phase 4 — damaged-state ledger. Kind shape-defended;
   // counters coerced (the rows are display/audit records — product mirrors
   // come from the products rows in the same backup, never recomputed).
-  const DM_KINDS: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged'];
+  const DM_KINDS: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged', 'return_damaged'];
   const dmRows: OfflineDBSchema['damagedMovements']['value'][] = damagedMovements
     .filter((r) => typeof r.productId === 'string' && r.productId)
     .map((row) => coerce({
@@ -5133,15 +5267,52 @@ export async function importBackupOffline(userId: string, backupData: {
     }, { quantity: 'int', previousDamaged: 'int', newDamaged: 'int' }) as unknown as OfflineDBSchema['damagedMovements']['value']
   );
 
+  // v2.68.0 Master PRD Phase 6 — serial/IMEI registry + return/exchange
+  // credit notes. Identities string-guarded; lifecycle shape-defended;
+  // counters coerced. Rows are history — restored exactly as exported.
+  const SI_STATUSES: string[] = ['available', 'sold', 'returned'];
+  const siRows: OfflineDBSchema['serialItems']['value'][] = serialItems
+    .filter((r) => typeof r.productId === 'string' && r.productId && typeof r.imei1 === 'string' && r.imei1.trim() !== '')
+    .map((row) => coerce({
+      ...fixDates(row),
+      userId,
+      productId: String(row.productId),
+      productName: typeof row.productName === 'string' ? row.productName : '',
+      imei1: String(row.imei1).trim(),
+      status: SI_STATUSES.includes(String(row.status)) ? String(row.status) : 'available',
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { warrantyMonths: 'int', purchasePrice: 'num', sellingPrice: 'num' }) as unknown as OfflineDBSchema['serialItems']['value']
+  );
+  const reRows: OfflineDBSchema['returnExchanges']['value'][] = returnExchanges
+    .filter((r) => typeof r.billId === 'string' && r.billId)
+    .map((row) => coerce({
+      ...fixDates(row),
+      userId,
+      billId: String(row.billId),
+      billNumber: typeof row.billNumber === 'string' ? row.billNumber : '',
+      kind: String(row.kind) === 'exchange' ? 'exchange' : 'return',
+      refundMethod: PLAIN_REFUND_METHODS.includes(String(row.refundMethod) as ReturnRefundMethod) || String(row.refundMethod) === 'exchange'
+        ? String(row.refundMethod)
+        : 'cash',
+      createdAt: isoStr(row.createdAt) || nowIso,
+      updatedAt: nowIso,
+      _synced: now,
+      _dirty: Date.now(),
+    }, { refundTotal: 'num', refundCash: 'num', dueCredit: 'num' }) as unknown as OfflineDBSchema['returnExchanges']['value']
+  );
+
   // 2. One readwrite transaction across ALL stores: wipe this user's rows,
   //    write the imported ones, swap billingSettings — all or nothing.
   const db = await getOfflineDB();
   const tx = db.transaction(
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements', 'billingSettings'],
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements', 'serialItems', 'returnExchanges', 'billingSettings'],
     'readwrite'
   );
 
-  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements'] as const) {
+  for (const store of ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements', 'serialItems', 'returnExchanges'] as const) {
     const os = tx.objectStore(store);
     const keys = await os.index('by-userId').getAllKeys(userId);
     for (const key of keys) void os.delete(key);
@@ -5169,6 +5340,8 @@ export async function importBackupOffline(userId: string, backupData: {
   for (const row of griRows) void tx.objectStore('goodsReceiptItems').put(row);
   for (const row of ljRows) void tx.objectStore('labelJobs').put(row);
   for (const row of dmRows) void tx.objectStore('damagedMovements').put(row);
+  for (const row of siRows) void tx.objectStore('serialItems').put(row);
+  for (const row of reRows) void tx.objectStore('returnExchanges').put(row);
 
   if (billingSettings) {
     void tx.objectStore('billingSettings').put({
@@ -5221,6 +5394,8 @@ export async function importBackupOffline(userId: string, backupData: {
     addPairs('goodsReceiptItems', griRows);
     addPairs('labelJobs', ljRows);
     addPairs('damagedMovements', dmRows);
+    addPairs('serialItems', siRows);
+    addPairs('returnExchanges', reRows);
     const pdTx = db.transaction('pendingDeletes', 'readwrite');
     const pending = await pdTx.store.getAll();
     for (const p of pending) {
@@ -7196,7 +7371,7 @@ export async function deleteLabelJobOffline(input: {
 //  writeoff / receiving_damaged never touch products.quantity → no
 //  transactions row (the damagedMovements row IS the audit trail).
 
-const DAMAGED_MOVEMENT_KINDS: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged'];
+const DAMAGED_MOVEMENT_KINDS: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged', 'return_damaged'];
 
 function cleanDamageText(v: unknown, max: number): string | undefined {
   const s = String(v ?? '').trim();
@@ -7628,6 +7803,7 @@ export async function getDamagedStockOffline(userId: string): Promise<DamagedSto
     restore: 0,
     writeoff: 0,
     receiving_damaged: 0,
+    return_damaged: 0,
   };
   for (const m of movements) {
     if (DAMAGED_MOVEMENT_KINDS.includes(m.kind)) kindCounts[m.kind] += 1;
@@ -7648,4 +7824,1331 @@ export async function getDamagedStockOffline(userId: string): Promise<DamagedSto
     kindCounts,
     recentMovements,
   };
+}
+
+// ==================== MASTER PRD v2.0 — PHASE 6: SERIAL/IMEI TRACKING, RETURNS & EXCHANGE (v2.68.0) ====================
+//
+// ADDITIVE-ONLY contract (same rules as Phases 2–5):
+//  - TWO new stores (DB_VERSION 17): `serialItems` (per-unit registry) and
+//    `returnExchanges` (append-only credit notes). No existing store, index,
+//    row or flow is modified in shape; the sell/cancel flows gain registry
+//    bookkeeping INSIDE their existing atomic transactions (additive writes
+//    only).
+//  - History is never rewritten: a return mints NEGATIVE SELL credit rows
+//    (quantity < 0) + STOCK_IN restock rows, both linking back via returnId /
+//    returnOfBillId. Every canonical revenue/profit/quantity surface
+//    (isRevenueSale consumers) becomes return-aware automatically, because a
+//    negative SELL row IS a sale row that says what it means.
+//  - Good stock (quantity) and damaged stock never mix: good-condition
+//    returns re-enter `quantity`; damaged/defective returns land in the
+//    tracked damaged state (damagedQty + a `return_damaged` ledger row).
+//  - R8: returns are only allowed against CONFIRMED bills that carry the
+//    v2.61 billStatus stamp (legacy/draft/cancelled bills are refused).
+//  - R6 scan chain: serialItems identities are resolved BEFORE product codes.
+
+// ---- in-transaction registry helpers (hoisted function declarations) ----
+
+type SerialItemsTxStore = import('idb').IDBPObjectStore<OfflineDBSchema, string[], 'serialItems', 'readwrite'>;
+
+/** Calendar-month warranty expiry from a start date (undefined months → undefined). */
+function warrantyUntilFrom(months: unknown, fromIso: string | undefined): string | undefined {
+  const m = Math.floor(Number(months) || 0);
+  const startMs = fromIso ? Date.parse(fromIso) : NaN;
+  if (m <= 0 || !Number.isFinite(startMs)) return undefined;
+  const d = new Date(startMs);
+  d.setMonth(d.getMonth() + m);
+  return d.toISOString();
+}
+
+const cleanPhase6Text = (v: unknown, max: number): string | undefined => {
+  const s = String(v ?? '').trim();
+  return s ? s.slice(0, max) : undefined;
+};
+
+/**
+ * Marks the given serials 'sold' inside the CALLER'S atomic transaction.
+ * Missing rows are skipped (a serial that never registered simply has no
+ * row — the sync service can backfill it as 'available', never as 'sold').
+ * A serial already marked sold for the SAME bill is idempotently re-put
+ * (single-sale flow marks sold twice: once txn-side without bill context,
+ * once bill-side with it).
+ */
+async function markSerialItemsSoldInTx(
+  siStore: SerialItemsTxStore,
+  userId: string,
+  serials: string[],
+  bill: { billId: string; billNumber: string } | null
+): Promise<void> {
+  const now = new Date().toISOString();
+  for (const raw of serials) {
+    const key = String(raw || '').trim().toLowerCase();
+    if (!key) continue;
+    const rows = await siStore.index('by-imei1').getAll(String(raw).trim());
+    const row = rows.find((r) => r.userId === userId);
+    if (!row || row.status === 'sold') {
+      // already sold: refresh the bill context only when it's missing
+      if (row && row.status === 'sold' && bill && !row.billId) {
+        await siStore.put({
+          ...row,
+          billId: bill.billId,
+          billNumber: bill.billNumber,
+          soldAt: row.soldAt || now,
+          warrantyUntil: warrantyUntilFrom(row.warrantyMonths, row.soldAt || now),
+          updatedAt: now,
+          _synced: Date.now(),
+          _dirty: Date.now(),
+        });
+      }
+      continue;
+    }
+    await siStore.put({
+      ...row,
+      status: 'sold' as const,
+      ...(bill ? { billId: bill.billId, billNumber: bill.billNumber } : {}),
+      soldAt: now,
+      warrantyUntil: warrantyUntilFrom(row.warrantyMonths, now),
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    });
+  }
+}
+
+/** Marks the given serials 'available' again (bill cancel restock). */
+async function markSerialItemsAvailableInTx(
+  siStore: SerialItemsTxStore,
+  userId: string,
+  serials: string[]
+): Promise<void> {
+  const now = new Date().toISOString();
+  for (const raw of serials) {
+    const key = String(raw || '').trim();
+    if (!key) continue;
+    const rows = await siStore.index('by-imei1').getAll(key);
+    const row = rows.find((r) => r.userId === userId);
+    if (!row || row.status === 'available') continue;
+    await siStore.put({
+      ...row,
+      status: 'available' as const,
+      billId: undefined,
+      billNumber: undefined,
+      soldAt: undefined,
+      returnId: undefined,
+      returnNumber: undefined,
+      returnedAt: undefined,
+      returnCondition: undefined,
+      warrantyUntil: warrantyUntilFrom(row.warrantyMonths, row.warrantyStart || row.purchasedAt),
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    });
+  }
+}
+
+/** Marks one registry unit 'returned' (customer return / exchange credit). */
+async function markSerialItemsReturnedInTx(
+  siStore: SerialItemsTxStore,
+  userId: string,
+  serial: string,
+  ret: { returnId: string; returnNumber: string; condition: ReturnCondition }
+): Promise<void> {
+  const now = new Date().toISOString();
+  const key = String(serial || '').trim();
+  if (!key) return;
+  const rows = await siStore.index('by-imei1').getAll(key);
+  const row = rows.find((r) => r.userId === userId);
+  if (!row) return;
+  await siStore.put({
+    ...row,
+    status: 'returned' as const,
+    returnId: ret.returnId,
+    returnNumber: ret.returnNumber,
+    returnedAt: now,
+    returnCondition: ret.condition,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  });
+}
+
+/**
+ * Registers serials as 'available' registry rows inside the CALLER'S tx.
+ * Duplicate identities (imei1, case-insensitive, same account) are skipped —
+ * the registry can never double-track one unit. Missing product context is
+ * tolerated (productName snapshot may be empty on exotic callers).
+ */
+async function registerSerialItemsInTx(
+  siStore: SerialItemsTxStore,
+  input: {
+    userId: string;
+    productId: string;
+    productName: string;
+    serials: string[];
+    source: NonNullable<SerialItem['source']>;
+    purchasePrice?: number;
+    sellingPrice?: number;
+    warrantyMonths?: number;
+  }
+): Promise<void> {
+  const now = new Date().toISOString();
+  for (const raw of input.serials) {
+    const imei = String(raw || '').trim();
+    if (!imei) continue;
+    const rows = await siStore.index('by-imei1').getAll(imei);
+    if (rows.some((r) => r.userId === input.userId)) continue; // duplicate — never re-register
+    const warrantyStart = now;
+    await siStore.put({
+      id: generateRecordId(),
+      userId: input.userId,
+      productId: input.productId,
+      productName: String(input.productName || '').slice(0, 200),
+      imei1: imei,
+      status: 'available' as const,
+      ...(Number.isFinite(input.purchasePrice) ? { purchasePrice: round2(Number(input.purchasePrice)) } : {}),
+      ...(Number.isFinite(input.sellingPrice) ? { sellingPrice: round2(Number(input.sellingPrice)) } : {}),
+      ...(input.warrantyMonths && Number(input.warrantyMonths) > 0
+        ? {
+            warrantyMonths: Math.floor(Number(input.warrantyMonths)),
+            warrantyStart,
+            warrantyUntil: warrantyUntilFrom(input.warrantyMonths, warrantyStart),
+          }
+        : {}),
+      purchasedAt: now,
+      source: input.source,
+      createdAt: now,
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    } as OfflineDBSchema['serialItems']['value']);
+  }
+}
+
+/** Post-commit, non-fatal registration (product form auto-registration). */
+async function registerSerialItemsSafe(
+  userId: string,
+  productId: string,
+  productName: string,
+  serials: string[],
+  source: NonNullable<SerialItem['source']>
+): Promise<void> {
+  try {
+    const db = await getOfflineDB();
+    const tx = db.transaction(['serialItems', 'products'], 'readwrite');
+    const product = await tx.objectStore('products').get(productId).catch(() => undefined);
+    await registerSerialItemsInTx(tx.objectStore('serialItems'), {
+      userId,
+      productId,
+      productName: productName || String(product?.name || ''),
+      serials,
+      source,
+      ...(product && product.userId === userId
+        ? { purchasePrice: Number(product.purchasePrice) || 0, sellingPrice: Number(product.sellingPrice) || 0 }
+        : {}),
+    });
+    await tx.done;
+    notifyLocalDataChanged(userId);
+  } catch {
+    // non-fatal — the registry sync service heals any miss
+  }
+}
+
+/** RET-<DDMMYY>-NNNN / EXC-<DDMMYY>-NNNN — collision-checked, in-tx. */
+function nextReturnNumberFromRows(rows: OfflineDBSchema['returnExchanges']['value'][], kind: ReturnExchangeKind): string {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yy = String(now.getFullYear()).slice(-2);
+  const prefix = `${kind === 'exchange' ? 'EXC' : 'RET'}-${dd}${mm}${yy}-`;
+  const taken = new Set<string>();
+  let maxSeq = 0;
+  for (const r of rows) {
+    const num = typeof r.number === 'string' ? r.number : '';
+    if (!num.startsWith(prefix)) continue;
+    taken.add(num);
+    const seq = parseInt(num.slice(prefix.length), 10);
+    if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+  }
+  let seq = maxSeq + 1;
+  let candidate = `${prefix}${String(seq).padStart(4, '0')}`;
+  while (taken.has(candidate)) {
+    seq += 1;
+    candidate = `${prefix}${String(seq).padStart(4, '0')}`;
+  }
+  return candidate;
+}
+
+// ---- serial/IMEI registry services ----
+
+export class SerialRegistryError extends Error {}
+
+/** Guards one identity value (required, sane length, no control chars). */
+function normalizeImeiValue(v: unknown, field: string, required: boolean): string | undefined {
+  const s = String(v ?? '').trim().replace(/[\u0000-\u001f]/g, '');
+  if (!s) {
+    if (required) throw new SerialRegistryError(`${field} is required`);
+    return undefined;
+  }
+  if (s.length > 40) throw new SerialRegistryError(`${field} is too long (max 40)`);
+  return s;
+}
+
+/**
+ * Register ONE individually-tracked unit (manual registration). The unit
+ * MUST physically be in the product's current serial list — the registry
+ * never invents stock. Duplicate identities (imei1/imei2/serial/itemBarcode,
+ * case-insensitive, same account) are refused INSIDE the write tx.
+ */
+export async function registerSerialItemOffline(input: {
+  userId: string;
+  productId: string;
+  imei1: string;
+  imei2?: string;
+  serial?: string;
+  itemBarcode?: string;
+  warrantyMonths?: number;
+  note?: string;
+}): Promise<{ item: SerialItem }> {
+  const imei1 = normalizeImeiValue(input.imei1, 'IMEI 1', true) as string;
+  const imei2 = normalizeImeiValue(input.imei2, 'IMEI 2', false);
+  const serial = normalizeImeiValue(input.serial, 'Serial', false);
+  const itemBarcode = normalizeImeiValue(input.itemBarcode, 'Item barcode', false);
+  const warrantyMonths = Math.max(0, Math.floor(Number(input.warrantyMonths) || 0));
+
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['serialItems', 'products'], 'readwrite');
+  const siStore = tx.objectStore('serialItems');
+  const product = await tx.objectStore('products').get(input.productId);
+  if (!product || product.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new SerialRegistryError('Product not found');
+  }
+  const inStock = normalizeSerialList(product.serialNumbers);
+  if (!inStock.some((s) => s.toLowerCase() === imei1.toLowerCase())) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new SerialRegistryError(`IMEI "${imei1}" is not in this product's current stock — stock it first (or use Sync Registry)`);
+  }
+
+  // Duplicate guard INSIDE the tx (race-proof): every identity must be free.
+  const identities: Array<[string, string]> = [['imei1', imei1]];
+  if (imei2) identities.push(['imei2', imei2]);
+  if (serial) identities.push(['serial', serial]);
+  if (itemBarcode) identities.push(['itemBarcode', itemBarcode]);
+  const all = await siStore.index('by-userId').getAll(input.userId);
+  for (const [field, value] of identities) {
+    const v = value.toLowerCase();
+    const dup = all.find((r) =>
+      String(r.imei1 || '').toLowerCase() === v ||
+      String(r.imei2 || '').toLowerCase() === v ||
+      String(r.serial || '').toLowerCase() === v ||
+      String(r.itemBarcode || '').toLowerCase() === v
+    );
+    if (dup) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new SerialRegistryError(`${field} "${value}" is already registered (${dup.status} · ${dup.productName || ''})`);
+    }
+  }
+
+  const warrantyStart = now;
+  const row = {
+    id: generateRecordId(),
+    userId: input.userId,
+    productId: product.id,
+    productName: String(product.name || '').slice(0, 200),
+    imei1,
+    ...(imei2 ? { imei2 } : {}),
+    ...(serial ? { serial } : {}),
+    ...(itemBarcode ? { itemBarcode } : {}),
+    status: 'available' as const,
+    purchasePrice: round2(Math.max(0, Number(product.purchasePrice) || 0)),
+    sellingPrice: round2(Math.max(0, Number(product.sellingPrice) || 0)),
+    ...(warrantyMonths > 0
+      ? { warrantyMonths, warrantyStart, warrantyUntil: warrantyUntilFrom(warrantyMonths, warrantyStart) }
+      : {}),
+    purchasedAt: now,
+    source: 'manual' as const,
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['serialItems']['value'];
+  await siStore.put(row);
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    action: 'serial.register',
+    entityType: 'serialItem',
+    entityId: row.id,
+    summary: `${product.name}: IMEI ${imei1} registered (available${warrantyMonths > 0 ? ` · warranty ${warrantyMonths}m` : ''})`,
+  });
+  return { item: stripSync<SerialItem>(row) };
+}
+
+/**
+ * BACKFILL — create 'available' registry rows for EVERY serial currently in
+ * the products' stock lists that has no row yet (idempotent; onboards legacy
+ * stock without touching a single existing row). Sold/returned rows are
+ * never re-created, so a serial whose row exists keeps its lifecycle.
+ */
+export async function syncSerialRegistryOffline(userId: string): Promise<{
+  created: number;
+  skipped: number;
+  products: number;
+}> {
+  const [products, existing] = await Promise.all([
+    offlineProducts.getAll(userId),
+    offlineSerialItems.getAll(userId),
+  ]);
+  const known = new Set<string>();
+  for (const r of existing) {
+    known.add(String(r.imei1 || '').toLowerCase());
+  }
+  const now = new Date().toISOString();
+  const newRows: OfflineDBSchema['serialItems']['value'][] = [];
+  let skipped = 0;
+  let touchedProducts = 0;
+  for (const p of products) {
+    const serials = normalizeSerialList(p.serialNumbers);
+    if (!serials.length) continue;
+    let touched = false;
+    for (const s of serials) {
+      if (known.has(s.toLowerCase())) { skipped += 1; continue; }
+      known.add(s.toLowerCase());
+      newRows.push({
+        id: generateRecordId(),
+        userId,
+        productId: p.id,
+        productName: String(p.name || '').slice(0, 200),
+        imei1: s,
+        status: 'available',
+        purchasePrice: round2(Math.max(0, Number(p.purchasePrice) || 0)),
+        sellingPrice: round2(Math.max(0, Number(p.sellingPrice) || 0)),
+        purchasedAt: now,
+        source: 'sync',
+        createdAt: now,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['serialItems']['value']);
+      touched = true;
+    }
+    if (touched) touchedProducts += 1;
+  }
+  if (newRows.length) {
+    await offlineSerialItems.putBulk(newRows);
+    notifyLocalDataChanged(userId);
+    void appendAuditLog({
+      userId,
+      action: 'serial.sync',
+      entityType: 'serialItems',
+      entityId: 'bulk',
+      summary: `Registry sync: ${newRows.length} unit(s) backfilled from ${touchedProducts} product(s)`,
+    });
+  }
+  return { created: newRows.length, skipped, products: touchedProducts };
+}
+
+export async function listSerialItemsOffline(
+  userId: string,
+  options?: { status?: SerialItemStatus | 'all'; productId?: string; q?: string; limit?: number }
+): Promise<(SerialItem & { inStock: boolean })[]> {
+  const [rows, products] = await Promise.all([
+    offlineSerialItems.getAll(userId),
+    offlineProducts.getAll(userId),
+  ]);
+  const serialSetByProduct = new Map<string, Set<string>>();
+  for (const p of products) {
+    serialSetByProduct.set(p.id, new Set(normalizeSerialList(p.serialNumbers).map((s) => s.toLowerCase())));
+  }
+  const q = String(options?.q ?? '').trim().toLowerCase();
+  let out = rows.map((r) => {
+    const item = stripSync<SerialItem>(r);
+    const inStock = item.status === 'available'
+      ? (serialSetByProduct.get(item.productId)?.has(item.imei1.toLowerCase()) ?? false)
+      : item.status === 'sold';
+    return { ...item, inStock };
+  });
+  if (options?.status && options.status !== 'all') out = out.filter((r) => r.status === options.status);
+  if (options?.productId) out = out.filter((r) => r.productId === options.productId);
+  if (q) {
+    out = out.filter((r) =>
+      String(r.imei1 || '').toLowerCase().includes(q) ||
+      String(r.imei2 || '').toLowerCase().includes(q) ||
+      String(r.serial || '').toLowerCase().includes(q) ||
+      String(r.itemBarcode || '').toLowerCase().includes(q) ||
+      String(r.productName || '').toLowerCase().includes(q) ||
+      String(r.billNumber || '').toLowerCase().includes(q) ||
+      String(r.returnNumber || '').toLowerCase().includes(q)
+    );
+  }
+  out.sort((a, b) =>
+    String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) ||
+    (a.id < b.id ? 1 : -1)
+  );
+  return options?.limit && options.limit > 0 ? out.slice(0, options.limit) : out;
+}
+
+/** Metadata-only edit (identities + warranty). Statuses never change here —
+ *  lifecycle transitions happen only through real movements (sale / return /
+ *  cancel-restock). Duplicate identities are refused in-tx. */
+export async function updateSerialItemOffline(
+  userId: string,
+  id: string,
+  patch: { imei1?: string; imei2?: string | null; serial?: string | null; itemBarcode?: string | null; warrantyMonths?: number | null }
+): Promise<{ item: SerialItem }> {
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const tx = db.transaction(['serialItems', 'products'], 'readwrite');
+  const siStore = tx.objectStore('serialItems');
+  const row = await siStore.get(id);
+  if (!row || row.userId !== userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new SerialRegistryError('Registry item not found');
+  }
+
+  const next = { ...row };
+  if (patch.imei1 !== undefined) {
+    const v = normalizeImeiValue(patch.imei1, 'IMEI 1', true) as string;
+    // when the unit is available, the new IMEI must exist in the product stock list
+    if (row.status === 'available') {
+      const product = await tx.objectStore('products').get(row.productId);
+      const inStock = product && product.userId === userId ? normalizeSerialList(product.serialNumbers) : [];
+      if (!inStock.some((s) => s.toLowerCase() === v.toLowerCase())) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new SerialRegistryError(`IMEI "${v}" is not in this product's current stock`);
+      }
+    }
+    next.imei1 = v;
+  }
+  if (patch.imei2 !== undefined) next.imei2 = patch.imei2 === null ? undefined : normalizeImeiValue(patch.imei2, 'IMEI 2', false);
+  if (patch.serial !== undefined) next.serial = patch.serial === null ? undefined : normalizeImeiValue(patch.serial, 'Serial', false);
+  if (patch.itemBarcode !== undefined) next.itemBarcode = patch.itemBarcode === null ? undefined : normalizeImeiValue(patch.itemBarcode, 'Item barcode', false);
+  if (patch.warrantyMonths !== undefined) {
+    const m = Math.max(0, Math.floor(Number(patch.warrantyMonths) || 0));
+    if (m > 0) {
+      next.warrantyMonths = m;
+      next.warrantyStart = next.warrantyStart || next.soldAt || next.purchasedAt || now;
+      next.warrantyUntil = warrantyUntilFrom(m, next.warrantyStart);
+    } else {
+      next.warrantyMonths = undefined;
+      next.warrantyStart = undefined;
+      next.warrantyUntil = undefined;
+    }
+  }
+
+  // duplicate guard over the FINAL identity set
+  const all = await siStore.index('by-userId').getAll(userId);
+  const values = [next.imei1, next.imei2, next.serial, next.itemBarcode]
+    .filter((v): v is string => typeof v === 'string' && v !== '')
+    .map((v) => v.toLowerCase());
+  const dup = all.find((r) => r.id !== id && (
+    values.includes(String(r.imei1 || '').toLowerCase()) ||
+    values.includes(String(r.imei2 || '').toLowerCase()) ||
+    values.includes(String(r.serial || '').toLowerCase()) ||
+    values.includes(String(r.itemBarcode || '').toLowerCase())
+  ));
+  if (dup) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new SerialRegistryError(`Identity already registered on another unit (${dup.status} · ${dup.productName || ''})`);
+  }
+
+  const saved = { ...next, updatedAt: now, _synced: Date.now(), _dirty: Date.now() } as OfflineDBSchema['serialItems']['value'];
+  await siStore.put(saved);
+  await tx.done;
+  notifyLocalDataChanged(userId);
+  void appendAuditLog({
+    userId,
+    action: 'serial.update',
+    entityType: 'serialItem',
+    entityId: id,
+    summary: `${row.productName}: IMEI ${saved.imei1} updated (${row.status})`,
+  });
+  return { item: stripSync<SerialItem>(saved) };
+}
+
+export async function getSerialRegistrySummaryOffline(userId: string): Promise<SerialRegistrySummary> {
+  const rows = await offlineSerialItems.getAll(userId);
+  const now = Date.now();
+  const in30 = now + 30 * 24 * 60 * 60 * 1000;
+  let available = 0, sold = 0, returned = 0, warrantyActive = 0, warrantyExpiring = 0, warrantyExpired = 0;
+  for (const r of rows) {
+    if (r.status === 'available') available += 1;
+    else if (r.status === 'sold') sold += 1;
+    else returned += 1;
+    const until = r.warrantyUntil ? Date.parse(r.warrantyUntil) : NaN;
+    if (Number.isFinite(until)) {
+      if (until > in30) warrantyActive += 1;
+      else if (until > now) warrantyExpiring += 1;
+      else warrantyExpired += 1;
+    }
+  }
+  return { total: rows.length, available, sold, returned, warrantyActive, warrantyExpiring, warrantyExpired };
+}
+
+/**
+ * The scan resolution chain (audit R6): serialItems identities FIRST
+ * (imei1 / imei2 / serial / itemBarcode — exact, case-insensitive), then the
+ * existing product chain (productCodes map → product barcode/sku/internal
+ * code). A registry hit returns BOTH the unit and its product so the caller
+ * can react per context (POS: jump-select the unit; stock-in: warn sold).
+ */
+export type ScanResolution =
+  | { type: 'serialItem'; item: SerialItem; product: Product }
+  | { type: 'product'; product: Product };
+
+export async function resolveScanOffline(userId: string, rawCode: string): Promise<ScanResolution | null> {
+  const code = normalizeCode(rawCode);
+  if (!code) return null;
+  const db = await getOfflineDB();
+  const q = code.toLowerCase();
+
+  // 1) registry identities first (R6)
+  const candidates = new Map<string, SerialItem>();
+  for (const row of await offlineSerialItems.getAll(userId)) {
+    const item = stripSync<SerialItem>(row);
+    candidates.set(item.id, item);
+  }
+  const hit = [...candidates.values()].find((it) =>
+    String(it.imei1 || '').toLowerCase() === q ||
+    String(it.imei2 || '').toLowerCase() === q ||
+    String(it.serial || '').toLowerCase() === q ||
+    String(it.itemBarcode || '').toLowerCase() === q
+  );
+  if (hit) {
+    const product = await db.get('products', hit.productId);
+    if (product && product.userId === userId) {
+      return { type: 'serialItem', item: hit, product: stripSync<Product>(product) };
+    }
+  }
+
+  // 2) the existing product chain (multi-code map, then product fields)
+  const product = await findProductByCodeOffline(userId, code);
+  if (product) return { type: 'product', product };
+  return null;
+}
+
+// ---- returns & exchange services ----
+
+export class ReturnError extends Error {}
+
+const RETURN_CONDITIONS: ReturnCondition[] = ['good', 'damaged', 'defective'];
+
+/** Refund methods allowed for a plain return. */
+const PLAIN_REFUND_METHODS: ReturnRefundMethod[] = ['cash', 'upi', 'card', 'due'];
+
+/**
+ * CREATE A RETURN or EXCHANGE (Master PRD Phase 6).
+ *
+ * ONE atomic transaction across bills + returnExchanges + transactions +
+ * products + serialItems + damagedMovements. Per line:
+ *  - a NEGATIVE SELL credit row reverses the returned units' revenue and
+ *    FIFO profit (every canonical surface becomes return-aware with zero
+ *    semantic edits — the row IS a sale row that says what it means);
+ *  - condition 'good'     → goods re-enter good stock via an immutable
+ *                           STOCK_IN row at the ORIGINAL FIFO cost (serials
+ *                           re-enter the stock list → re-sellable);
+ *  - condition 'damaged'  → the tracked damaged state (damagedQty++ and ONE
+ *                           `return_damaged` ledger row; NOT sellable);
+ *  - condition 'defective'→ same damaged state, condition recorded (the
+ *                           quarantine semantics — never auto-restored).
+ * Money:
+ *  - cash/upi/card → the credit is paid back now (cash book cashOut);
+ *  - 'due'         → the credit settles the bill's outstanding due first
+ *                    (paidAmount += credit via a nonCash ledger record —
+ *                    total = paid + due stays intact; the cash book skips
+ *                    nonCash records), leftover refunded in cash;
+ *  - 'exchange'    → the credit becomes the DISCOUNT on the replacement
+ *                    bill (customer pays the difference; a leftover credit
+ *                    is refunded in cash).
+ * R8: only confirmed v2.61+ bills (billStatus stamp present) can be returned
+ * against; draft/cancelled/legacy bills are refused.
+ */
+export async function createReturnOffline(input: {
+  userId: string;
+  kind: ReturnExchangeKind;
+  billId: string;
+  lines: Array<{
+    productId: string;
+    serialItemId?: string;
+    quantity: number;
+    condition: ReturnCondition;
+    reason?: string;
+  }>;
+  refundMethod: ReturnRefundMethod;
+  note?: string;
+  createdBy?: string;
+  /** kind='exchange' — replacement items (unitPrice defaults to sellingPrice). */
+  exchangeItems?: Array<{ productId: string; quantity: number; unitPrice?: number; serialItemId?: string }>;
+  /** kind='exchange' — how the customer settles the difference (cash/upi/card/due). */
+  exchangePaymentMethod?: PaymentMethod;
+}): Promise<{ record: ReturnExchange; newBill?: Bill }> {
+  if (!Array.isArray(input.lines) || input.lines.length === 0) throw new ReturnError('No return lines');
+  if (input.kind === 'exchange' && (!Array.isArray(input.exchangeItems) || input.exchangeItems.length === 0)) {
+    throw new ReturnError('Exchange needs replacement item(s)');
+  }
+  if (input.kind === 'return' && !PLAIN_REFUND_METHODS.includes(input.refundMethod)) {
+    throw new ReturnError('Choose a refund method (cash / upi / card / due)');
+  }
+  for (const l of input.lines) {
+    if (!RETURN_CONDITIONS.includes(l.condition)) throw new ReturnError('Return condition must be good / damaged / defective');
+  }
+
+  const settings = await getBillingSettingsOffline(input.userId);
+  const db = await getOfflineDB();
+  const now = new Date().toISOString();
+  const today = localDateStr();
+
+  // ---- ONE atomic tx over every store the return can touch ----
+  const tx = db.transaction(
+    ['bills', 'returnExchanges', 'transactions', 'products', 'serialItems', 'damagedMovements'],
+    'readwrite'
+  );
+  const billsOs = tx.objectStore('bills');
+  const reStore = tx.objectStore('returnExchanges');
+  const txnsOs = tx.objectStore('transactions');
+  const prodStore = tx.objectStore('products');
+  const siStore = tx.objectStore('serialItems');
+  const dmStore = tx.objectStore('damagedMovements');
+
+  const billRow = await billsOs.get(input.billId);
+  if (!billRow || billRow.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new ReturnError('Bill not found');
+  }
+  // R8 — active confirmed bills only.
+  if (!billRow.billStatus) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new ReturnError('Purano bill e return kora jay na (legacy invoice) — billStatus nai');
+  }
+  if (billRow.billStatus === 'draft') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new ReturnError('Draft bill e return kora jay na — age confirm korun');
+  }
+  if (billRow.billStatus === 'cancelled') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new ReturnError('Cancelled bill e return kora jay na');
+  }
+
+  // FIFO history (read inside the tx — the established pattern).
+  const fifoHistory = await txnsOs.index('by-userId').getAll(input.userId);
+  const billTxnIds = new Set<string>([
+    ...(typeof billRow.transactionId === 'string' && billRow.transactionId ? [billRow.transactionId] : []),
+    ...((Array.isArray(billRow.transactionIds) ? billRow.transactionIds : []) as string[]),
+  ]);
+  const saleRowsByProduct = new Map<string, OfflineDBSchema['transactions']['value']>();
+  for (const tid of billTxnIds) {
+    const t = await txnsOs.get(tid);
+    if (t && t.userId === input.userId && isSaleType(t.type) && !t.correction && !t.billCancelled && !t.billDeleted) {
+      if (!saleRowsByProduct.has(t.productId)) saleRowsByProduct.set(t.productId, t);
+    }
+  }
+
+  // Already-returned quantities per product (source of truth = the records).
+  const existingReturns = await reStore.index('by-billId').getAll(input.billId);
+  const alreadyReturned = new Map<string, number>();
+  for (const r of existingReturns) {
+    if (r.userId !== input.userId) continue;
+    for (const l of (Array.isArray(r.lines) ? r.lines : []) as ReturnLine[]) {
+      alreadyReturned.set(l.productId, (alreadyReturned.get(l.productId) || 0) + Math.max(0, Math.floor(Number(l.quantity) || 0)));
+    }
+  }
+
+  // ---- resolve + validate every return line ----
+  const billItems = Array.isArray(billRow.items) ? billRow.items : [];
+  const resolvedLines: ReturnLine[] = [];
+  const serialsToMarkReturned: Array<{ serial: string; condition: ReturnCondition; restock: boolean }> = [];
+  const productsTouched = new Map<string, OfflineDBSchema['products']['value']>();
+
+  for (const l of input.lines) {
+    const qty = Math.floor(Number(l.quantity));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new ReturnError('Return quantity must be a positive whole number');
+    }
+    const fresh = await prodStore.get(l.productId);
+    if (!fresh || fresh.userId !== input.userId) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new ReturnError('Product not found');
+    }
+    const billItem = billItems.find((it) => it.productId === l.productId);
+    if (!billItem) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new ReturnError(`${fresh.name} is not on this invoice`);
+    }
+    const soldQty = Math.max(0, Math.floor(Number(billItem.quantity) || 0));
+    const remaining = soldQty - (alreadyReturned.get(l.productId) || 0);
+    if (qty > remaining) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new ReturnError(`${fresh.name}: only ${remaining} of ${soldQty} left to return`);
+    }
+    const refundPerUnit = round2(Math.max(0, Number(billItem.unitPrice) || 0));
+
+    // Serialized units: one line per registry unit, the unit MUST be the one
+    // this invoice sold (registry row status 'sold' + matching billId).
+    const billLineSerials = normalizeSerialList(billItem.serialNumbers);
+    let serial: string | undefined;
+    if (l.serialItemId) {
+      const siRow = await siStore.get(l.serialItemId);
+      if (!siRow || siRow.userId !== input.userId || siRow.productId !== l.productId) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError('Registry unit not found for this product');
+      }
+      if (siRow.status !== 'sold') {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError(`IMEI ${siRow.imei1} is not marked sold (${siRow.status})`);
+      }
+      if (siRow.billId !== input.billId) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError(`IMEI ${siRow.imei1} was sold on a different invoice`);
+      }
+      if (qty !== 1) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError('A serialized unit returns one at a time');
+      }
+      serial = String(siRow.imei1 || '');
+    } else if (billLineSerials.length > 0) {
+      tx.abort();
+      try { await tx.done; } catch { /* aborted as intended */ }
+      throw new ReturnError(`${fresh.name} is IMEI-tracked — pick the exact unit(s) to return`);
+    }
+
+    resolvedLines.push({
+      productId: l.productId,
+      productName: String(fresh.name || ''),
+      ...(serial && l.serialItemId ? { serialItemId: l.serialItemId, serial } : {}),
+      quantity: qty,
+      condition: l.condition,
+      refundPerUnit,
+      refundTotal: round2(refundPerUnit * qty),
+      ...(cleanPhase6Text(l.reason, 200) ? { reason: cleanPhase6Text(l.reason, 200) } : {}),
+    });
+    if (serial && l.serialItemId) {
+      serialsToMarkReturned.push({ serial, condition: l.condition, restock: l.condition === 'good' });
+    }
+    productsTouched.set(l.productId, fresh);
+  }
+
+  const refundTotal = round2(resolvedLines.reduce((s, l) => s + l.refundTotal, 0));
+
+  // ---- resolve exchange replacement items (kind='exchange') ----
+  const gstEnabled = !!settings.gstEnabled && !!settings.gstNumber.trim() && settings.gstRate > 0;
+  const gstMode = normalizeGstMode(settings.gstMode);
+  let newItems: ExchangeNewItem[] = [];
+  let exchangeBill: OfflineDBSchema['bills']['value'] | null = null;
+  let creditApplied = 0;
+  let leftover = 0;
+  let customerPays = 0;
+  let exchangeSerialsToSell: string[] = [];
+  const exchangeFifoHistory = fifoHistory;
+
+  if (input.kind === 'exchange') {
+    const seenExchangeSerial = new Set<string>();
+    for (const it of input.exchangeItems || []) {
+      const qty = Math.floor(Number(it.quantity));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError('Replacement quantity must be a positive whole number');
+      }
+      const fresh = await prodStore.get(it.productId);
+      if (!fresh || fresh.userId !== input.userId) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError('Replacement product not found');
+      }
+      if ((Number(fresh.quantity) || 0) < qty) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError(`Insufficient stock — ${fresh.name}: only ${fresh.quantity} left`);
+      }
+      const unitPrice = it.unitPrice === undefined
+        ? Math.max(0, Number(fresh.sellingPrice) || 0)
+        : Math.max(0, Number(it.unitPrice) || 0);
+      // serialized replacements: pick the exact registry units (oldest first)
+      let lineSerials: string[] = [];
+      const inStockSerials = normalizeSerialList(fresh.serialNumbers);
+      if (it.serialItemId) {
+        const siRow = await siStore.get(it.serialItemId);
+        if (!siRow || siRow.userId !== input.userId || siRow.productId !== it.productId || siRow.status !== 'available') {
+          tx.abort();
+          try { await tx.done; } catch { /* aborted as intended */ }
+          throw new ReturnError('Replacement registry unit not available');
+        }
+        lineSerials = [String(siRow.imei1 || '')];
+      } else if (inStockSerials.length > 0) {
+        lineSerials = inStockSerials.slice(0, Math.min(qty, inStockSerials.length));
+      }
+      for (const s of lineSerials) {
+        const k = s.toLowerCase();
+        if (seenExchangeSerial.has(k)) {
+          tx.abort();
+          try { await tx.done; } catch { /* aborted as intended */ }
+          throw new ReturnError(`Serial "${s}" selected more than once`);
+        }
+        seenExchangeSerial.add(k);
+      }
+      exchangeSerialsToSell = exchangeSerialsToSell.concat(lineSerials);
+      newItems.push({
+        productId: it.productId,
+        productName: String(fresh.name || ''),
+        quantity: qty,
+        unitPrice: round2(unitPrice),
+        total: round2(qty * unitPrice),
+        ...(lineSerials.length ? { serial: lineSerials[0] } : {}),
+      });
+      productsTouched.set(it.productId, fresh);
+    }
+
+    const newSubtotal = round2(newItems.reduce((s, it) => s + it.total, 0));
+    creditApplied = round2(Math.min(refundTotal, newSubtotal));
+    leftover = round2(refundTotal - creditApplied);
+    const afterDiscount = round2(newSubtotal - creditApplied);
+    const breakup = gstEnabled
+      ? computeGst(afterDiscount, settings.gstRate, gstMode)
+      : { taxable: afterDiscount, gstAmount: 0, cgst: 0, sgst: 0, total: afterDiscount };
+    const newTotal = breakup.total;
+    const payMethod: PaymentMethod = input.exchangePaymentMethod ?? 'cash';
+
+    // ---- mint the replacement bill (mirrors the cart bill shape) ----
+    const existingBills = await billsOs.index('by-userId').getAll(input.userId);
+    const billPrefix = String(settings.billPrefix || 'PS').trim() || 'PS';
+    const newBillNumber = nextBillNumberFromRows(existingBills, billPrefix);
+    const invoiceNumber = nextInvoiceNumberFromRows(existingBills, billPrefix, today);
+    const orderId = nextOrderIdFromRows(existingBills);
+    const createdTxnIds: string[] = [];
+
+    const items: BillItem[] = newItems.map((it) => ({
+      productId: it.productId,
+      name: it.productName,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+      total: it.total,
+      ...(it.serial ? { serialNumbers: [it.serial] } : {}),
+    }));
+
+    // SELL rows for the replacement items (FIFO with consumption replay).
+    const perProductLines = new Map<string, ExchangeNewItem[]>();
+    for (const it of newItems) {
+      const list = perProductLines.get(it.productId) || [];
+      list.push(it);
+      perProductLines.set(it.productId, list);
+    }
+    const productUpdates = new Map<string, OfflineDBSchema['products']['value']>();
+    for (const [productId, lines] of perProductLines) {
+      const fresh = productsTouched.get(productId) as OfflineDBSchema['products']['value'];
+      let remainingSerials = normalizeSerialList(fresh.serialNumbers);
+      for (const l of lines) {
+        const fifoUnitCost = computeFifoUnitCost(fresh, exchangeFifoHistory, l.quantity);
+        const txnRow: OfflineDBSchema['transactions']['value'] = {
+          id: generateRecordId(),
+          productId,
+          type: 'SELL',
+          quantity: l.quantity,
+          unitPrice: l.unitPrice,
+          totalAmount: l.total,
+          date: today,
+          userId: input.userId,
+          createdAt: now,
+          product: {
+            id: fresh.id,
+            name: String(fresh.name || ''),
+            purchasePrice: fifoUnitCost,
+            sellingPrice: Number(fresh.sellingPrice) || 0,
+          },
+          ...(l.serial ? { note: `S/N: ${l.serial} · exchange ${''}` } : {}),
+          _synced: Date.now(),
+          _dirty: Date.now(),
+        };
+        void txnsOs.put(txnRow);
+        createdTxnIds.push(txnRow.id);
+        exchangeFifoHistory.push(txnRow);
+      }
+      const totalQty = lines.reduce((s, l) => s + l.quantity, 0);
+      if (lines.some((l) => l.serial)) {
+        remainingSerials = remainingSerials.filter((s) => !lines.some((l) => l.serial?.toLowerCase() === s.toLowerCase()));
+      }
+      productUpdates.set(productId, {
+        ...fresh,
+        quantity: (Number(fresh.quantity) || 0) - totalQty,
+        ...(remainingSerials.length ? { serialNumbers: remainingSerials, serialNumber: remainingSerials[0] ?? '' } : {}),
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['products']['value']);
+    }
+
+    const paidAmount = payMethod === 'due' ? 0 : newTotal;
+    exchangeBill = {
+      id: generateRecordId(),
+      userId: input.userId,
+      billNumber: newBillNumber,
+      invoiceNumber,
+      orderId,
+      customerName: String(billRow.customerName || 'Walk-in Customer'),
+      customerMobile: String(billRow.customerMobile || ''),
+      items,
+      subtotal: newSubtotal,
+      discountValue: creditApplied,
+      discountType: 'amount',
+      discountAmount: creditApplied,
+      gstEnabled,
+      gstRate: gstEnabled ? settings.gstRate : 0,
+      gstAmount: breakup.gstAmount,
+      ...(gstEnabled
+        ? { gstMode, taxableValue: breakup.taxable, cgstAmount: breakup.cgst, sgstAmount: breakup.sgst }
+        : {}),
+      total: newTotal,
+      paymentMethod: payMethod,
+      paidAmount: round2(paidAmount),
+      dueAmount: round2(newTotal - paidAmount),
+      note: `Exchange — credit ${refundTotal} applied${input.note ? ` · ${input.note}` : ''}`.slice(0, 500),
+      transactionId: createdTxnIds[0] || '',
+      transactionIds: [...createdTxnIds],
+      billStatus: 'confirmed' as const,
+      shopSnapshot: billRow.shopSnapshot,
+      date: today,
+      createdAt: now,
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    } as OfflineDBSchema['bills']['value'];
+    // What the customer hands over NOW: the bill total already nets the
+    // credit out (discount), so non-due settlement = the whole newTotal.
+    customerPays = payMethod === 'due' ? 0 : round2(newTotal);
+
+    // registry + product writes for the replacement sale
+    for (const p of productUpdates.values()) void prodStore.put(p);
+    if (exchangeSerialsToSell.length) {
+      await markSerialItemsSoldInTx(siStore, input.userId, exchangeSerialsToSell, {
+        billId: exchangeBill.id,
+        billNumber: newBillNumber,
+      });
+    }
+  }
+
+  // ---- allocate the return number + persist the record ----
+  const allReturns = await reStore.index('by-userId').getAll(input.userId);
+  const returnNumber = nextReturnNumberFromRows(allReturns, input.kind);
+  const dueCreditPlan = input.kind === 'return' && input.refundMethod === 'due'
+    ? round2(Math.min(refundTotal, Math.max(0, Number(billRow.dueAmount) || 0)))
+    : 0;
+  const refundCash = input.kind === 'exchange'
+    ? leftover
+    : input.refundMethod === 'due'
+      ? round2(refundTotal - dueCreditPlan)
+      : refundTotal;
+
+  const recordId = generateRecordId();
+  const record = {
+    id: recordId,
+    userId: input.userId,
+    number: returnNumber,
+    kind: input.kind,
+    billId: input.billId,
+    billNumber: String(billRow.billNumber || ''),
+    customerName: String(billRow.customerName || 'Walk-in Customer'),
+    customerMobile: String(billRow.customerMobile || ''),
+    lines: resolvedLines,
+    refundMethod: input.refundMethod,
+    refundTotal,
+    refundCash,
+    dueCredit: dueCreditPlan,
+    ...(input.kind === 'exchange' && exchangeBill
+      ? {
+          exchangeCredit: creditApplied,
+          exchange: {
+            newItems,
+            newBillId: exchangeBill.id,
+            newBillNumber: exchangeBill.billNumber,
+            newTotal: round2(Number(exchangeBill.total) || 0),
+            creditApplied,
+            customerPays,
+            refunded: leftover,
+          },
+        }
+      : {}),
+    ...(cleanPhase6Text(input.note, 300) ? { note: cleanPhase6Text(input.note, 300) } : {}),
+    ...(cleanPhase6Text(input.createdBy, 100) ? { createdBy: cleanPhase6Text(input.createdBy, 100) } : {}),
+    createdAt: now,
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['returnExchanges']['value'];
+  void reStore.put(record);
+
+  // ---- ledger rows: per-line credit + restock ----
+  const lineCount = resolvedLines.length;
+  for (let idx = 0; idx < resolvedLines.length; idx++) {
+    const l = resolvedLines[idx];
+    const saleRow = saleRowsByProduct.get(l.productId);
+    const fifoCost = saleRow && Number.isFinite(Number(saleRow.product?.purchasePrice))
+      ? Number(saleRow.product?.purchasePrice)
+      : Math.max(0, Number(productsTouched.get(l.productId)?.purchasePrice) || 0);
+    const isLast = idx === lineCount - 1;
+    // cash actually out for THIS line: cash/upi/card refunds pay every line;
+    // due/exchange leftovers ride on the LAST line (one payout event).
+    let lineCashOut = 0;
+    if (input.kind === 'return' && (input.refundMethod === 'cash' || input.refundMethod === 'upi' || input.refundMethod === 'card')) {
+      lineCashOut = l.refundTotal;
+    } else if ((input.kind === 'return' && input.refundMethod === 'due' && refundCash > 0) || (input.kind === 'exchange' && leftover > 0)) {
+      lineCashOut = isLast ? refundCash : 0;
+    }
+
+    const creditRow: OfflineDBSchema['transactions']['value'] = {
+      id: generateRecordId(),
+      productId: l.productId,
+      type: 'SELL',
+      quantity: -l.quantity,
+      unitPrice: l.refundPerUnit,
+      totalAmount: -l.refundTotal,
+      date: today,
+      userId: input.userId,
+      createdAt: now,
+      product: {
+        id: l.productId,
+        name: l.productName,
+        purchasePrice: round2(fifoCost),
+        sellingPrice: Number(productsTouched.get(l.productId)?.sellingPrice) || 0,
+      },
+      reason: 'customer-return',
+      referenceNo: returnNumber,
+      note: `Return credit ${returnNumber} · bill ${String(billRow.billNumber || '')}${l.serial ? ` · IMEI ${l.serial}` : ''} · ${l.condition}${l.reason ? ` · ${l.reason}` : ''}`.slice(0, 500),
+      returnId: recordId,
+      returnOfBillId: input.billId,
+      ...(lineCashOut > 0 ? { returnCashOut: lineCashOut } : {}),
+      ...(cleanPhase6Text(input.createdBy, 100) ? { createdBy: cleanPhase6Text(input.createdBy, 100) } : {}),
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    };
+    void txnsOs.put(creditRow);
+
+    if (l.condition === 'good') {
+      // re-read INSIDE the tx — the exchange branch above may already have
+      // moved this same product's stock (return-line product == replacement).
+      const fresh = (await prodStore.get(l.productId)) as OfflineDBSchema['products']['value'] | undefined;
+      const base = fresh && fresh.userId === input.userId ? fresh : (productsTouched.get(l.productId) as OfflineDBSchema['products']['value']);
+      const prevGood = Number(base.quantity) || 0;
+      const stockInRow: OfflineDBSchema['transactions']['value'] = {
+        id: generateRecordId(),
+        productId: l.productId,
+        type: 'STOCK_IN',
+        quantity: l.quantity,
+        unitPrice: round2(fifoCost),
+        totalAmount: round2(fifoCost * l.quantity),
+        date: today,
+        userId: input.userId,
+        createdAt: now,
+        product: {
+          id: l.productId,
+          name: l.productName,
+          purchasePrice: round2(fifoCost),
+          sellingPrice: Number(base.sellingPrice) || 0,
+        },
+        reason: 'customer-return',
+        referenceNo: returnNumber,
+        note: `Return restock ${returnNumber}${l.serial ? ` · IMEI ${l.serial}` : ''}`.slice(0, 500),
+        previousStock: prevGood,
+        newStock: prevGood + l.quantity,
+        returnId: recordId,
+        returnOfBillId: input.billId,
+        ...(cleanPhase6Text(input.createdBy, 100) ? { createdBy: cleanPhase6Text(input.createdBy, 100) } : {}),
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      };
+      void txnsOs.put(stockInRow);
+      // only THIS line's serial re-enters the stock list (per-line restock)
+      const nextGood = prevGood + l.quantity;
+      const lineRestockSerials = l.serial ? [l.serial] : [];
+      const currentSerials = normalizeSerialList(base.serialNumbers);
+      const mergedSerials = [...currentSerials];
+      for (const s of lineRestockSerials) {
+        if (!mergedSerials.some((x) => x.toLowerCase() === s.toLowerCase())) mergedSerials.push(s);
+      }
+      void prodStore.put({
+        ...base,
+        quantity: nextGood,
+        ...(lineRestockSerials.length ? { serialNumbers: mergedSerials, serialNumber: mergedSerials[0] ?? '' } : {}),
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['products']['value']);
+      productsTouched.set(l.productId, {
+        ...base,
+        quantity: nextGood,
+        ...(lineRestockSerials.length ? { serialNumbers: mergedSerials, serialNumber: mergedSerials[0] ?? '' } : {}),
+      } as OfflineDBSchema['products']['value']);
+    } else {
+      // damaged / defective → the tracked damaged state (never sellable).
+      // re-read INSIDE the tx (same stale-overwrite guard as the good branch).
+      const freshD = (await prodStore.get(l.productId)) as OfflineDBSchema['products']['value'] | undefined;
+      const base = freshD && freshD.userId === input.userId ? freshD : (productsTouched.get(l.productId) as OfflineDBSchema['products']['value']);
+      const prevDamaged = Math.max(0, Math.floor(Number(base.damagedQty) || 0));
+      const newDamaged = prevDamaged + l.quantity;
+      const movementRow = {
+        id: generateRecordId(),
+        userId: input.userId,
+        productId: l.productId,
+        productName: l.productName,
+        kind: 'return_damaged' as const,
+        quantity: l.quantity,
+        previousDamaged: prevDamaged,
+        newDamaged,
+        ...(l.serial ? { serials: [l.serial] } : {}),
+        reason: l.condition,
+        note: `${returnNumber} · bill ${String(billRow.billNumber || '')}${l.reason ? ` · ${l.reason}` : ''}`.slice(0, 500),
+        ...(cleanPhase6Text(input.createdBy, 100) ? { createdBy: cleanPhase6Text(input.createdBy, 100) } : {}),
+        createdAt: now,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['damagedMovements']['value'];
+      void dmStore.put(movementRow);
+      void prodStore.put({
+        ...base,
+        damagedQty: newDamaged,
+        updatedAt: now,
+        _synced: Date.now(),
+        _dirty: Date.now(),
+      } as OfflineDBSchema['products']['value']);
+      productsTouched.set(l.productId, {
+        ...base,
+        damagedQty: newDamaged,
+      } as OfflineDBSchema['products']['value']);
+    }
+  }
+
+  // registry lifecycle: returned units flip to 'returned' (good-condition
+  // units ALSO re-entered the stock list above — re-sellable, and a later
+  // re-sale flips the row back to 'sold' through the normal sell hooks).
+  for (const s of serialsToMarkReturned) {
+    await markSerialItemsReturnedInTx(siStore, input.userId, s.serial, {
+      returnId: recordId,
+      returnNumber,
+      condition: s.condition,
+    });
+  }
+
+  // ---- money settlement on the ORIGINAL bill ----
+  let updatedBill: OfflineDBSchema['bills']['value'] = billRow;
+  if (input.kind === 'return' && input.refundMethod === 'due' && dueCreditPlan > 0) {
+    // The credit settles the outstanding due. paidAmount carries it so the
+    // bill invariant (total = paid + due) stays intact for every future
+    // markBillPaidOffline recompute; the record is stamped nonCash so the
+    // cash book never counts credit as collected money.
+    const prevPaid = round2(Math.max(0, Number(billRow.paidAmount) || 0));
+    const newPaid = round2(Math.min(Number(billRow.total) || 0, prevPaid + dueCreditPlan));
+    const paymentRecord: DuePaymentRecord = {
+      id: generateRecordId(),
+      amount: dueCreditPlan,
+      at: now,
+      method: 'cash',
+      note: `Return credit ${returnNumber}`,
+      nonCash: true,
+    };
+    updatedBill = {
+      ...billRow,
+      paidAmount: newPaid,
+      dueAmount: round2((Number(billRow.total) || 0) - newPaid),
+      duePayments: [...(Array.isArray(billRow.duePayments) ? billRow.duePayments : []), paymentRecord],
+      updatedAt: now,
+      _synced: Date.now(),
+      _dirty: Date.now(),
+    } as OfflineDBSchema['bills']['value'];
+  }
+  updatedBill = {
+    ...updatedBill,
+    returns: [...(Array.isArray(updatedBill.returns) ? updatedBill.returns : []), recordId],
+    updatedAt: now,
+    _synced: Date.now(),
+    _dirty: Date.now(),
+  } as OfflineDBSchema['bills']['value'];
+  void billsOs.put(updatedBill);
+
+  // the exchange bill (minted above, after the number allocation) persists here
+  if (exchangeBill) void billsOs.put(exchangeBill);
+
+  await tx.done;
+
+  notifyLocalDataChanged(input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    ...(cleanPhase6Text(input.createdBy, 100) ? { actor: cleanPhase6Text(input.createdBy, 100) } : {}),
+    action: input.kind === 'exchange' ? 'return.exchange' : 'return.create',
+    entityType: 'returnExchange',
+    entityId: recordId,
+    summary: input.kind === 'exchange'
+      ? `${returnNumber}: bill ${String(billRow.billNumber || '')} → exchange ${String(exchangeBill?.billNumber || '')} · credit ₹${refundTotal} · diff ₹${customerPays}${leftover > 0 ? ` · refund ₹${leftover}` : ''}`
+      : `${returnNumber}: bill ${String(billRow.billNumber || '')} · ₹${refundTotal} ${input.refundMethod}${dueCreditPlan > 0 ? ` (due credit ₹${dueCreditPlan})` : ''}`,
+  });
+
+  return {
+    record: stripSync<ReturnExchange>(record),
+    ...(exchangeBill ? { newBill: exchangeBill as unknown as Bill } : {}),
+  };
+}
+
+export async function listReturnExchangesOffline(
+  userId: string,
+  options?: { kind?: ReturnExchangeKind | 'all'; billId?: string; from?: string; to?: string; limit?: number }
+): Promise<ReturnExchange[]> {
+  const rows = options?.billId
+    ? await offlineReturnExchanges.getByBill(userId, options.billId)
+    : await offlineReturnExchanges.getAll(userId);
+  let out = rows.map((r) => stripSync<ReturnExchange>(r));
+  if (options?.kind && options.kind !== 'all') out = out.filter((r) => r.kind === options.kind);
+  if (options?.from) out = out.filter((r) => String(r.createdAt || '').slice(0, 10) >= options.from!);
+  if (options?.to) out = out.filter((r) => String(r.createdAt || '').slice(0, 10) <= options.to!);
+  out.sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
+    (a.id < b.id ? 1 : -1)
+  );
+  return options?.limit && options.limit > 0 ? out.slice(0, options.limit) : out;
+}
+
+export async function getReturnsSummaryOffline(userId: string): Promise<ReturnsSummaryData> {
+  const [rows, today] = await Promise.all([
+    offlineReturnExchanges.getAll(userId),
+    Promise.resolve(localDateStr()),
+  ]);
+  const conditionCounts = { good: 0, damaged: 0, defective: 0 };
+  let refundTotal = 0, refundCashTotal = 0, todayCount = 0, todayRefund = 0;
+  let returnCount = 0, exchangeCount = 0;
+  for (const r of rows) {
+    if (r.kind === 'exchange') exchangeCount += 1;
+    else returnCount += 1;
+    refundTotal = round2(refundTotal + (Number(r.refundTotal) || 0));
+    refundCashTotal = round2(refundCashTotal + (Number(r.refundCash) || 0));
+    for (const l of (Array.isArray(r.lines) ? r.lines : []) as ReturnLine[]) {
+      if (l.condition && l.condition in conditionCounts) conditionCounts[l.condition] += 1;
+    }
+    if (String(r.createdAt || '').slice(0, 10) === today) {
+      todayCount += 1;
+      todayRefund = round2(todayRefund + (Number(r.refundTotal) || 0));
+    }
+  }
+  const recent = rows
+    .map((r) => stripSync<ReturnExchange>(r))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, 10);
+  return { returnCount, exchangeCount, refundTotal, refundCashTotal, todayCount, todayRefund, conditionCounts, recent };
 }

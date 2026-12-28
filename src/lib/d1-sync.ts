@@ -124,6 +124,8 @@ const SYNCED_STORES = [
   'goodsReceiptItems',  // GRN lines (received/damaged/actual cost)
   'labelJobs',          // v2.65.0 — Master PRD Phase 3: label print-job queue
   'damagedMovements',   // v2.66.0 — Master PRD Phase 4 (R4): damaged-state ledger
+  'serialItems',        // v2.68.0 — Master PRD Phase 6: per-unit serial/IMEI registry
+  'returnExchanges',    // v2.68.0 — Master PRD Phase 6: append-only return/exchange credit notes
   'billingSettings',
 ] as const;
 type SyncStore = (typeof SYNCED_STORES)[number];

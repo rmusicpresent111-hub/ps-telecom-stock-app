@@ -11,6 +11,7 @@ import type { AuditLog, ProductCode, StaffUser, StockAdjustment } from './types'
 import type { GoodsReceipt, GoodsReceiptItem, PurchaseItem, PurchaseOrder } from './types';
 import type { LabelJob } from './types';
 import type { DamagedMovement } from './types';
+import type { ReturnExchange, SerialItem } from './types';
 
 const DB_NAME = 'ps-telecom-offline';
 // v10 (v2.23.0): + 'dueEntries' — custom due ledger (customer/product photos,
@@ -34,7 +35,13 @@ const DB_NAME = 'ps-telecom-offline';
 // products gains the additive optional mirror `damagedQty` — legacy rows
 // decode untouched (absent = 0 damaged). ADDITIVE ONLY: existing stores,
 // rows and indexes are untouched.
-const DB_VERSION = 16;
+// v17 (v2.68.0): + 'serialItems' | 'returnExchanges' — Master PRD v2.0
+// Phase 6 (Serial/IMEI Tracking, Returns & Exchange). serialItems = the
+// per-unit registry (IMEI1/IMEI2/serial/item barcode + warranty + lifecycle
+// available→sold→returned); returnExchanges = append-only credit notes
+// (per-item returns vs the original invoice + exchange records).
+// ADDITIVE ONLY: existing stores, rows and indexes are untouched.
+const DB_VERSION = 17;
 
 // ============ LOCAL USERS (authentication) ============
 
@@ -137,6 +144,12 @@ export interface OfflineDBSchema {
       previousStock?: number;
       newStock?: number;
       reversedTxId?: string;
+      /** v2.68.0 Phase 6 — return/exchange credit + restock rows: links and
+       *  the cash actually paid back. Additive optional — legacy rows decode
+       *  untouched. */
+      returnId?: string;
+      returnOfBillId?: string;
+      returnCashOut?: number;
       createdBy?: string;
       _synced: number;
       _dirty: number;
@@ -412,6 +425,28 @@ export interface OfflineDBSchema {
     };
     indexes: { 'by-userId': string; 'by-productId': string; 'by-kind': string; 'by-dirty': number };
   };
+  serialItems: {
+    key: string;
+    value: SerialItem & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: {
+      'by-userId': string;
+      'by-productId': string;
+      'by-status': string;
+      'by-imei1': string;
+      'by-dirty': number;
+    };
+  };
+  returnExchanges: {
+    key: string;
+    value: ReturnExchange & {
+      _synced: number;
+      _dirty: number;
+    };
+    indexes: { 'by-userId': string; 'by-billId': string; 'by-kind': string; 'by-dirty': number };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<OfflineDBSchema>> | null = null;
@@ -584,6 +619,24 @@ function getDB(): Promise<IDBPDatabase<OfflineDBSchema>> {
           dmStore.createIndex('by-productId', 'productId');
           dmStore.createIndex('by-kind', 'kind');
           dmStore.createIndex('by-dirty', '_dirty');
+        }
+        // v17 (v2.68.0): Master PRD Phase 6 — per-unit serial/IMEI registry
+        // + append-only returns & exchange credit notes. Two additive
+        // stores; nothing existing is touched.
+        if (!db.objectStoreNames.contains('serialItems')) {
+          const siStore = db.createObjectStore('serialItems', { keyPath: 'id' });
+          siStore.createIndex('by-userId', 'userId');
+          siStore.createIndex('by-productId', 'productId');
+          siStore.createIndex('by-status', 'status');
+          siStore.createIndex('by-imei1', 'imei1');
+          siStore.createIndex('by-dirty', '_dirty');
+        }
+        if (!db.objectStoreNames.contains('returnExchanges')) {
+          const reStore = db.createObjectStore('returnExchanges', { keyPath: 'id' });
+          reStore.createIndex('by-userId', 'userId');
+          reStore.createIndex('by-billId', 'billId');
+          reStore.createIndex('by-kind', 'kind');
+          reStore.createIndex('by-dirty', '_dirty');
         }
       },
     }).catch((err) => {
@@ -955,6 +1008,63 @@ export const offlineDamagedMovements = {
   putBulk: (rows: OfflineDBSchema['damagedMovements']['value'][]) => putBulk('damagedMovements', rows),
 };
 
+// ============ SERIAL/IMEI REGISTRY (v2.68.0 — Master PRD Phase 6) ============
+
+/** Per-unit registry. NO delete API on purpose — the registry is inventory
+ *  history (identity edits go through the update service; rows are wiped
+ *  only by clearOfflineData / backup-restore). */
+export const offlineSerialItems = {
+  getAll: (userId: string) => getAllByUser('serialItems', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('serialItems', id);
+  },
+  /** All registry rows carrying this exact IMEI1 (any user) — O(1) index
+   *  read; the caller filters by userId (a shared device's other account may
+   *  track the same physical phone). Powers the duplicate guard. */
+  getAllByImei: async (imei1: string) => {
+    const db = await getDB();
+    return db.getAllFromIndex('serialItems', 'by-imei1', imei1);
+  },
+  getByProduct: async (userId: string, productId: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('serialItems', 'by-productId', productId);
+    return rows.filter((r) => r.userId === userId);
+  },
+  getByStatus: async (userId: string, status: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('serialItems', 'by-status', status);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['serialItems']['value']) => putItem('serialItems', row),
+  putBulk: (rows: OfflineDBSchema['serialItems']['value'][]) => putBulk('serialItems', rows),
+};
+
+// ============ RETURNS & EXCHANGES (v2.68.0 — Master PRD Phase 6) ============
+
+/** Append-only credit notes. NO delete / NO update-by-key API on purpose —
+ *  a return is financial history, never rewritten (only clearOfflineData /
+ *  backup-restore wipe it). */
+export const offlineReturnExchanges = {
+  getAll: (userId: string) => getAllByUser('returnExchanges', userId),
+  getById: async (id: string) => {
+    const db = await getDB();
+    return db.get('returnExchanges', id);
+  },
+  getByBill: async (userId: string, billId: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('returnExchanges', 'by-billId', billId);
+    return rows.filter((r) => r.userId === userId);
+  },
+  getByKind: async (userId: string, kind: string) => {
+    const db = await getDB();
+    const rows = await db.getAllFromIndex('returnExchanges', 'by-kind', kind);
+    return rows.filter((r) => r.userId === userId);
+  },
+  put: (row: OfflineDBSchema['returnExchanges']['value']) => putItem('returnExchanges', row),
+  putBulk: (rows: OfflineDBSchema['returnExchanges']['value'][]) => putBulk('returnExchanges', rows),
+};
+
 // ============ CLEAR ALL ============
 
 // NOTE: the legacy `syncMeta` / `pendingDeletes` object stores are kept in the
@@ -964,7 +1074,7 @@ export const offlineDamagedMovements = {
 export async function clearOfflineData(userId: string): Promise<void> {
   const db = await getDB();
   const userStores = (
-    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'syncMeta', 'pendingDeletes', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements'] as const
+    ['categories', 'products', 'transactions', 'expenses', 'cashEntries', 'syncMeta', 'pendingDeletes', 'serviceTransactions', 'bills', 'staffPayments', 'investments', 'dueEntries', 'extraIncome', 'duePlans', 'productCodes', 'adjustments', 'auditLogs', 'staffUsers', 'purchases', 'purchaseItems', 'goodsReceipts', 'goodsReceiptItems', 'labelJobs', 'damagedMovements', 'serialItems', 'returnExchanges'] as const
   ).filter(s => db.objectStoreNames.contains(s));
   const txStores: (keyof OfflineDBSchema)[] = [...userStores];
   if (db.objectStoreNames.contains('billingSettings')) txStores.push('billingSettings');

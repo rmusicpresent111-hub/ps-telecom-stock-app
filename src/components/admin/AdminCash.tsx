@@ -27,6 +27,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   ReceiptText,
+  Undo2,
   Info,
   LineChart as LineChartIcon,
 } from 'lucide-react';
@@ -59,6 +60,7 @@ const KIND: Record<CashLedgerEntry['kind'], KindTone> = {
   sale: { icon: ReceiptText, iconBg: 'var(--psa-soft-green)', labelKey: 'cash.sale' },
   invest: { icon: PiggyBank, iconBg: 'var(--psa-soft-orange)', labelKey: 'cash.invest' },
   expense: { icon: Coins, iconBg: 'var(--psa-soft-red)', labelKey: 'cash.expense' },
+  return: { icon: Undo2, iconBg: 'var(--psa-soft-amber)', labelKey: 'cash.return' },
 };
 
 type Period = '7' | '30' | 'all';

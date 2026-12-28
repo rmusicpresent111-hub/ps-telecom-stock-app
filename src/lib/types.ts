@@ -26,7 +26,8 @@ export type Screen =
   | 'scanner'
   | 'labels'
   | 'purchase'
-  | 'damaged';
+  | 'damaged'
+  | 'returns';
 
 /** Extra Income (v2.38.0) — one-off income entries (commission, scrap sale,
  *  old-device resale…) that are added DIRECTLY to the displayed profit. */
@@ -152,6 +153,18 @@ export interface Transaction {
    *  optional — legacy rows decode untouched. */
   purchaseId?: string;
   receiptId?: string;
+  /** Master PRD Phase 6 — this row belongs to a customer return / exchange:
+   *  returnId → ReturnExchange record, returnOfBillId → the original invoice.
+   *  A RETURN CREDIT row is a negative SELL row (quantity < 0, totalAmount
+   *  < 0) — it reverses the returned units' revenue/profit everywhere the
+   *  canonical revenue surfaces already look, without rewriting history.
+   *  Additive optional — legacy rows decode untouched. */
+  returnId?: string;
+  returnOfBillId?: string;
+  /** Cash actually paid back to the customer for THIS return-credit row
+   *  (cash/upi/card refunds and exchange leftovers). Absent / 0 = the credit
+   *  settled a due or was applied to an exchange bill — no cash moved. */
+  returnCashOut?: number;
   /** Display name of the acting user (staff RBAC, PRD §14). */
   createdBy?: string;
 }
@@ -286,6 +299,11 @@ export interface DuePaymentRecord {
   method: DuePaymentMethod;
   /** Optional one-line note (e.g. "2nd kisti", "by brother"). */
   note?: string;
+  /** v2.68.0 Phase 6 — TRUE when this record is NOT real money (a customer
+   *  return credited against the due). Cash-book surfaces must skip it; the
+   *  bill's paidAmount still carries it so total = paid + due stays intact.
+   *  Additive optional — legacy rows decode untouched. */
+  nonCash?: boolean;
 }
 
 /**
@@ -462,6 +480,11 @@ export interface Bill {
   cancelledAt?: string;
   /** Free-text reason recorded at cancel time (max 200 chars). */
   cancelReason?: string;
+  /** Master PRD Phase 6 — ids of the ReturnExchange records booked against
+   *  this invoice (per-item returns / exchanges). Append-only; the bill row
+   *  itself is never rewritten beyond this additive list. Optional additive
+   *  field — legacy bills decode untouched. */
+  returns?: string[];
   shopSnapshot: { name: string; address: string; phone: string; gstNumber: string; proprietorName?: string };
   date: string;            // YYYY-MM-DD (local)
   createdAt: string;
@@ -813,7 +836,7 @@ export type StockOutReason = 'sale' | 'damaged' | 'lost' | 'internal-use' | 'ret
  *  - receiving_damaged damaged units captured on a confirmed GRN — they never
  *                      entered good stock, they land straight in the damaged
  *                      state (Phase-2 deferred behaviour, resolved here). */
-export type DamagedMovementKind = 'to_damaged' | 'restore' | 'writeoff' | 'receiving_damaged';
+export type DamagedMovementKind = 'to_damaged' | 'restore' | 'writeoff' | 'receiving_damaged' | 'return_damaged';
 
 /** One immutable damaged-state ledger row (v2.66.0). Append-only — history is
  *  never rewritten or deleted. Serialized (mobile) units carry their IMEIs in
@@ -849,4 +872,172 @@ export type DamagedMovement = {
   createdBy?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+// ==================== MASTER PRD v2.0 — PHASE 6: SERIAL/IMEI TRACKING, RETURNS & EXCHANGE ====================
+
+/** Lifecycle of one individually-tracked unit (v2.68.0). available = in
+ *  stock & sellable; sold = left through an invoice (billId/soldAt set);
+ *  returned = came back via a customer return/exchange (returnId set) — a
+ *  good-condition return is re-sellable through the normal stock list, and
+ *  selling it again flips the row back to 'sold' (history stays in the
+ *  return records). */
+export type SerialItemStatus = 'available' | 'sold' | 'returned';
+
+/** One individually-tracked unit — the serialItems registry (v2.68.0, Master
+ *  PRD Phase 6). IMEI1 is the unique identity inside each account; IMEI2 /
+ *  serial / itemBarcode are optional additional identities (a dual-SIM phone
+ *  or a unit-level barcode), all resolvable through the scan chain (audit
+ *  R6). Warranty is optional per unit: months + computed until-date.
+ *  Metadata is editable; rows are NEVER deleted — the registry is inventory
+ *  history (only clearOfflineData / backup-restore wipe it). */
+export type SerialItem = {
+  id: string;
+  userId: string;
+  productId: string;
+  /** Display snapshot — the product may be renamed/deleted later. */
+  productName: string;
+  /** Unique per account (case-insensitive). */
+  imei1: string;
+  imei2?: string;
+  serial?: string;
+  /** Unique item barcode (R6 — scanned BEFORE product codes). */
+  itemBarcode?: string;
+  status: SerialItemStatus;
+  /** Cost/price snapshots at registration time. */
+  purchasePrice?: number;
+  sellingPrice?: number;
+  /** Optional warranty — months from purchase/sale; until = computed.
+   *  Starts at purchasedAt while available, moves to soldAt on sale. */
+  warrantyMonths?: number;
+  warrantyStart?: string;
+  warrantyUntil?: string;
+  purchasedAt: string;
+  /** Sale link (status = sold). */
+  billId?: string;
+  billNumber?: string;
+  soldAt?: string;
+  /** Return link (status = returned). */
+  returnId?: string;
+  returnNumber?: string;
+  returnedAt?: string;
+  returnCondition?: ReturnCondition;
+  source?: 'stock-in' | 'manual' | 'sync' | 'import';
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** Physical state of a returned unit (PRD Phase 6):
+ *  good → back to available (good) stock · damaged → the tracked damaged
+ *  state (not sellable) · defective → damaged state + defect recorded
+ *  (quarantine semantics — never auto-restored to sellable stock). */
+export type ReturnCondition = 'good' | 'damaged' | 'defective';
+
+export type ReturnExchangeKind = 'return' | 'exchange';
+
+/** How the refund credit is settled: cash/upi/card = money back now;
+ *  'due' = credited against the original bill's outstanding due; 'exchange'
+ *  = applied to the exchange bill (leftover refunded in cash). */
+export type ReturnRefundMethod = 'cash' | 'upi' | 'card' | 'due' | 'exchange';
+
+/** One returned line of a return/exchange record. */
+export type ReturnLine = {
+  productId: string;
+  productName: string;
+  /** Registry unit for serialized products (1 line per unit). */
+  serialItemId?: string;
+  serial?: string;
+  quantity: number;
+  condition: ReturnCondition;
+  /** Per-unit refund = the ORIGINAL invoice line's unit price (what the
+   *  customer actually paid, GST-inclusive where applicable). */
+  refundPerUnit: number;
+  refundTotal: number;
+  reason?: string;
+};
+
+/** Replacement item(s) of an exchange. */
+export type ExchangeNewItem = {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+  serialItemId?: string;
+  serial?: string;
+};
+
+/** One append-only return / exchange record (v2.68.0, Master PRD Phase 6).
+ *  Numbers: RET-<DDMMYY>-NNNN / EXC-<DDMMYY>-NNNN. The record IS the credit
+ *  note; the ledger carries the negative SELL credit rows + the STOCK_IN
+ *  restock rows that reference it by returnId. NEVER deleted or edited. */
+export type ReturnExchange = {
+  id: string;
+  userId: string;
+  number: string;
+  kind: ReturnExchangeKind;
+  billId: string;
+  /** Display snapshots — the bill may be edited/cancelled later. */
+  billNumber: string;
+  customerName: string;
+  customerMobile: string;
+  lines: ReturnLine[];
+  refundMethod: ReturnRefundMethod;
+  /** Σ line refundTotal (the full credit). */
+  refundTotal: number;
+  /** Part of the credit paid back in cash/upi/card NOW (also exchange
+   *  leftovers). The rest settled a due / was applied to the exchange bill. */
+  refundCash: number;
+  /** Part of the credit applied to the original bill's outstanding due. */
+  dueCredit: number;
+  /** Part of the credit applied as discount on the exchange bill. */
+  exchangeCredit?: number;
+  /** kind = 'exchange' only: the replacement sale. */
+  exchange?: {
+    newItems: ExchangeNewItem[];
+    newBillId?: string;
+    newBillNumber?: string;
+    /** Σ new items at their selling prices (GST handled on the new bill). */
+    newTotal: number;
+    /** credit applied as the bill's discount (≤ newTotal). */
+    creditApplied: number;
+    /** what the customer paid on top (newTotal − creditApplied). */
+    customerPays: number;
+    /** leftover credit refunded in cash (credit > newTotal). */
+    refunded: number;
+  };
+  note?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** Registry counters — powers the app badge, admin stat cards and dashboard
+ *  strips. Good-stock metrics are never mixed in. */
+export interface SerialRegistrySummary {
+  total: number;
+  available: number;
+  sold: number;
+  returned: number;
+  /** Units with a warrantyUntil date still in the future. */
+  warrantyActive: number;
+  /** Units whose warranty expired within the last 30 days (heads-up). */
+  warrantyExpiring: number;
+  warrantyExpired: number;
+}
+
+/** Returns & exchange summary — app badge + admin stat cards. */
+export interface ReturnsSummaryData {
+  returnCount: number;
+  exchangeCount: number;
+  /** Σ refundTotal across ALL records (credit issued). */
+  refundTotal: number;
+  /** Σ refundCash across ALL records (money actually paid back). */
+  refundCashTotal: number;
+  todayCount: number;
+  todayRefund: number;
+  /** Σ refundTotal of records against bills dated today? No — returns
+   *  themselves dated today; per-condition split for the admin cards. */
+  conditionCounts: { good: number; damaged: number; defective: number };
+  recent: ReturnExchange[];
 }

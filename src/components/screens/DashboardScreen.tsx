@@ -6,7 +6,7 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { getDashboard, listStockAdjustmentsOffline } from '@/lib/offline-service';
 import { DashboardStats, Category, Product } from '@/lib/types';
-import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags, ArrowDownToLine, ArrowUpFromLine, PackageX, TruckIcon } from 'lucide-react';
+import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags, ArrowDownToLine, ArrowUpFromLine, PackageX, TruckIcon, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
 
@@ -224,6 +224,8 @@ export default function DashboardScreen() {
   const [pendingAdjCount, setPendingAdjCount] = useState(0);
   // v2.66.0 Phase 4 (R4) — tracked damaged units (dashboard entry badge)
   const [damagedQtyTotal, setDamagedQtyTotal] = useState(0);
+  // v2.68.0 Phase 6 — returns badge (today's return/exchange count)
+  const [returnsToday, setReturnsToday] = useState(0);
 
   const fetchPendingAdj = useCallback(async () => {
     if (!user?.id) return;
@@ -264,6 +266,10 @@ export default function DashboardScreen() {
       setTodayProfit((data.todayProfit as number | undefined) ?? 0);
       // v2.66.0 Phase 4 — damaged-stock badge (additive dashboard field)
       setDamagedQtyTotal(Math.max(0, Number(data.damagedQtyTotal) || 0));
+      // v2.68.0 Phase 6 — returns badge (loaded additive, never blocks the dash)
+      void import('@/lib/offline-service').then((m) => m.getReturnsSummaryOffline(user?.id || ''))
+        .then((r) => setReturnsToday(Math.max(0, Number(r?.todayCount) || 0)))
+        .catch(() => undefined);
     } catch {
       if (!isBackground) toast.error(t('error', language));
     } finally {
@@ -600,6 +606,31 @@ export default function DashboardScreen() {
             {damagedQtyTotal > 0 && (
               <span className="text-[10px] px-2 py-1 rounded-full bg-red-500/20 border border-red-500/30 text-red-300 font-bold">
                 {damagedQtyTotal}
+              </span>
+            )}
+            <ChevronRight size={18} className="text-white/40" />
+          </div>
+        </button>
+
+        {/* v2.68.0 Master PRD Phase 6 — Returns & Exchange entry (badge = today's returns) */}
+        <button
+          onClick={() => navigateTo('returns')}
+          className="glass-card p-4 mb-4 w-full flex items-center justify-between hover:border-amber-500/40 transition-colors"
+          aria-label={t('retTitle', language)}
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-amber-500/15 flex items-center justify-center">
+              <Undo2 size={18} className="text-amber-400" />
+            </div>
+            <div className="text-left">
+              <p className="text-sm font-semibold text-white/90">{t('retTitle', language)}</p>
+              <p className="text-xs text-white/50">{t('retSub', language)}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {returnsToday > 0 && (
+              <span className="text-[10px] px-2 py-1 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-300 font-bold">
+                {returnsToday}
               </span>
             )}
             <ChevronRight size={18} className="text-white/40" />
