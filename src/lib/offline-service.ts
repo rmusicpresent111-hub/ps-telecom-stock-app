@@ -325,6 +325,40 @@ const DEFAULT_CATEGORY_SEED: { name: string; image: string }[] = [
 ];
 
 /**
+ * v2.73.0 — device-local "the starter seed already ran here" flag.
+ *
+ * OWNER BUG FIX ("menage category theke jekono category delete korle abar
+ * fire asche"): the interrupted-seed completion below could not tell a
+ * crashed seed apart from the owner deliberately deleting starter
+ * categories — every boot re-added every missing starter NAME, so a deleted
+ * category resurrected itself forever. The flag ends that: once this device
+ * has seeded once (or once it demonstrably holds categories), the seed never
+ * runs again here, and deleted categories stay deleted.
+ *
+ * localStorage (not IndexedDB): the flag is per-DEVICE UI bootstrap state —
+ * the same scope the seed itself has — and must survive clearOfflineData
+ * deliberately (resetDataOffline removes it again so a real "Reset All
+ * Data" re-seeds a fresh shop).
+ */
+const CAT_SEED_DONE_KEY = 'ps-cat-seed-done-v1';
+
+function catSeedFlagDone(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(CAT_SEED_DONE_KEY) === '1';
+  } catch {
+    return false; // private mode — behave exactly like before
+  }
+}
+
+function markCatSeedDone(): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(CAT_SEED_DONE_KEY, '1');
+  } catch {
+    /* private mode — seeding stays best-effort; nothing to mark */
+  }
+}
+
+/**
  * Creates the starter categories ONCE per device (no-op when the owner
  * already has any category — never overwrites their own setup).
  * v2.53.0 — a crash/quota error mid-seed used to leave k/20 categories
@@ -333,24 +367,31 @@ const DEFAULT_CATEGORY_SEED: { name: string; image: string }[] = [
  * partial seed → complete the missing ones. Any other name (cloud-synced
  * shop data or the owner's own category) keeps the strict skip — a device
  * joining a synced shop must never get starter pollution.
+ * v2.73.0 owner-bug retirement of the completion pass: "ALL seed names"
+ * is ALSO exactly what a device looks like after the owner deletes some
+ * starter categories — completing the "missing" names resurrected every
+ * deletion on every boot. Existing categories now ALWAYS mark the seed
+ * done (starter pollution risk is limited to a crash on a brand-new
+ * device, where the + Add Category button still adds anything manually);
+ * deleted categories can never resurrect again.
  */
 export async function seedDefaultCategoriesOffline(userId: string): Promise<void> {
   if (!userId) return;
+  if (catSeedFlagDone()) return; // v2.73.0 — this device already seeded once
   try {
     const existing = await offlineCategories.getAll(userId);
     if (existing.length === 0) {
       await putDefaultCategories(userId);
+      markCatSeedDone();
       return;
     }
-    // existing rows present — only complete OUR OWN interrupted seed
-    const seedNames = new Set(DEFAULT_CATEGORY_SEED.map((s) => s.name.toLowerCase()));
-    const allAreSeedRows = existing.every((c) => seedNames.has(String(c.name ?? '').trim().toLowerCase()));
-    if (!allAreSeedRows) return; // real shop data — never touch it
-    const have = new Set(existing.map((c) => String(c.name ?? '').trim().toLowerCase()));
-    const missing = DEFAULT_CATEGORY_SEED.filter((s) => !have.has(s.name.toLowerCase()));
-    for (const seed of missing) await putOneCategory(userId, seed, new Date().toISOString());
+    // existing rows present — the device has its own category set now
+    // (owner data, cloud-synced data, or an older seed). Never add
+    // anything, never revisit: deleted categories stay deleted.
+    markCatSeedDone();
   } catch {
     // Seeding is best-effort; the + Add Category button still works.
+    // Flag deliberately NOT set — a transient IndexedDB hiccup retries.
   }
 }
 
@@ -5720,6 +5761,9 @@ export async function importBackupOffline(userId: string, backupData: {
 
 export async function resetDataOffline(userId: string) {
   await clearOfflineData(userId);
+  // v2.73.0 — a deliberate full reset also un-arms the starter-category seed
+  // flag, so a genuinely fresh shop gets the 20 starters again on next boot.
+  try { localStorage.removeItem(CAT_SEED_DONE_KEY); } catch { /* private mode */ }
   notifyLocalDataChanged(userId);
   // Wipe the cloud mirror too — otherwise the cloud copy flows straight back
   // in on the next sync and "Reset All Data" looks broken (and wipes the

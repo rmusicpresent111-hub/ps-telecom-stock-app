@@ -96,6 +96,9 @@ const D: Record<string, Entry> = {
   'shell.adminName': { bn: 'অ্যাডমিন', en: 'Admin', hi: 'एडमिन' },
   'shell.owner': { bn: 'দোকানের মালিক', en: 'Shop owner', hi: 'दुकान का मालिक' },
   'shell.theme': { bn: 'থিম', en: 'Theme', hi: 'थीम' },
+  // v2.73.0 — header Quick speed-dial (owner order: header right side = ONE animated round "Quick" button)
+  'shell.quick': { bn: 'কুইক', en: 'Quick', hi: 'क्विक' },
+  'shell.quickSub': { bn: 'কুইক অ্যাকশন', en: 'Quick actions', hi: 'क्विक एक्शन' },
   'grp.overview': { bn: 'ওভারভিউ', en: 'Overview', hi: 'ओवरव्यू' },
   'grp.business': { bn: 'ব্যবসা ও স্টক', en: 'Business & Stock', hi: 'व्यापार और स्टॉक' },
   'grp.sales': { bn: 'বিক্রি ও বাকি', en: 'Sales & Due', hi: 'बिक्री और बकाया' },
@@ -1186,6 +1189,12 @@ const D: Record<string, Entry> = {
   'lb.tabGenerate': { bn: 'জেনারেট', en: 'Generate', hi: 'जेनरेट' },
   'lb.tabJobs': { bn: 'প্রিন্ট জব', en: 'Print Jobs', hi: 'प्रिंट जॉब' },
   'lb.addProduct': { bn: 'প্রোডাক্ট যোগ করুন', en: 'Add products', hi: 'प्रोडक्ट जोड़ें' },
+  // v2.73.0 — category-wise product add (owner order) + same-product dedupe (owner order)
+  'lb.pickCategory': { bn: 'ক্যাটাগরি থেকে যোগ করুন', en: 'Add by category', hi: 'श्रेणी से जोड़ें' },
+  'lb.catAll': { bn: 'সব ক্যাটাগরি', en: 'All categories', hi: 'सभी श्रेणियां' },
+  'lb.catNoProduct': { bn: 'এই ক্যাটাগরিতে কোনো প্রোডাক্ট নেই', en: 'No products in this category', hi: 'इस श्रेणी में कोई प्रोडक्ट नहीं' },
+  'lb.inQueue': { bn: 'কিউতে আছে', en: 'In queue', hi: 'कतार में' },
+  'lb.alreadyQueued': { bn: '{name} — এই প্রোডাক্টের লেবেল জব আগেই কিউতে আছে, একই প্রোডাক্ট বার বার জেনারেট হয় না', en: '{name} already has an open label job — the same product is never generated twice', hi: '{name} का लेबल जॉब पहले से कतार में है — एक ही प्रोडक्ट दोबारा जेनरेट नहीं होता' },
   'lb.searchPh': { bn: 'নাম / বারকোড / বক্স নম্বর...', en: 'Name / barcode / box no...', hi: 'नाम / बारकोड / बॉक्स नं...' },
   'lb.batch': { bn: 'ব্যাচ', en: 'Batch', hi: 'बैच' },
   'lb.copies': { bn: 'কপি', en: 'Copies', hi: 'कॉपी' },

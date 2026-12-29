@@ -46,7 +46,6 @@ import {
   PiggyBank,
   PanelLeftClose,
   PanelLeftOpen,
-  Bell,
   Search,
   Home,
   ChevronRight,
@@ -58,17 +57,16 @@ import {
 } from 'lucide-react';
 import { ensureDefaultUser, DEFAULT_USER_ID } from '@/lib/local-auth';
 import { APP_VERSION } from '@/lib/app-version'; // v2.33.0: footer version no longer hardcoded
-import { startD1Sync, getD1SyncStatus, subscribeD1Status, type D1SyncStatus } from '@/lib/d1-sync';
+import { startD1Sync, getD1SyncStatus, subscribeD1Status } from '@/lib/d1-sync';
 import {
   getProductsOffline,
   getCategoriesOffline,
-  getDashboardOffline,
 } from '@/lib/offline-service';
 import type { Product } from '@/lib/types';
 import { useAdminStore, type AdminSection } from '@/store/adminStore';
 import { ta, type AdminLang } from '@/lib/admin-i18n';
 import { AdminToaster, Badge, Btn } from './admin-ui';
-import { prefetchAdminData, loadCached } from './adminCache';
+import { prefetchAdminData } from './adminCache';
 import SellCartModal from './SellCartModal';
 import AdminDashboard from './AdminDashboard';
 import AdminCash from './AdminCash';
@@ -312,6 +310,7 @@ function SidebarInner({
   shopName: string;
 }) {
   const lang = useAdminStore((s) => s.language);
+  const theme = useAdminStore((s) => s.theme); // v2.73.0 — theme switch moved here from the header
   return (
     <div className="flex flex-col h-full">
       {/* brand — tapping the logo collapses/expands the rail (desktop) or
@@ -352,6 +351,7 @@ function SidebarInner({
               {(shopName || 'PS').slice(0, 2).toUpperCase()}
             </span>
             <LangSwitch compact onDark />
+            <ThemeToggle onDark />
           </div>
         ) : (
           <>
@@ -370,6 +370,13 @@ function SidebarInner({
                 {ta('shell.language', lang)}
               </span>
               <LangSwitch onDark />
+            </div>
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#52648F]">
+                {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+                {ta('shell.theme', lang)}
+              </span>
+              <ThemeToggle onDark />
             </div>
             <a
               href="./"
@@ -550,36 +557,14 @@ function GlobalSearch({ onGoSection, onSell }: { onGoSection: (s: AdminSection) 
 
 // (DEFAULT_USER_ID comes from @/lib/local-auth — same identity every section uses)
 
-/* ── notifications (v2.51.0 — real low-stock + sync alerts) ────── */
+/* ── Quick speed-dial (v2.73.0 — owner order: the header right side carries
+   ONE animated round "Quick" button; tapping it opens exactly two
+   shortcuts — 1 Extra Income, 2 Product & Stock) ───────────────── */
 
-function Notifications({ onGoSection }: { onGoSection: (s: AdminSection) => void }) {
+function QuickMenu({ goSection }: { goSection: (s: AdminSection) => void }) {
   const lang = useAdminStore((s) => s.language);
   const [open, setOpen] = useState(false);
-  const [lowStock, setLowStock] = useState<{ id: string; name: string; quantity: number }[] | null>(null);
-  const [syncState, setSyncState] = useState<D1SyncStatus['state']>(getD1SyncStatus().state);
   const boxRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const off = subscribeD1Status((s) => setSyncState(s.state));
-    return off;
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    (async () => {
-      try {
-        const d = await loadCached('admin:dashboard', () => getDashboardOffline(DEFAULT_USER_ID));
-        if (!alive) return;
-        setLowStock((d.lowStockProducts || []).map((p) => ({ id: p.id, name: p.name, quantity: Number(p.quantity || 0) })));
-      } catch {
-        if (alive) setLowStock([]);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -590,163 +575,61 @@ function Notifications({ onGoSection }: { onGoSection: (s: AdminSection) => void
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
 
-  const count = (lowStock?.length || 0) + (syncState === 'error' ? 1 : 0);
+  const go = (s: AdminSection) => {
+    goSection(s);
+    setOpen(false);
+  };
 
   return (
-    <div ref={boxRef} className="relative">
+    <div ref={boxRef} className="relative shrink-0">
       <button
         onClick={() => setOpen((v) => !v)}
-        aria-label={ta('shell.notif', lang)}
-        title={ta('shell.notif', lang)}
-        className={`relative w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
-          open
-            ? 'bg-[var(--psa-hover2)] text-[#1769FF]'
-            : 'bg-[var(--psa-hover)] border border-[var(--psa-border)] text-[var(--psa-muted)] hover:text-[#1769FF]'
-        }`}
+        aria-label={ta('shell.quick', lang)}
+        title={ta('shell.quick', lang)}
+        className="relative w-11 h-11 rounded-full psa-grad-primary text-white flex items-center justify-center psa-glow-blue hover:scale-105 active:scale-95 transition-transform"
       >
-        <Bell size={17} />
-        {count > 0 && (
-          <span
-            className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#F04458] text-white text-[9px] font-black flex items-center justify-center"
-            aria-hidden="true"
-          >
-            {count > 9 ? '9+' : count}
-          </span>
-        )}
+        {/* animated pulse ring — the "animated round" the owner asked for */}
+        <span className="absolute inset-0 rounded-full psa-grad-primary opacity-50 animate-ping pointer-events-none" aria-hidden="true" />
+        <span className="relative text-[11px] font-black tracking-wide">Quick</span>
       </button>
       {open && (
-        <div className="absolute right-0 top-11 w-[min(22rem,calc(100vw-2rem))] bg-[var(--psa-card)] border border-[var(--psa-border)] rounded-2xl psa-shadow-pop overflow-hidden z-40 psa-fade-up">
+        <div className="absolute right-0 top-[3.25rem] w-64 bg-[var(--psa-card)] border border-[var(--psa-border)] rounded-2xl psa-shadow-pop overflow-hidden z-40 psa-fade-up">
           <div className="px-4 py-2.5 border-b border-[var(--psa-border)]">
-            <p className="text-[13px] font-bold text-[var(--psa-ink)]">{ta('shell.notif', lang)}</p>
+            <p className="text-[13px] font-bold text-[var(--psa-ink)]">{ta('shell.quickSub', lang)}</p>
           </div>
-          <div className="max-h-72 overflow-y-auto">
-            {syncState === 'error' && (
-              <button
-                onClick={() => {
-                  onGoSection('sync');
-                  setOpen(false);
-                }}
-                className="w-full flex items-start gap-2.5 px-4 py-3 hover:bg-[var(--psa-row-hover)] text-left"
-              >
-                <span className="w-7 h-7 rounded-lg bg-[var(--psa-soft-red)] text-[#F04458] flex items-center justify-center shrink-0">
-                  <Cloud size={14} />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-[13px] font-semibold text-[var(--psa-ink)]">{ta('notif.syncError', lang)}</span>
-                </span>
-              </button>
-            )}
-            {lowStock === null ? (
-              <p className="px-4 py-5 text-center text-xs text-[var(--psa-muted)]">…</p>
-            ) : lowStock.length === 0 && syncState !== 'error' ? (
-              <p className="px-4 py-5 text-center text-xs text-[var(--psa-muted)]">{ta('notif.allGood', lang)}</p>
-            ) : (
-              lowStock.slice(0, 8).map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    onGoSection('products');
-                    setOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-4 py-2.5 hover:bg-[var(--psa-row-hover)] text-left"
-                >
-                  <span className="w-7 h-7 rounded-lg bg-[var(--psa-soft-amber)] text-[#FF9B35] flex items-center justify-center shrink-0">
-                    <Package size={14} />
-                  </span>
-                  <span className="min-w-0 grow text-[13px] font-semibold text-[var(--psa-ink)] truncate">{p.name}</span>
-                  <span className="shrink-0 text-[11px] font-bold text-[#FF9B35] tabular-nums">{p.quantity}</span>
-                </button>
-              ))
-            )}
-          </div>
-          {lowStock && lowStock.length > 0 && (
+          <div className="p-1.5 space-y-1">
             <button
-              onClick={() => {
-                onGoSection('products');
-                setOpen(false);
-              }}
-              className="w-full px-4 py-2.5 border-t border-[var(--psa-border)] text-xs font-bold text-[#1769FF] hover:bg-[var(--psa-row-hover)] text-left"
+              onClick={() => go('extraincome')}
+              className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-[var(--psa-row-hover)] text-left"
             >
-              {ta('dash.viewAll', lang)} →
+              <span className="w-6 h-6 rounded-full psa-grad-primary text-white text-[11px] font-black flex items-center justify-center shrink-0" aria-hidden="true">1</span>
+              <span className="w-9 h-9 rounded-xl bg-[var(--psa-soft-orange)] text-[#FF9B35] flex items-center justify-center shrink-0" aria-hidden="true">
+                <PiggyBank size={17} />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-[var(--psa-ink)]">Extra Income</span>
+                <span className="block text-[11px] text-[var(--psa-muted)] truncate">{ta('nav.extraincome', lang)}</span>
+              </span>
             </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ── profile dropdown (top bar) ────────────────────────────────── */
-
-function ProfileMenu({ shopName }: { shopName: string }) {
-  const lang = useAdminStore((s) => s.language);
-  const theme = useAdminStore((s) => s.theme);
-  const [open, setOpen] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [open]);
-
-  return (
-    <div ref={boxRef} className="relative">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        aria-label={ta('shell.profile', lang)}
-        title={ta('shell.profile', lang)}
-        className="flex items-center gap-2 rounded-full pl-1 pr-2.5 py-1 border border-[var(--psa-border)] bg-[var(--psa-hover)] hover:border-[#258BFF]/40 transition-colors"
-      >
-        <span className="w-7 h-7 rounded-full psa-grad-electric text-white flex items-center justify-center text-[10px] font-black">
-          {(shopName || 'PS').slice(0, 2).toUpperCase()}
-        </span>
-        <span className="hidden sm:block text-xs font-bold text-[var(--psa-ink)] max-w-24 truncate">{shopName || ta('shell.adminName', lang)}</span>
-        <ChevronRight size={13} className={`text-[var(--psa-faint)] transition-transform ${open ? 'rotate-90' : ''}`} />
-      </button>
-      {open && (
-        <div className="absolute right-0 top-12 w-60 bg-[var(--psa-card)] border border-[var(--psa-border)] rounded-2xl psa-shadow-pop overflow-hidden z-40 psa-fade-up">
-          <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[var(--psa-border)]">
-            <span className="w-10 h-10 rounded-full psa-grad-primary text-white flex items-center justify-center text-xs font-black psa-glow-purple">
-              {(shopName || 'PS').slice(0, 2).toUpperCase()}
-            </span>
-            <span className="min-w-0">
-              <span className="block text-sm font-bold text-[var(--psa-ink)] truncate">{shopName || ta('shell.adminName', lang)}</span>
-              <span className="block text-[11px] text-[var(--psa-muted)]">{ta('shell.owner', lang)}</span>
-            </span>
-          </div>
-          <div className="p-2 space-y-1.5">
-            <div className="flex items-center justify-between px-2.5 py-1.5">
-              <span className="flex items-center gap-2 text-xs font-bold text-[var(--psa-muted)]">
-                <Globe size={13} />
-                {ta('shell.language', lang)}
-              </span>
-              <LangSwitch />
-            </div>
-            <div className="flex items-center justify-between px-2.5 py-1.5">
-              <span className="flex items-center gap-2 text-xs font-bold text-[var(--psa-muted)]">
-                {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-                {ta('shell.theme', lang)}
-              </span>
-              <ThemeToggle />
-            </div>
-            <a
-              href="./"
-              className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm font-semibold text-[var(--psa-sub)] hover:bg-[var(--psa-hover2)]"
+            <button
+              onClick={() => go('products')}
+              className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl hover:bg-[var(--psa-row-hover)] text-left"
             >
-              <Smartphone size={15} />
-              {ta('shell.backToApp', lang)}
-            </a>
+              <span className="w-6 h-6 rounded-full psa-grad-primary text-white text-[11px] font-black flex items-center justify-center shrink-0" aria-hidden="true">2</span>
+              <span className="w-9 h-9 rounded-xl bg-[var(--psa-soft-orange)] text-[#1769FF] flex items-center justify-center shrink-0" aria-hidden="true">
+                <Package size={17} />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-[var(--psa-ink)]">Product & Stock</span>
+                <span className="block text-[11px] text-[var(--psa-muted)] truncate">{ta('nav.products', lang)}</span>
+              </span>
+            </button>
           </div>
         </div>
       )}
     </div>
   );
 }
-
 function AdminShellInner() {
   const section = useAdminStore((s) => s.section);
   const setSection = useAdminStore((s) => s.setSection);
@@ -759,7 +642,7 @@ function AdminShellInner() {
   const [shopName, setShopName] = useState('');
   const [qsOpen, setQsOpen] = useState(false);
   const [qsPrefill, setQsPrefill] = useState<import('@/lib/types').Product | null>(null);
-  const [cartCount, setCartCount] = useState(0); // pending (not-yet-sold) cart lines — header badge
+  const [, setCartCount] = useState(0); // pending cart lines — SellCartModal reports; header badge removed v2.73.0
 
   /** Opens the cart flow; with a product → its qty/price sheet opens at once. */
   const openQuickSell = (product: import('@/lib/types').Product | null = null) => {
@@ -880,30 +763,16 @@ function AdminShellInner() {
               onGoSection={(s) => goSection(s)}
               onSell={(p) => openQuickSell(p)}
             />
-            <Notifications onGoSection={(s) => goSection(s)} />
-            <ThemeToggle />
-            {/* cart — the new-sale flow lives here (language moved to the sidebar);
-                the badge counts PENDING cart lines — nothing is sold until "Complete Sale" */}
-            <button
-              onClick={() => openQuickSell()}
-              title={ta('shell.newSale', lang)}
-              aria-label={`${ta('shell.newSale', lang)}${cartCount ? ` (${cartCount})` : ''}`}
-              className="relative w-9 h-9 rounded-full flex items-center justify-center bg-[var(--psa-hover)] border border-[var(--psa-border)] text-[#1769FF] hover:text-[#258BFF] transition-colors shrink-0"
-            >
-              <ShoppingCart size={17} />
-              {cartCount > 0 && (
-                <span
-                  className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full psa-grad-primary text-white text-[9px] font-black flex items-center justify-center"
-                  aria-hidden="true"
-                >
-                  {cartCount > 99 ? '99+' : cartCount}
-                </span>
-              )}
-            </button>
+            {/* v2.73.0 owner order — the header right side carries ONE animated
+                round "Quick" button (the bell / theme / cart / profile cluster
+                moved out: language + theme + back-to-app live in the sidebar
+                footer, low-stock lives on the dashboard, quick-sell stays on
+                the dashboard + products). Tapping Quick opens exactly two
+                shortcuts: 1 Extra Income, 2 Product & Stock. */}
+            <QuickMenu goSection={goSection} />
             <div className="hidden xl:block">
               <SyncChip />
             </div>
-            <ProfileMenu shopName={shopName} />
           </div>
         </header>
 

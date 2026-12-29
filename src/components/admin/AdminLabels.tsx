@@ -41,7 +41,7 @@ import {
 import {
   listLabelJobsOffline, createLabelJobOffline, printLabelJobOffline,
   verifyLabelJobOffline, applyLabelJobOffline, deleteLabelJobOffline,
-  getProductsOffline, listProductCodesOffline, addProductCodeOffline,
+  getProductsOffline, getCategoriesOffline, listProductCodesOffline, addProductCodeOffline,
   updateProductOffline,
 } from '@/lib/offline-service';
 import {
@@ -57,9 +57,9 @@ import { taf } from '@/lib/admin-i18n';
 import { useAdminDataTick } from './useAdminData';
 import {
   AdminCard, StatCard, PageHeader, Btn, TextInput, Field, Badge, Modal,
-  EmptyState, Spinner, Toggle, adminToast, Th, Td, fmtDateTime,
+  EmptyState, Spinner, Toggle, adminToast, Th, Td, fmtDateTime, SelectInput,
 } from './admin-ui';
-import type { LabelCustomSize, LabelJob, Product, ProductCode } from '@/lib/types';
+import type { LabelCustomSize, LabelJob, Product, ProductCode, Category } from '@/lib/types';
 
 type Tab = 'generate' | 'jobs';
 type JobFilter = 'all' | 'pending' | 'printed' | 'verified' | 'applied';
@@ -96,6 +96,9 @@ export default function AdminLabels() {
   // ── generator state ──
   const [search, setSearch] = useState('');
   const [batch, setBatch] = useState<BatchItem[]>([]);
+  // v2.73.0 (owner order) — category-wise product add: '' = all categories
+  const [cats, setCats] = useState<Category[]>([]);
+  const [catSel, setCatSel] = useState('');
   const [size, setSize] = useState<LabelSize>('medium');
   const [custom, setCustom] = useState<LabelCustomSize>(getLabelCustomPref());
   const [showPrice, setShowPrice] = useState(getLabelShowPrice());
@@ -118,17 +121,19 @@ export default function AdminLabels() {
     let alive = true;
     (async () => {
       try {
-        const [prods, codeRows, jobRows, user] = await Promise.all([
+        const [prods, codeRows, jobRows, user, catRows] = await Promise.all([
           getProductsOffline(DEFAULT_USER_ID),
           listProductCodesOffline(DEFAULT_USER_ID),
           listLabelJobsOffline(DEFAULT_USER_ID),
           getLocalUser(DEFAULT_USER_ID),
+          getCategoriesOffline(DEFAULT_USER_ID),
         ]);
         if (!alive) return;
         setProducts(prods);
         setCodes(codeRows);
         setJobs(jobRows);
         setShopName(user?.shopName || 'PS TELECOM');
+        setCats(catRows);
       } catch {
         // transient IndexedDB hiccup — the tick bump retries
       } finally {
@@ -204,6 +209,18 @@ export default function AdminLabels() {
   }, [codes, imageFor, mintInternalBarcode, t]);
 
   // ── batch ops ──
+  /**
+   * v2.73.0 OWNER RULE ("eki product jeno bar bar label generate na hoy"):
+   * a product that already has an OPEN label job (pending / printed /
+   * verified — applied and deleted jobs do not block) is never generated
+   * again. Every add path funnels through this guard, so the queue can never
+   * stack duplicate job rows for the same product.
+   */
+  const hasOpenJob = useCallback(
+    (productId: string) => jobs.some((j) => j.productId === productId && j.status !== 'applied'),
+    [jobs]
+  );
+
   const suggestions = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return [];
@@ -213,11 +230,24 @@ export default function AdminLabels() {
         (p.boxNumber || '').toLowerCase().includes(q) ||
         (p.barcode || '').toLowerCase().includes(q) ||
         (p.sku || '').toLowerCase().includes(q))
+      .filter((p) => !catSel || p.categoryId === catSel) // v2.73.0 — search respects the chosen category
       .filter((p) => !batch.some((b) => b.product.id === p.id))
+      .filter((p) => !hasOpenJob(p.id)) // v2.73.0 — queued products never reappear as suggestions
       .slice(0, 8);
-  }, [search, products, batch]);
+  }, [search, products, batch, catSel, hasOpenJob]);
+
+  /** Products of the category picked in the category-wise add list. */
+  const catProducts = useMemo(() => {
+    if (!catSel) return [];
+    return products.filter((p) => p.categoryId === catSel);
+  }, [products, catSel]);
 
   const addToBatch = useCallback((p: Product) => {
+    const queued = hasOpenJob(p.id);
+    if (queued) {
+      adminToast(taf('lb.alreadyQueued', lang, { name: p.name || '-' }), 'err');
+      return;
+    }
     setBatch((prev) => {
       if (prev.some((b) => b.product.id === p.id)) return prev;
       if (prev.length >= MAX_BATCH) {
@@ -228,7 +258,7 @@ export default function AdminLabels() {
     });
     adminToast(t('lb.added'));
     setSearch('');
-  }, [t]);
+  }, [t, lang, hasOpenJob]);
 
   const changeCopies = useCallback((productId: string, copies: number) => {
     const n = Math.max(1, Math.min(MAX_LABELS_PER_JOB, Math.floor(Number(copies) || 1)));
@@ -279,9 +309,10 @@ export default function AdminLabels() {
     showShop,
   });
 
-  const buildCards = useCallback(async (showPriceOpt: boolean): Promise<LabelCardSpec[]> => {
+  const buildCards = useCallback(async (showPriceOpt: boolean, items?: BatchItem[]): Promise<LabelCardSpec[]> => {
+    const list = items ?? batch;
     const specs: LabelCardSpec[] = [];
-    for (const item of batch) {
+    for (const item of list) {
       const spec = await ensureSpec(item.product, { showPrice: showPriceOpt });
       if (!spec) return [];
       specs.push({ ...spec, copies: item.copies });
@@ -341,10 +372,22 @@ export default function AdminLabels() {
     if (genBusy || batch.length === 0) return;
     setGenBusy('save');
     try {
-      const cards = await buildCards(showPrice);
+      // v2.73.0 OWNER DEDUPE RULE — final gate at save time: the queue may
+      // have gained a job for one of these products since it was added to
+      // the batch (receiving auto-jobs, another device). Queued products are
+      // skipped, never saved twice.
+      const saveItems = batch.filter((item) => !hasOpenJob(item.product.id));
+      if (saveItems.length === 0) {
+        adminToast(taf('lb.alreadyQueued', lang, { name: batch[0].product.name || '-' }), 'err');
+        return;
+      }
+      if (saveItems.length < batch.length) {
+        adminToast(taf('lb.alreadyQueued', lang, { name: batch[batch.length - 1].product.name || '-' }), 'err');
+      }
+      const cards = await buildCards(showPrice, saveItems);
       if (cards.length === 0) return;
       let saved = 0;
-      for (const item of batch) {
+      for (const item of saveItems) {
         await createLabelJobOffline({
           userId: DEFAULT_USER_ID,
           productId: item.product.id,
@@ -547,6 +590,58 @@ export default function AdminLabels() {
                         <Plus size={15} className="text-[#1769FF] shrink-0" />
                       </button>
                     ))}
+                  </div>
+                )}
+              </div>
+              {/* v2.73.0 (owner order) — category-wise product add: pick a
+                  category, tap products straight from its list. Queued
+                  products show "কিউতে আছে" and cannot be added again. */}
+              <div className="mt-3 pt-3 border-t border-[var(--psa-line)]">
+                <Field label={t('lb.pickCategory')}>
+                  <SelectInput
+                    value={catSel}
+                    onChange={(e) => setCatSel(e.target.value)}
+                    aria-label={t('lb.pickCategory')}
+                  >
+                    <option value="">{t('lb.catAll')}</option>
+                    {cats.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </SelectInput>
+                </Field>
+                {catSel && (
+                  <div className="mt-2.5 max-h-60 overflow-y-auto rounded-xl border border-[var(--psa-border)] divide-y divide-[var(--psa-line)]">
+                    {catProducts.length === 0 ? (
+                      <p className="px-3.5 py-4 text-center text-xs text-[var(--psa-muted)]">{t('lb.catNoProduct')}</p>
+                    ) : (
+                      catProducts.map((p) => {
+                        const queued = hasOpenJob(p.id);
+                        const inBatch = batch.some((b) => b.product.id === p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={queued || inBatch}
+                            onClick={() => addToBatch(p)}
+                            className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-[var(--psa-hover2)] disabled:opacity-60 disabled:cursor-not-allowed"
+                          >
+                            <span className="min-w-0">
+                              <span className="block text-sm font-semibold text-[var(--psa-ink)] truncate">{p.name || '-'}</span>
+                              <span className="block text-[11px] text-[var(--psa-faint)] truncate">
+                                {[p.barcode, p.sku, p.boxNumber ? `Box ${p.boxNumber}` : ''].filter(Boolean).join(' · ') || '—'}
+                              </span>
+                            </span>
+                            {queued ? (
+                              <Badge tone="amber">{t('lb.inQueue')}</Badge>
+                            ) : inBatch ? (
+                              <Badge tone="green">{t('lb.added')}</Badge>
+                            ) : (
+                              <Plus size={15} className="text-[#1769FF] shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
                 )}
               </div>
