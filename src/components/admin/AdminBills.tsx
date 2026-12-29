@@ -240,7 +240,7 @@ export default function AdminBills() {
     if (!confirming) return;
     setBusy(true);
     try {
-      await confirmDraftBillOffline(confirming.id, DEFAULT_USER_ID);
+      await confirmDraftBillOffline(confirming.id, DEFAULT_USER_ID, { actor: 'admin' });
       adminToast(t('bills.confirmedToast'));
       setConfirming(null);
     } catch (err) {

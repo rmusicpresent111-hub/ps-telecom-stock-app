@@ -39,6 +39,9 @@ import {
   Users,
   Coins,
   BarChart3,
+  Tags,
+  Undo2,
+  ShoppingBag,
 } from 'lucide-react';
 import {
   ComposedChart,
@@ -65,9 +68,11 @@ import {
   getExtraIncomeOffline,
   isRevenueSale,
   localDateStr,
+  listLabelJobsOffline,
+  getReturnsSummaryOffline,
 } from '@/lib/offline-service';
 import type { CashBook, InventoryDashboardData } from '@/lib/offline-service';
-import type { DueEntry, Transaction, Product, Category, ServiceTransaction, ExtraIncome } from '@/lib/types';
+import type { DueEntry, Transaction, Product, Category, ServiceTransaction, ExtraIncome, LabelJob, ReturnsSummaryData } from '@/lib/types';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore, type AdminSection } from '@/store/adminStore';
 import { ta, taf } from '@/lib/admin-i18n';
@@ -177,12 +182,15 @@ export default function AdminDashboard({
   // definition matches the 7D overview (getDashboardOffline folds extra
   // income into saleOverview[].profit) and the Today's Profit card.
   const [extraByDay, setExtraByDay] = useState<Map<string, number>>(new Map());
+  // v2.69.0 Master PRD Phase 7 — today's purchase + label jobs + returns tiles
+  const [labelJobs, setLabelJobs] = useState<LabelJob[]>([]);
+  const [retSummary, setRetSummary] = useState<ReturnsSummaryData | null>(null);
 
   useEffect(() => {
     let alive = true;
     (async () => {
       const svc = await import('@/lib/offline-service');
-      const [d, b, c, de, p, tx, cats, extras, iv] = await Promise.all([
+      const [d, b, c, de, p, tx, cats, extras, iv, lj, rs] = await Promise.all([
         loadCached('admin:dashboard', () => svc.getDashboardOffline(DEFAULT_USER_ID)),
         svc.getBillsOffline(DEFAULT_USER_ID),
         loadCached('admin:cashbook', () => svc.getCashBookOffline(DEFAULT_USER_ID)),
@@ -192,6 +200,9 @@ export default function AdminDashboard({
         svc.getCategoriesOffline(DEFAULT_USER_ID),
         svc.getExtraIncomeOffline(DEFAULT_USER_ID),
         loadCached('admin:invDash', () => svc.getInventoryDashboardOffline(DEFAULT_USER_ID)),
+        // v2.69.0 PRD Phase 7 — pending label jobs + today's returns feeds
+        svc.listLabelJobsOffline(DEFAULT_USER_ID),
+        svc.getReturnsSummaryOffline(DEFAULT_USER_ID),
       ]);
       if (!alive) return;
       setData(d);
@@ -202,6 +213,8 @@ export default function AdminDashboard({
       setTxns(tx as Transaction[]);
       setCatMap(new Map((cats as Category[]).map((x) => [x.id, x])));
       setInv(iv);
+      setLabelJobs(lj);
+      setRetSummary(rs);
       const em = new Map<string, number>();
       for (const ex of extras as ExtraIncome[]) {
         const key = String(ex.date || '').slice(0, 10);
@@ -224,6 +237,37 @@ export default function AdminDashboard({
     for (const p of products) m.set(p.id, Number(p.purchasePrice || 0));
     return m;
   }, [products]);
+
+  // v2.69.0 PRD Phase 7 — today's PURCHASE money card (the money side of
+  // todayIn: Σ today's STOCK_IN rows = GRN receiving + manual stock-in), the
+  // canonical purchase feed. Label-job queue + today's returns summaries
+  // come straight from their Phase-3/Phase-6 stores.
+  const todayPurchase = useMemo(() => {
+    const today = localDateStr();
+    let entries = 0;
+    let qty = 0;
+    let value = 0;
+    for (const t of txns) {
+      if (t.type !== 'STOCK_IN') continue;
+      if (String(t.date || '').slice(0, 10) !== today) continue;
+      entries += 1;
+      qty += Math.max(0, Math.floor(Number(t.quantity) || 0));
+      value += Number(t.totalAmount) || 0;
+    }
+    return { entries, qty, value };
+  }, [txns]);
+
+  const labelQueue = useMemo(() => {
+    let pending = 0;
+    let printed = 0;
+    let verified = 0;
+    for (const j of labelJobs) {
+      if (j.status === 'pending') pending += 1;
+      else if (j.status === 'printed') printed += 1;
+      else if (j.status === 'verified') verified += 1;
+    }
+    return { pending, printed, verified };
+  }, [labelJobs]);
 
   /** 30/90-day daily buckets — SAME canonical sale/profit definitions as the
    *  7-day overview (revenue sales only; profit = total − qty × cost + extra
@@ -469,6 +513,77 @@ export default function AdminDashboard({
               </span>
               <span className="block text-[11px] font-semibold text-[var(--psa-muted)] truncate">{t('dash.oosCount')}</span>
               <span className="block text-[10px] text-[var(--psa-faint)] truncate">{taf('dash.oosSub', lang, { low: inv?.lowCount ?? 0 })}</span>
+            </span>
+          </button>
+        </div>
+      </AdminCard>
+
+      {/* ── Master PRD Phase 7 (v2.69.0) — today's purchase + pending label
+             jobs + today's returns (all real store feeds) ── */}
+      <AdminCard
+        className="psa-fade-up"
+        title={
+          <span className="flex items-center gap-2">
+            <ShoppingBag size={16} className="text-[#813CFF]" />
+            {t('dash.opsTitle')}
+          </span>
+        }
+        action={
+          <button
+            onClick={() => goSection('reports')}
+            className="text-xs font-semibold text-[#1769FF] hover:underline flex items-center gap-0.5"
+          >
+            {t('rep.tab.purchasewise')} <ArrowRight size={12} />
+          </button>
+        }
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <button
+            type="button"
+            onClick={() => goSection('purchases')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3 text-left psa-lift"
+          >
+            <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#813CFF] to-[#258BFF] text-white flex items-center justify-center shrink-0" aria-hidden>
+              <ArrowDownToLine size={16} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-lg font-black tabular-nums text-[var(--psa-ink)] leading-tight">{fmtMoney(todayPurchase.value)}</span>
+              <span className="block text-[11px] font-semibold text-[var(--psa-muted)] truncate">{t('dash.todayPurchase')}</span>
+              <span className="block text-[10px] text-[var(--psa-faint)] truncate">
+                {taf('dash.todayPurchaseSub', lang, { entries: todayPurchase.entries, qty: todayPurchase.qty })}
+              </span>
+            </span>
+          </button>
+          <div className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3">
+            <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#FF9B35] to-[#F04458] text-white flex items-center justify-center shrink-0" aria-hidden>
+              <Tags size={16} />
+            </span>
+            <span className="min-w-0">
+              <span className={`block text-lg font-black tabular-nums leading-tight ${labelQueue.pending > 0 ? 'text-[#F04458]' : 'text-[var(--psa-ink)]'}`}>
+                {labelQueue.pending}
+              </span>
+              <span className="block text-[11px] font-semibold text-[var(--psa-muted)] truncate">{t('dash.pendingLabelJobs')}</span>
+              <span className="block text-[10px] text-[var(--psa-faint)] truncate">
+                {taf('dash.labelJobsSub', lang, { printed: labelQueue.printed, verified: labelQueue.verified })}
+              </span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => goSection('returns')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3 text-left psa-lift"
+          >
+            <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#F04458] to-[#813CFF] text-white flex items-center justify-center shrink-0" aria-hidden>
+              <Undo2 size={16} />
+            </span>
+            <span className="min-w-0">
+              <span className={`block text-lg font-black tabular-nums leading-tight ${(retSummary?.todayCount ?? 0) > 0 ? 'text-[#F04458]' : 'text-[var(--psa-ink)]'}`}>
+                {retSummary?.todayCount ?? 0}
+              </span>
+              <span className="block text-[11px] font-semibold text-[var(--psa-muted)] truncate">{t('dash.todayReturns')}</span>
+              <span className="block text-[10px] text-[var(--psa-faint)] truncate">
+                {taf('dash.todayReturnsSub', lang, { credit: fmtMoney(retSummary?.todayRefund ?? 0) })}
+              </span>
             </span>
           </button>
         </div>

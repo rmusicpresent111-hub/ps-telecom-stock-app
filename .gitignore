@@ -109,3 +109,4 @@ src/lib/d1-secrets.ts
 
 # sandbox runtime churn — never commit
 .zscripts/dev.pid
+.backup/

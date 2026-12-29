@@ -1,17 +1,25 @@
 'use client';
 
 /**
- * Admin Reports — report hub with 8 report types:
+ * Admin Reports — report hub with 13 report types:
  *  1. Sales & Profit (chart + top products, as before)
- *  2. Category Report (stock overview per category)
- *  3. Category-wise Quantity (stock vs purchased vs sold per category)
- *  4. Category-wise Profit (revenue / cost / profit per category)
- *  5. Low Stock Summary (out-of-stock + below threshold products)
+ *  2. Inventory Movement Report (daily/weekly/monthly buckets, v2.62.0)
+ *  3. Purchase Analytics (v2.69.0 PRD Phase 7 — supplier/product/date-wise
+ *     over the period + all-time PO-wise & receiving-session-wise tables)
+ *  4. Sales by Staff (v2.69.0 PRD Phase 7 — sales attribution via createdBy)
+ *  5. Returns Analytics (v2.69.0 PRD Phase 7 — credit/refund/condition/
+ *     reason breakdown over the periodExchanges credit notes)
+ *  6. Damaged/Quarantine Report (v2.69.0 PRD Phase 7 — tracked damaged state,
+ *     movement-kind breakdown, recent ledger rows)
+ *  7. Category Report (stock overview per category)
+ *  8. Category-wise Quantity (stock vs purchased vs sold per category)
+ *  9. Category-wise Profit (revenue / cost / profit per category)
+ * 10. Low Stock Summary (out-of-stock + below threshold products)
  *     v2.33.0: category-wise low stock breakdown — expandable per-category
  *     summary (out / low / restock-needed) + CSV download for summary & details
- *  6. Recent Purchases (latest stock-in transactions)
- *  7. Expense Report (list + by-category, period filtered)
- *  8. Staff Payment Report (list + per-staff totals, period filtered)
+ * 11. Recent Purchases (latest stock-in transactions)
+ * 12. Expense Report (list + by-category, period filtered)
+ * 13. Staff Payment Report (list + per-staff totals, period filtered)
  * Every table is printable / PDF-able through the generic report printer.
  */
 
@@ -37,6 +45,11 @@ import {
   Boxes,
   ArrowDownToLine,
   ArrowUpFromLine,
+  PackageSearch,
+  UserCheck,
+  Undo2,
+  PackageOpen,
+  ArrowLeftRight,
 } from 'lucide-react';
 import {
   ComposedChart,
@@ -57,7 +70,15 @@ import {
   localDateStr,
   isRevenueSale,
   buildInventoryReport,
+  buildPurchaseAnalytics,
+  buildStaffSalesReport,
+  buildReturnAnalytics,
+  listPurchasesOffline,
+  listGoodsReceiptsOffline,
+  listReturnExchangesOffline,
+  getDamagedStockOffline,
 } from '@/lib/offline-service';
+import type { DamagedStockData } from '@/lib/offline-service';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore } from '@/store/adminStore';
 import { ta } from '@/lib/admin-i18n';
@@ -81,17 +102,35 @@ import {
   fmtDate,
   ADMIN_COLORS,
 } from './admin-ui';
-import type { Transaction, Product, Category, Expense, StaffPayment } from '@/lib/types';
+import type { Transaction, Product, Category, Expense, StaffPayment, PurchaseOrder, GoodsReceipt, ReturnExchange, PurchaseOrderStatus, ReturnRefundMethod, DamagedMovementKind } from '@/lib/types';
 
 type Period = 'today' | 'week' | 'month' | 'custom';
 
-type ReportTab = 'sales' | 'inventory' | 'category' | 'catqty' | 'catprofit' | 'lowstock' | 'purchases' | 'expense' | 'staff';
+type ReportTab =
+  | 'sales'
+  | 'inventory'
+  | 'purchasewise'
+  | 'staffsales'
+  | 'returns'
+  | 'damagedrep'
+  | 'category'
+  | 'catqty'
+  | 'catprofit'
+  | 'lowstock'
+  | 'purchases'
+  | 'expense'
+  | 'staff';
 
 type InvGran = 'daily' | 'weekly' | 'monthly';
 
 const TABS: { key: ReportTab; icon: React.ComponentType<{ size?: number | string }>; labelKey: string }[] = [
   { key: 'sales', icon: TrendingUp, labelKey: 'rep.tab.sales' },
   { key: 'inventory', icon: Boxes, labelKey: 'rep.tab.inventory' },
+  // Master PRD Phase 7 (v2.69.0) — business analytics tabs
+  { key: 'purchasewise', icon: PackageSearch, labelKey: 'rep.tab.purchasewise' },
+  { key: 'staffsales', icon: UserCheck, labelKey: 'rep.tab.staffsales' },
+  { key: 'returns', icon: Undo2, labelKey: 'rep.tab.returns' },
+  { key: 'damagedrep', icon: PackageOpen, labelKey: 'rep.tab.damagedrep' },
   { key: 'category', icon: Layers, labelKey: 'rep.tab.category' },
   { key: 'catqty', icon: Hash, labelKey: 'rep.tab.catqty' },
   { key: 'catprofit', icon: PiggyBank, labelKey: 'rep.tab.catprofit' },
@@ -102,8 +141,46 @@ const TABS: { key: ReportTab; icon: React.ComponentType<{ size?: number | string
 ];
 
 /** Tabs that ignore the period selector (they show current/recent state).
- *  'inventory' renders its OWN period+grouping selector (PRD Phase 9). */
-const PERIODLESS: ReportTab[] = ['inventory', 'lowstock', 'purchases', 'catqty'];
+ *  'inventory' renders its OWN period+grouping selector (PRD Phase 9).
+ *  'damagedrep' is a current-state report (v2.69.0) — as-on-today stamp.
+ *  NOTE: inside 'purchasewise' the PO/GRN breakdown tables are all-time
+ *  (labelled as such); the supplier/product/date analytics stay period-aware. */
+const PERIODLESS: ReportTab[] = ['inventory', 'lowstock', 'purchases', 'catqty', 'damagedrep'];
+
+/** PO status → Badge tone (mirrors AdminPurchases). */
+function poStatusTone(s: PurchaseOrderStatus): 'slate' | 'orange' | 'amber' | 'green' | 'red' {
+  switch (s) {
+    case 'draft': return 'slate';
+    case 'ordered': return 'orange';
+    case 'partially_received': return 'amber';
+    case 'received': return 'green';
+    case 'cancelled': return 'red';
+  }
+}
+
+function poStatusLabel(s: PurchaseOrderStatus, t: (k: string) => string): string {
+  if (s === 'draft') return t('po.draft');
+  if (s === 'ordered') return t('po.ordered');
+  if (s === 'partially_received') return t('po.partial');
+  if (s === 'received') return t('po.received');
+  return t('po.cancelled');
+}
+
+function refundMethodLabel(m: ReturnRefundMethod, t: (k: string) => string): string {
+  if (m === 'cash') return t('rep.mCash');
+  if (m === 'upi') return t('rep.mUpi');
+  if (m === 'card') return t('rep.mCard');
+  if (m === 'due') return t('rep.mDue');
+  return t('rep.mExchange');
+}
+
+function dmgKindLabel(k: DamagedMovementKind, t: (k: string) => string): string {
+  if (k === 'to_damaged') return t('dmg.kindToDamaged');
+  if (k === 'restore') return t('dmg.kindRestore');
+  if (k === 'writeoff') return t('dmg.kindWriteOff');
+  if (k === 'receiving_damaged') return t('dmg.kindReceiving');
+  return t('dmg.kindReturnDamaged');
+}
 
 function rangeFor(period: Period, customFrom: string, customTo: string): { from: string; to: string } {
   const today = localDateStr();
@@ -203,6 +280,50 @@ export default function AdminReports() {
     };
   }, [tick, range.from, range.to]);
 
+  // ── Master PRD Phase 7 (v2.69.0) — analytics feeds, loaded ONLY when their
+  // tab is active (no extra IndexedDB pass for the other nine tabs) ──
+  const [poRows, setPoRows] = useState<PurchaseOrder[]>([]);
+  const [grnRows, setGrnRows] = useState<GoodsReceipt[]>([]);
+  const [reRecords, setReRecords] = useState<ReturnExchange[]>([]);
+  const [dmgRep, setDmgRep] = useState<DamagedStockData | null>(null);
+
+  useEffect(() => {
+    if (tab !== 'purchasewise' && tab !== 'returns' && tab !== 'damagedrep') return;
+    let alive = true;
+    (async () => {
+      const jobs: Promise<void>[] = [];
+      if (tab === 'purchasewise') {
+        jobs.push(
+          listPurchasesOffline(DEFAULT_USER_ID).then((v) => {
+            if (alive) setPoRows(v);
+          }),
+          listGoodsReceiptsOffline(DEFAULT_USER_ID).then((v) => {
+            if (alive) setGrnRows(v);
+          }),
+        );
+      }
+      if (tab === 'returns') {
+        jobs.push(
+          listReturnExchangesOffline(DEFAULT_USER_ID, { kind: 'all' }).then((v) => {
+            if (alive) setReRecords(v);
+          }),
+        );
+      }
+      if (tab === 'damagedrep') {
+        jobs.push(
+          getDamagedStockOffline(DEFAULT_USER_ID).then((v) => {
+            if (alive) setDmgRep(v);
+          }),
+        );
+      }
+      await Promise.all(jobs);
+    })()
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [tick, tab]);
+
   const catName = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of categories) m.set(c.id, c.name);
@@ -251,6 +372,35 @@ export default function AdminReports() {
     // fallback reads it, so a products refresh without a txns refresh kept
     // stale prices in the FIFO fallback.
   }, [txns, products]);
+
+  // ── Master PRD Phase 7 (v2.69.0) — pure analytics over already-loaded rows
+  // (same no-extra-IDB-pass pattern as the v2.62.0 inventory report) ──
+
+  /** Period's STOCK_IN rows — the canonical purchase feed. */
+  const purchaseTxns = useMemo(
+    () =>
+      allTxns.filter((x) => {
+        if (x.type !== 'STOCK_IN') return false;
+        const d = String(x.date || '').slice(0, 10);
+        return d >= range.from && d <= range.to;
+      }),
+    [allTxns, range.from, range.to],
+  );
+  const purchaseAnalytics = useMemo(() => buildPurchaseAnalytics(purchaseTxns), [purchaseTxns]);
+
+  /** Sales attribution (createdBy) over the period's revenue sales. */
+  const staffSales = useMemo(() => buildStaffSalesReport(txns, products), [txns, products]);
+
+  /** Period's return/exchange records (createdAt-based filter, newest first). */
+  const periodReturns = useMemo(
+    () =>
+      reRecords.filter((r) => {
+        const d = String(r.createdAt || '').slice(0, 10);
+        return d >= range.from && d <= range.to;
+      }),
+    [reRecords, range.from, range.to],
+  );
+  const returnAnalytics = useMemo(() => buildReturnAnalytics(periodReturns), [periodReturns]);
 
   // ── category aggregation (stock + period sold/purchased + profit) ──
   const catAgg = useMemo(() => {
@@ -481,6 +631,76 @@ export default function AdminReports() {
         invReport.totals.cost,
         invReport.totals.profit,
       ],
+    ]);
+    adminToast(t('sync.csvDone'));
+  };
+
+  // ── Master PRD Phase 7 (v2.69.0) — analytics CSV downloads ──
+
+  /** Supplier / product / date-wise purchase analytics in ONE Excel-ready
+   *  file (three stacked sections). PO/GRN stay in the print/PDF view. */
+  const downloadPurchaseCsv = () => {
+    downloadCsvFile(`ps-purchase-analytics-${localDateStr()}.csv`, [
+      [t('rep.supplierWise')],
+      [t('po.supplier'), t('rep.entriesCol'), t('prod.qty'), t('rep.totalPurchase'), t('rep.lastPurchase'), t('rep.productCount')],
+      ...purchaseAnalytics.supplierRows.map((r) => [r.supplier || t('rep.noSupplier'), r.entries, r.qty, r.value, r.lastDate, r.products]),
+      [t('bills.grandTotal'), purchaseAnalytics.totals.entries, purchaseAnalytics.totals.qty, purchaseAnalytics.totals.value, '', purchaseAnalytics.totals.products],
+      [],
+      [t('rep.productWise')],
+      [t('prod.name'), t('prod.qty'), t('rep.totalPurchase'), t('rep.supplierCount')],
+      ...purchaseAnalytics.productRows.map((r) => [r.name, r.qty, r.value, r.suppliers]),
+      [],
+      [t('rep.dayWise')],
+      [t('exp.date'), t('rep.entriesCol'), t('prod.qty'), t('rep.totalPurchase')],
+      ...purchaseAnalytics.dayRows.map((r) => [r.date, r.entries, r.qty, r.value]),
+      [t('bills.grandTotal'), purchaseAnalytics.totals.entries, purchaseAnalytics.totals.qty, purchaseAnalytics.totals.value],
+    ]);
+    adminToast(t('sync.csvDone'));
+  };
+
+  /** Sales attribution CSV (per-staff revenue/profit + grand total). */
+  const downloadStaffSalesCsv = () => {
+    downloadCsvFile(`ps-sales-by-staff-${localDateStr()}.csv`, [
+      [t('staff.name'), t('rep.salesCount'), t('prod.qty'), t('rep.revenue'), t('rep.totalCost'), t('rep.totalProfit')],
+      ...staffSales.rows.map((r) => [r.name || '—', r.salesCount, r.qty, r.revenue, r.cost, r.profit]),
+      [t('bills.grandTotal'), staffSales.totals.salesCount, staffSales.totals.qty, staffSales.totals.revenue, staffSales.totals.cost, staffSales.totals.profit],
+    ]);
+    adminToast(t('sync.csvDone'));
+  };
+
+  /** Return/exchange analytics CSV (methods + conditions + top products + reasons). */
+  const downloadReturnsCsv = () => {
+    downloadCsvFile(`ps-returns-analytics-${localDateStr()}.csv`, [
+      [t('rep.byMethod')],
+      [t('ret.colMethod'), t('rep.recordsCol'), t('ret.statCredit'), t('ret.statRefundCash'), t('rep.dueSettled'), t('rep.exchangeApplied')],
+      ...returnAnalytics.methodRows.map((m) => [refundMethodLabel(m.method, t), m.count, m.credit, m.cashBack, m.dueCredit, m.exchangeCredit]),
+      [],
+      [t('rep.topReturned')],
+      [t('prod.name'), t('prod.qty'), t('ret.statCredit')],
+      ...returnAnalytics.productRows.map((r) => [r.name, r.qty, r.credit]),
+      [],
+      [t('rep.byReason')],
+      [t('dmg.reason'), t('rep.recordsCol'), t('prod.qty'), t('ret.statCredit')],
+      ...returnAnalytics.reasonRows.map((r) => [r.reason, r.count, r.qty, r.credit]),
+    ]);
+    adminToast(t('sync.csvDone'));
+  };
+
+  /** Damaged/quarantine report CSV (current tracked state + movement kinds). */
+  const downloadDamagedCsv = () => {
+    const kinds: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged', 'return_damaged'];
+    downloadCsvFile(`ps-damaged-report-${localDateStr()}.csv`, [
+      [t('rep.tab.damagedrep')],
+      [t('dmg.statUnits'), t('dmg.statProducts'), t('dmg.statValue')],
+      [dmgRep?.totalDamagedQty ?? 0, dmgRep?.damagedProducts.length ?? 0, dmgRep?.damagedValue ?? 0],
+      [],
+      [t('rep.byKind')],
+      [t('rep.status'), t('rep.movementsCol')],
+      ...kinds.map((k) => [dmgKindLabel(k, t), dmgRep?.kindCounts?.[k] ?? 0]),
+      [],
+      [t('dmg.colProduct')],
+      [t('prod.name'), t('prod.category'), t('dmg.colGood'), t('dmg.colDamaged'), t('dmg.colValue')],
+      ...(dmgRep?.damagedProducts || []).map((p) => [p.name, p.categoryName || '—', p.quantity || 0, p.damagedQty || 0, (p.damagedQty || 0) * (p.purchasePrice || 0)]),
     ]);
     adminToast(t('sync.csvDone'));
   };
@@ -848,6 +1068,333 @@ export default function AdminReports() {
               fmtMoney(p.amount),
             ]),
             totalRow: [t('bills.grandTotal'), '', '', '', '', fmtMoney(total)],
+          },
+        ],
+      });
+      return;
+    }
+    if (tab === 'purchasewise') {
+      const pa = purchaseAnalytics;
+      emit({
+        title: tabLabel,
+        periodLabel: `${t('rep.period')}: ${periodLabel}`,
+        lang,
+        chips: [
+          { k: t('rep.totalPurchase'), v: fmtMoney(pa.totals.value) },
+          { k: t('rep.inQty'), v: String(pa.totals.qty) },
+          { k: t('rep.entriesCol'), v: String(pa.totals.entries) },
+          { k: t('rep.supplierCount'), v: String(pa.totals.suppliers) },
+        ],
+        tables: [
+          {
+            sectionTitle: t('rep.supplierWise'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('po.supplier') },
+              { label: t('rep.entriesCol'), right: true },
+              { label: t('prod.qty'), right: true },
+              { label: t('rep.totalPurchase'), right: true },
+              { label: t('rep.lastPurchase') },
+              { label: t('rep.productCount'), right: true },
+            ],
+            rows: pa.supplierRows.map((r, i) => [
+              String(i + 1),
+              escHtml(r.supplier || t('rep.noSupplier')),
+              String(r.entries),
+              String(r.qty),
+              fmtMoney(r.value),
+              r.lastDate ? fmtDate(r.lastDate) : '—',
+              String(r.products),
+            ]),
+            totalRow: [t('bills.grandTotal'), '', String(pa.totals.entries), String(pa.totals.qty), fmtMoney(pa.totals.value), '', String(pa.totals.products)],
+          },
+          {
+            sectionTitle: t('rep.productWise'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('prod.name') },
+              { label: t('prod.qty'), right: true },
+              { label: t('rep.totalPurchase'), right: true },
+              { label: t('rep.supplierCount'), right: true },
+            ],
+            rows: pa.productRows.slice(0, 20).map((r, i) => [
+              String(i + 1),
+              escHtml(r.name),
+              String(r.qty),
+              fmtMoney(r.value),
+              String(r.suppliers),
+            ]),
+          },
+          {
+            sectionTitle: t('rep.dayWise'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('exp.date') },
+              { label: t('rep.entriesCol'), right: true },
+              { label: t('prod.qty'), right: true },
+              { label: t('rep.totalPurchase'), right: true },
+            ],
+            rows: pa.dayRows.map((r, i) => [
+              String(i + 1),
+              fmtDate(r.date),
+              String(r.entries),
+              String(r.qty),
+              fmtMoney(r.value),
+            ]),
+          },
+          {
+            sectionTitle: `${t('rep.poWise')} (${t('rep.allTime')})`,
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('rep.poNo') },
+              { label: t('po.supplier') },
+              { label: t('rep.status') },
+              { label: t('po.orderedCol'), right: true },
+              { label: t('po.receivedCol'), right: true },
+              { label: t('po.damagedCol'), right: true },
+              { label: t('po.statValue'), right: true },
+            ],
+            rows: poRows.slice(0, 30).map((po, i) => [
+              String(i + 1),
+              escHtml(po.poNumber),
+              escHtml(po.supplier || '—'),
+              escHtml(poStatusLabel(po.status, t)),
+              String(po.totalQty || 0),
+              String(po.receivedQty || 0),
+              String(po.damagedQty || 0),
+              fmtMoney(po.totalCost || 0),
+            ]),
+          },
+          {
+            sectionTitle: `${t('rep.grnWise')} (${t('rep.allTime')})`,
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('rep.grnNo') },
+              { label: t('exp.date') },
+              { label: t('po.supplier') },
+              { label: t('rep.status') },
+              { label: t('po.receivedCol'), right: true },
+              { label: t('po.damagedCol'), right: true },
+              { label: t('rep.receivedValue'), right: true },
+              { label: t('rep.invoiceNo') },
+            ],
+            rows: grnRows.slice(0, 30).map((g, i) => [
+              String(i + 1),
+              escHtml(g.receiptNumber),
+              fmtDate(String(g.createdAt || '').slice(0, 10)),
+              escHtml(g.supplier || '—'),
+              escHtml(g.status === 'confirmed' ? t('po.received') : t('po.draft')),
+              String(g.totalReceivedQty || 0),
+              String(g.totalDamagedQty || 0),
+              fmtMoney(g.totalCost || 0),
+              escHtml(g.invoiceNo || '—'),
+            ]),
+          },
+        ],
+      });
+      return;
+    }
+    if (tab === 'staffsales') {
+      emit({
+        title: tabLabel,
+        periodLabel,
+        lang,
+        chips: [
+          { k: t('rep.revenue'), v: fmtMoney(staffSales.totals.revenue) },
+          { k: t('rep.totalProfit'), v: fmtMoney(staffSales.totals.profit) },
+          { k: t('prod.qty'), v: String(staffSales.totals.qty) },
+          { k: t('staff.staffCount'), v: String(staffSales.totals.staff) },
+        ],
+        tables: [
+          {
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('staff.name') },
+              { label: t('rep.salesCount'), right: true },
+              { label: t('prod.qty'), right: true },
+              { label: t('rep.revenue'), right: true },
+              { label: t('rep.totalCost'), right: true },
+              { label: t('rep.totalProfit'), right: true },
+            ],
+            rows: staffSales.rows.map((r, i) => [
+              String(i + 1),
+              escHtml(r.name || '—'),
+              String(r.salesCount),
+              String(r.qty),
+              fmtMoney(r.revenue),
+              fmtMoney(r.cost),
+              fmtMoney(r.profit),
+            ]),
+            totalRow: [
+              t('bills.grandTotal'),
+              '',
+              String(staffSales.totals.salesCount),
+              String(staffSales.totals.qty),
+              fmtMoney(staffSales.totals.revenue),
+              fmtMoney(staffSales.totals.cost),
+              fmtMoney(staffSales.totals.profit),
+            ],
+          },
+        ],
+      });
+      return;
+    }
+    if (tab === 'returns') {
+      const ra = returnAnalytics;
+      const condTotal = ra.conditionCounts.good + ra.conditionCounts.damaged + ra.conditionCounts.defective;
+      emit({
+        title: tabLabel,
+        periodLabel,
+        lang,
+        chips: [
+          { k: t('ret.statCredit'), v: fmtMoney(ra.creditTotal) },
+          { k: t('ret.statRefundCash'), v: fmtMoney(ra.refundCashTotal) },
+          { k: t('ret.statReturns'), v: String(ra.kindCounts.return) },
+          { k: t('ret.statExchanges'), v: String(ra.kindCounts.exchange) },
+        ],
+        tables: [
+          {
+            sectionTitle: t('rep.byMethod'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('ret.colMethod') },
+              { label: t('rep.recordsCol'), right: true },
+              { label: t('ret.statCredit'), right: true },
+              { label: t('ret.statRefundCash'), right: true },
+              { label: t('rep.dueSettled'), right: true },
+              { label: t('rep.exchangeApplied'), right: true },
+            ],
+            rows: ra.methodRows.map((m, i) => [
+              String(i + 1),
+              escHtml(refundMethodLabel(m.method, t)),
+              String(m.count),
+              fmtMoney(m.credit),
+              fmtMoney(m.cashBack),
+              fmtMoney(m.dueCredit),
+              fmtMoney(m.exchangeCredit),
+            ]),
+          },
+          {
+            sectionTitle: t('rep.byCondition'),
+            columns: [
+              { label: t('ret.condGood'), right: true },
+              { label: t('ret.condDamaged'), right: true },
+              { label: t('ret.condDefective'), right: true },
+              { label: t('bills.total'), right: true },
+            ],
+            rows: [[
+              String(ra.conditionCounts.good),
+              String(ra.conditionCounts.damaged),
+              String(ra.conditionCounts.defective),
+              String(condTotal),
+            ]],
+          },
+          {
+            sectionTitle: t('rep.topReturned'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('prod.name') },
+              { label: t('prod.qty'), right: true },
+              { label: t('ret.statCredit'), right: true },
+            ],
+            rows: ra.productRows.map((r, i) => [String(i + 1), escHtml(r.name), String(r.qty), fmtMoney(r.credit)]),
+          },
+          {
+            sectionTitle: t('rep.byReason'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('dmg.reason') },
+              { label: t('rep.recordsCol'), right: true },
+              { label: t('prod.qty'), right: true },
+              { label: t('ret.statCredit'), right: true },
+            ],
+            rows: ra.reasonRows.map((r, i) => [String(i + 1), escHtml(r.reason), String(r.count), String(r.qty), fmtMoney(r.credit)]),
+          },
+          {
+            sectionTitle: t('rep.recentRecords'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('ret.colNumber') },
+              { label: t('exp.date') },
+              { label: t('rep.kindCol') },
+              { label: t('ret.colBill') },
+              { label: t('ret.colCredit'), right: true },
+              { label: t('ret.colCash'), right: true },
+            ],
+            rows: periodReturns.slice(0, 20).map((r, i) => [
+              String(i + 1),
+              escHtml(r.number),
+              fmtDate(String(r.createdAt || '').slice(0, 10)),
+              escHtml(r.kind === 'exchange' ? t('ret.kindExchange') : t('ret.kindReturn')),
+              escHtml(r.billNumber || '—'),
+              fmtMoney(r.refundTotal || 0),
+              fmtMoney(r.refundCash || 0),
+            ]),
+          },
+        ],
+      });
+      return;
+    }
+    if (tab === 'damagedrep') {
+      const kinds: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged', 'return_damaged'];
+      const dp = dmgRep?.damagedProducts || [];
+      emit({
+        title: tabLabel,
+        periodLabel: `${t('rep.asOn')}: ${fmtDate(localDateStr())}`,
+        lang,
+        chips: [
+          { k: t('dmg.statUnits'), v: String(dmgRep?.totalDamagedQty ?? 0) },
+          { k: t('dmg.statProducts'), v: String(dp.length) },
+          { k: t('dmg.statValue'), v: fmtMoney(dmgRep?.damagedValue ?? 0) },
+          { k: t('dmg.statWriteOffs'), v: String(dmgRep?.kindCounts?.writeoff ?? 0) },
+        ],
+        tables: [
+          {
+            sectionTitle: t('rep.byKind'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('rep.status') },
+              { label: t('rep.movementsCol'), right: true },
+            ],
+            rows: kinds.map((k, i) => [String(i + 1), escHtml(dmgKindLabel(k, t)), String(dmgRep?.kindCounts?.[k] ?? 0)]),
+          },
+          {
+            sectionTitle: t('dmg.colProduct'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('prod.name') },
+              { label: t('prod.category') },
+              { label: t('dmg.colGood'), right: true },
+              { label: t('dmg.colDamaged'), right: true },
+              { label: t('dmg.colValue'), right: true },
+            ],
+            rows: dp.map((p, i) => [
+              String(i + 1),
+              escHtml(p.name),
+              escHtml(p.categoryName || '—'),
+              String(p.quantity || 0),
+              String(p.damagedQty || 0),
+              fmtMoney((p.damagedQty || 0) * (p.purchasePrice || 0)),
+            ]),
+          },
+          {
+            sectionTitle: t('dmg.movementsTitle'),
+            columns: [
+              { label: '#', width: '34px' },
+              { label: t('exp.date') },
+              { label: t('prod.name') },
+              { label: t('rep.status') },
+              { label: t('prod.qty'), right: true },
+              { label: t('dmg.prevNew') },
+            ],
+            rows: (dmgRep?.recentMovements || []).slice(0, 20).map((m, i) => [
+              String(i + 1),
+              fmtDate(String(m.createdAt || '').slice(0, 10)),
+              escHtml(m.productName || '—'),
+              escHtml(dmgKindLabel(m.kind, t)),
+              String(m.quantity || 0),
+              escHtml(`${m.previousDamaged}→${m.newDamaged}`),
+            ]),
           },
         ],
       });
@@ -1765,6 +2312,624 @@ export default function AdminReports() {
                         </Td>
                         <Td className="text-[var(--psa-muted)] max-w-60 truncate">{p.note || '—'}</Td>
                         <Td className="text-right tabular-nums font-semibold text-[#F04458]">− {fmtMoney(p.amount)}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AdminCard>
+        </>
+      )}
+
+      {/* ── PURCHASE ANALYTICS (Master PRD Phase 7, v2.69.0) ── */}
+      {tab === 'purchasewise' && (
+        <>
+          <div className="grid grid-cols-2 xl:grid-cols-5 gap-3 mb-4">
+            <StatCard icon={<ShoppingCart size={18} />} label={t('rep.totalPurchase')} value={fmtMoney(purchaseAnalytics.totals.value)} tone="orange" />
+            <StatCard icon={<ArrowDownToLine size={18} />} label={t('rep.inQty')} value={String(purchaseAnalytics.totals.qty)} tone="green" />
+            <StatCard icon={<ReceiptText size={18} />} label={t('rep.entriesCol')} value={String(purchaseAnalytics.totals.entries)} tone="slate" />
+            <StatCard icon={<UserCheck size={18} />} label={t('rep.supplierCount')} value={String(purchaseAnalytics.totals.suppliers)} tone="blue" />
+            <StatCard icon={<Boxes size={18} />} label={t('rep.productCount')} value={String(purchaseAnalytics.totals.products)} tone="amber" />
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-4 items-start">
+            <AdminCard
+              title={
+                <span>
+                  {t('rep.supplierWise')}
+                  <span className="block text-[11px] font-normal text-[var(--psa-muted)] mt-0.5">{t('rep.pwSub')}</span>
+                </span>
+              }
+              bodyClass="!p-0"
+              action={
+                purchaseAnalytics.supplierRows.length > 0 ? (
+                  <Btn variant="outline" size="sm" onClick={downloadPurchaseCsv} title={t('rep.downloadCsv')}>
+                    <Download size={14} />
+                    <span className="hidden sm:inline">{t('rep.downloadCsv')}</span>
+                  </Btn>
+                ) : undefined
+              }
+            >
+              {purchaseAnalytics.supplierRows.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<PackageSearch size={22} />} title={t('rep.noData')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[46vh] overflow-y-auto">
+                  <table className="w-full min-w-[560px]">
+                    <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                      <tr>
+                        <Th>#</Th>
+                        <Th>{t('po.supplier')}</Th>
+                        <Th className="text-right">{t('rep.entriesCol')}</Th>
+                        <Th className="text-right">{t('prod.qty')}</Th>
+                        <Th className="text-right">{t('rep.totalPurchase')}</Th>
+                        <Th>{t('rep.lastPurchase')}</Th>
+                        <Th className="text-right">{t('rep.productCount')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {purchaseAnalytics.supplierRows.map((r, i) => (
+                        <tr key={`${r.supplier}-${i}`} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)]">{r.supplier || t('rep.noSupplier')}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{r.entries}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#10B981]">{r.qty}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[var(--psa-ink)]">{fmtMoney(r.value)}</Td>
+                          <Td className="text-[var(--psa-muted)] whitespace-nowrap">{r.lastDate ? fmtDate(r.lastDate) : '—'}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{r.products}</Td>
+                        </tr>
+                      ))}
+                      <tr className="bg-[var(--psa-hover)] font-semibold">
+                        <Td />
+                        <Td className="font-bold text-[var(--psa-sub)]">{t('bills.grandTotal')}</Td>
+                        <Td className="text-right tabular-nums font-bold">{purchaseAnalytics.totals.entries}</Td>
+                        <Td className="text-right tabular-nums font-bold text-[#10B981]">{purchaseAnalytics.totals.qty}</Td>
+                        <Td className="text-right tabular-nums font-bold">{fmtMoney(purchaseAnalytics.totals.value)}</Td>
+                        <Td />
+                        <Td className="text-right tabular-nums font-bold">{purchaseAnalytics.totals.products}</Td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AdminCard>
+
+            <AdminCard title={t('rep.productWise')} bodyClass="!p-0">
+              {purchaseAnalytics.productRows.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<Boxes size={22} />} title={t('rep.noData')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[46vh] overflow-y-auto">
+                  <table className="w-full min-w-[420px]">
+                    <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                      <tr>
+                        <Th>#</Th>
+                        <Th>{t('prod.name')}</Th>
+                        <Th className="text-right">{t('prod.qty')}</Th>
+                        <Th className="text-right">{t('rep.totalPurchase')}</Th>
+                        <Th className="text-right">{t('rep.supplierCount')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {purchaseAnalytics.productRows.slice(0, 20).map((r, i) => (
+                        <tr key={r.productId} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)] max-w-52 truncate">{r.name}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#10B981]">{r.qty}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[var(--psa-ink)]">{fmtMoney(r.value)}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{r.suppliers}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AdminCard>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-4 items-start">
+            <AdminCard title={t('rep.dayWise')} bodyClass="!p-0">
+              {purchaseAnalytics.dayRows.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<ReceiptText size={22} />} title={t('rep.noData')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[40vh] overflow-y-auto">
+                  <table className="w-full min-w-[380px]">
+                    <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                      <tr>
+                        <Th>#</Th>
+                        <Th>{t('exp.date')}</Th>
+                        <Th className="text-right">{t('rep.entriesCol')}</Th>
+                        <Th className="text-right">{t('prod.qty')}</Th>
+                        <Th className="text-right">{t('rep.totalPurchase')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {purchaseAnalytics.dayRows.map((r, i) => (
+                        <tr key={r.date} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)] whitespace-nowrap">{fmtDate(r.date)}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{r.entries}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#10B981]">{r.qty}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[var(--psa-ink)]">{fmtMoney(r.value)}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AdminCard>
+
+            <AdminCard
+              title={
+                <span>
+                  {t('rep.poWise')}
+                  <span className="block text-[11px] font-normal text-[var(--psa-muted)] mt-0.5">{t('rep.allTime')}</span>
+                </span>
+              }
+              bodyClass="!p-0"
+            >
+              {poRows.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<PackageSearch size={22} />} title={t('rep.noData')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[40vh] overflow-y-auto">
+                  <table className="w-full min-w-[560px]">
+                    <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                      <tr>
+                        <Th>#</Th>
+                        <Th>{t('rep.poNo')}</Th>
+                        <Th>{t('po.supplier')}</Th>
+                        <Th>{t('rep.status')}</Th>
+                        <Th className="text-right">{t('po.orderedCol')}</Th>
+                        <Th className="text-right">{t('po.receivedCol')}</Th>
+                        <Th className="text-right">{t('po.damagedCol')}</Th>
+                        <Th className="text-right">{t('po.statValue')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {poRows.slice(0, 30).map((po, i) => (
+                        <tr key={po.id} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)] whitespace-nowrap">{po.poNumber}</Td>
+                          <Td className="text-[var(--psa-muted)] max-w-36 truncate">{po.supplier || '—'}</Td>
+                          <Td>
+                            <Badge tone={poStatusTone(po.status)}>{poStatusLabel(po.status, t)}</Badge>
+                          </Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{po.totalQty || 0}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#10B981]">{po.receivedQty || 0}</Td>
+                          <Td className={`text-right tabular-nums ${(po.damagedQty || 0) > 0 ? 'font-semibold text-[#F04458]' : 'text-[var(--psa-faint)]'}`}>{po.damagedQty || 0}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(po.totalCost || 0)}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AdminCard>
+          </div>
+
+          <AdminCard
+            title={
+              <span>
+                {t('rep.grnWise')}
+                <span className="block text-[11px] font-normal text-[var(--psa-muted)] mt-0.5">{t('rep.allTime')}</span>
+              </span>
+            }
+            bodyClass="!p-0"
+          >
+            {grnRows.length === 0 ? (
+              <div className="p-6">
+                <EmptyState icon={<PackageSearch size={22} />} title={t('rep.noData')} />
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[46vh] overflow-y-auto">
+                <table className="w-full min-w-[680px]">
+                  <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                    <tr>
+                      <Th>#</Th>
+                      <Th>{t('rep.grnNo')}</Th>
+                      <Th>{t('exp.date')}</Th>
+                      <Th>{t('po.supplier')}</Th>
+                      <Th>{t('rep.status')}</Th>
+                      <Th className="text-right">{t('po.receivedCol')}</Th>
+                      <Th className="text-right">{t('po.damagedCol')}</Th>
+                      <Th className="text-right">{t('rep.receivedValue')}</Th>
+                      <Th>{t('rep.invoiceNo')}</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {grnRows.slice(0, 30).map((g, i) => (
+                      <tr key={g.id} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                        <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                        <Td className="font-semibold text-[var(--psa-sub)] whitespace-nowrap">{g.receiptNumber}</Td>
+                        <Td className="text-[var(--psa-muted)] whitespace-nowrap">{fmtDate(String(g.createdAt || '').slice(0, 10))}</Td>
+                        <Td className="text-[var(--psa-muted)] max-w-36 truncate">{g.supplier || '—'}</Td>
+                        <Td>
+                          <Badge tone={g.status === 'confirmed' ? 'green' : 'slate'}>{g.status === 'confirmed' ? t('po.received') : t('po.draft')}</Badge>
+                        </Td>
+                        <Td className="text-right tabular-nums font-semibold text-[#10B981]">{g.totalReceivedQty || 0}</Td>
+                        <Td className={`text-right tabular-nums ${(g.totalDamagedQty || 0) > 0 ? 'font-semibold text-[#F04458]' : 'text-[var(--psa-faint)]'}`}>{g.totalDamagedQty || 0}</Td>
+                        <Td className="text-right tabular-nums font-semibold text-[var(--psa-ink)]">{fmtMoney(g.totalCost || 0)}</Td>
+                        <Td className="text-[var(--psa-muted)] whitespace-nowrap">{g.invoiceNo || '—'}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AdminCard>
+        </>
+      )}
+
+      {/* ── SALES BY STAFF (Master PRD Phase 7, v2.69.0 — createdBy attribution) ── */}
+      {tab === 'staffsales' && (
+        <>
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+            <StatCard icon={<TrendingUp size={18} />} label={t('rep.revenue')} value={fmtMoney(staffSales.totals.revenue)} tone="orange" />
+            <StatCard icon={<PiggyBank size={18} />} label={t('rep.totalProfit')} value={fmtMoney(staffSales.totals.profit)} tone={staffSales.totals.profit >= 0 ? 'green' : 'red'} />
+            <StatCard icon={<Boxes size={18} />} label={t('prod.qty')} value={String(staffSales.totals.qty)} tone="blue" />
+            <StatCard icon={<UserCheck size={18} />} label={t('staff.staffCount')} value={String(staffSales.totals.staff)} tone="slate" />
+          </div>
+          <AdminCard
+            title={
+              <span>
+                {t('rep.tab.staffsales')}
+                <span className="block text-[11px] font-normal text-[var(--psa-muted)] mt-0.5">{t('rep.ssSub')}</span>
+              </span>
+            }
+            bodyClass="!p-0"
+            action={
+              staffSales.rows.length > 0 ? (
+                <Btn variant="outline" size="sm" onClick={downloadStaffSalesCsv} title={t('rep.downloadCsv')}>
+                  <Download size={14} />
+                  <span className="hidden sm:inline">{t('rep.downloadCsv')}</span>
+                </Btn>
+              ) : undefined
+            }
+          >
+            {staffSales.rows.length === 0 ? (
+              <div className="p-6">
+                <EmptyState icon={<UserCheck size={22} />} title={t('rep.noData')} />
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[62vh] overflow-y-auto">
+                <table className="w-full min-w-[560px]">
+                  <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                    <tr>
+                      <Th>#</Th>
+                      <Th>{t('staff.name')}</Th>
+                      <Th className="text-right">{t('rep.salesCount')}</Th>
+                      <Th className="text-right">{t('prod.qty')}</Th>
+                      <Th className="text-right">{t('rep.revenue')}</Th>
+                      <Th className="text-right">{t('rep.totalCost')}</Th>
+                      <Th className="text-right">{t('rep.totalProfit')}</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {staffSales.rows.map((r, i) => (
+                      <tr key={`${r.name}-${i}`} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                        <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                        <Td className="font-semibold text-[var(--psa-sub)]">{r.name || '—'}</Td>
+                        <Td className="text-right tabular-nums text-[var(--psa-muted)]">{r.salesCount}</Td>
+                        <Td className="text-right tabular-nums font-semibold text-[#10B981]">{r.qty}</Td>
+                        <Td className="text-right tabular-nums font-semibold text-[var(--psa-ink)]">{fmtMoney(r.revenue)}</Td>
+                        <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(r.cost)}</Td>
+                        <Td className={`text-right tabular-nums font-semibold ${r.profit >= 0 ? 'text-[#10B981]' : 'text-[#F04458]'}`}>{fmtMoney(r.profit)}</Td>
+                      </tr>
+                    ))}
+                    <tr className="bg-[var(--psa-hover)] font-semibold">
+                      <Td />
+                      <Td className="font-bold text-[var(--psa-sub)]">{t('bills.grandTotal')}</Td>
+                      <Td className="text-right tabular-nums font-bold">{staffSales.totals.salesCount}</Td>
+                      <Td className="text-right tabular-nums font-bold text-[#10B981]">{staffSales.totals.qty}</Td>
+                      <Td className="text-right tabular-nums font-bold">{fmtMoney(staffSales.totals.revenue)}</Td>
+                      <Td className="text-right tabular-nums font-bold">{fmtMoney(staffSales.totals.cost)}</Td>
+                      <Td className={`text-right tabular-nums font-bold ${staffSales.totals.profit >= 0 ? 'text-[#10B981]' : 'text-[#F04458]'}`}>{fmtMoney(staffSales.totals.profit)}</Td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AdminCard>
+        </>
+      )}
+
+      {/* ── RETURNS & EXCHANGE ANALYTICS (Master PRD Phase 7, v2.69.0) ── */}
+      {tab === 'returns' && (
+        <>
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+            <StatCard icon={<Undo2 size={18} />} label={t('ret.statCredit')} value={fmtMoney(returnAnalytics.creditTotal)} tone="red" sub={`${t('ret.statReturns')} ${returnAnalytics.kindCounts.return} · ${t('ret.statExchanges')} ${returnAnalytics.kindCounts.exchange}`} />
+            <StatCard icon={<Wallet size={18} />} label={t('ret.statRefundCash')} value={fmtMoney(returnAnalytics.refundCashTotal)} tone="amber" />
+            <StatCard icon={<ArrowDownToLine size={18} />} label={t('rep.dueSettled')} value={fmtMoney(returnAnalytics.dueCreditTotal)} tone="blue" />
+            <StatCard icon={<ArrowLeftRight size={18} />} label={t('rep.exchangeApplied')} value={fmtMoney(returnAnalytics.exchangeCreditTotal)} tone="green" />
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-4 items-start">
+            <AdminCard
+              title={
+                <span>
+                  {t('rep.byMethod')}
+                  <span className="block text-[11px] font-normal text-[var(--psa-muted)] mt-0.5">{t('rep.retSub')}</span>
+                </span>
+              }
+              bodyClass="!p-0"
+              action={
+                returnAnalytics.methodRows.length > 0 ? (
+                  <Btn variant="outline" size="sm" onClick={downloadReturnsCsv} title={t('rep.downloadCsv')}>
+                    <Download size={14} />
+                    <span className="hidden sm:inline">{t('rep.downloadCsv')}</span>
+                  </Btn>
+                ) : undefined
+              }
+            >
+              {returnAnalytics.methodRows.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<Undo2 size={22} />} title={t('rep.noData')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[480px]">
+                    <thead className="bg-[var(--psa-hover)]">
+                      <tr>
+                        <Th>#</Th>
+                        <Th>{t('ret.colMethod')}</Th>
+                        <Th className="text-right">{t('rep.recordsCol')}</Th>
+                        <Th className="text-right">{t('ret.statCredit')}</Th>
+                        <Th className="text-right">{t('ret.statRefundCash')}</Th>
+                        <Th className="text-right">{t('rep.dueSettled')}</Th>
+                        <Th className="text-right">{t('rep.exchangeApplied')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {returnAnalytics.methodRows.map((m, i) => (
+                        <tr key={m.method} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)]">{refundMethodLabel(m.method, t)}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{m.count}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#F04458]">{fmtMoney(m.credit)}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#B45309]">{fmtMoney(m.cashBack)}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(m.dueCredit)}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(m.exchangeCredit)}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {periodReturns.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 px-4 pb-4 pt-3">
+                  <Badge tone="slate">{t('ret.condGood')}: {returnAnalytics.conditionCounts.good}</Badge>
+                  <Badge tone="orange">{t('ret.condDamaged')}: {returnAnalytics.conditionCounts.damaged}</Badge>
+                  <Badge tone="amber">{t('ret.condDefective')}: {returnAnalytics.conditionCounts.defective}</Badge>
+                </div>
+              )}
+            </AdminCard>
+
+            <AdminCard title={t('rep.topReturned')} bodyClass="!p-0">
+              {returnAnalytics.productRows.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<Boxes size={22} />} title={t('rep.noData')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[46vh] overflow-y-auto">
+                  <table className="w-full min-w-[380px]">
+                    <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                      <tr>
+                        <Th>#</Th>
+                        <Th>{t('prod.name')}</Th>
+                        <Th className="text-right">{t('prod.qty')}</Th>
+                        <Th className="text-right">{t('ret.statCredit')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {returnAnalytics.productRows.map((r, i) => (
+                        <tr key={r.productId} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)] max-w-52 truncate">{r.name}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#F04458]">{r.qty}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(r.credit)}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AdminCard>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-4 items-start">
+            <AdminCard title={t('rep.byReason')} bodyClass="!p-0">
+              {returnAnalytics.reasonRows.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<ReceiptText size={22} />} title={t('rep.noData')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[40vh] overflow-y-auto">
+                  <table className="w-full min-w-[380px]">
+                    <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                      <tr>
+                        <Th>#</Th>
+                        <Th>{t('dmg.reason')}</Th>
+                        <Th className="text-right">{t('rep.recordsCol')}</Th>
+                        <Th className="text-right">{t('prod.qty')}</Th>
+                        <Th className="text-right">{t('ret.statCredit')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {returnAnalytics.reasonRows.map((r, i) => (
+                        <tr key={`${r.reason}-${i}`} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)] max-w-52 truncate">{r.reason}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{r.count}</Td>
+                          <Td className="text-right tabular-nums text-[#F04458] font-semibold">{r.qty}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney(r.credit)}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AdminCard>
+
+            <AdminCard title={t('rep.recentRecords')} bodyClass="!p-0">
+              {periodReturns.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<Undo2 size={22} />} title={t('rep.noData')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[40vh] overflow-y-auto">
+                  <table className="w-full min-w-[560px]">
+                    <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                      <tr>
+                        <Th>{t('ret.colNumber')}</Th>
+                        <Th>{t('exp.date')}</Th>
+                        <Th>{t('rep.kindCol')}</Th>
+                        <Th>{t('ret.colBill')}</Th>
+                        <Th className="text-right">{t('ret.colCredit')}</Th>
+                        <Th className="text-right">{t('ret.colCash')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {periodReturns.slice(0, 20).map((r) => (
+                        <tr key={r.id} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="font-semibold text-[var(--psa-sub)] whitespace-nowrap">{r.number}</Td>
+                          <Td className="text-[var(--psa-muted)] whitespace-nowrap">{fmtDate(String(r.createdAt || '').slice(0, 10))}</Td>
+                          <Td>
+                            <Badge tone={r.kind === 'exchange' ? 'amber' : 'orange'}>{r.kind === 'exchange' ? t('ret.kindExchange') : t('ret.kindReturn')}</Badge>
+                          </Td>
+                          <Td className="text-[var(--psa-muted)] whitespace-nowrap">{r.billNumber || '—'}</Td>
+                          <Td className="text-right tabular-nums font-semibold text-[#F04458]">{fmtMoney(r.refundTotal || 0)}</Td>
+                          <Td className="text-right tabular-nums text-[#B45309]">{fmtMoney(r.refundCash || 0)}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AdminCard>
+          </div>
+        </>
+      )}
+
+      {/* ── DAMAGED / QUARANTINE REPORT (Master PRD Phase 7, v2.69.0 — R4 state) ── */}
+      {tab === 'damagedrep' && (
+        <>
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+            <StatCard icon={<PackageOpen size={18} />} label={t('dmg.statUnits')} value={String(dmgRep?.totalDamagedQty ?? 0)} tone="red" />
+            <StatCard icon={<Boxes size={18} />} label={t('dmg.statProducts')} value={String(dmgRep?.damagedProducts.length ?? 0)} tone="amber" />
+            <StatCard icon={<Wallet size={18} />} label={t('dmg.statValue')} value={fmtMoney(dmgRep?.damagedValue ?? 0)} tone="orange" />
+            <StatCard icon={<ReceiptText size={18} />} label={t('dmg.statWriteOffs')} value={String(dmgRep?.kindCounts?.writeoff ?? 0)} tone="slate" />
+          </div>
+
+          <div className="grid lg:grid-cols-3 gap-4 items-start">
+            <AdminCard
+              title={t('rep.byKind')}
+              bodyClass="!p-0"
+              action={
+                (dmgRep?.totalDamagedQty ?? 0) > 0 || (dmgRep?.recentMovements.length ?? 0) > 0 ? (
+                  <Btn variant="outline" size="sm" onClick={downloadDamagedCsv} title={t('rep.downloadCsv')}>
+                    <Download size={14} />
+                    <span className="hidden sm:inline">{t('rep.downloadCsv')}</span>
+                  </Btn>
+                ) : undefined
+              }
+            >
+              {(() => {
+                const kinds: DamagedMovementKind[] = ['to_damaged', 'restore', 'writeoff', 'receiving_damaged', 'return_damaged'];
+                const total = kinds.reduce((s, k) => s + (dmgRep?.kindCounts?.[k] ?? 0), 0);
+                if (total === 0) {
+                  return (
+                    <div className="p-6">
+                      <EmptyState icon={<PackageOpen size={22} />} title={t('dmg.empty')} />
+                    </div>
+                  );
+                }
+                return (
+                  <table className="w-full">
+                    <tbody>
+                      {kinds.map((k) => (
+                        <tr key={k} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="font-semibold text-[var(--psa-sub)]">{dmgKindLabel(k, t)}</Td>
+                          <Td className="text-right tabular-nums font-bold text-[var(--psa-ink)]">{dmgRep?.kindCounts?.[k] ?? 0}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </AdminCard>
+
+            <AdminCard title={t('dmg.colProduct')} className="lg:col-span-2" bodyClass="!p-0">
+              {(dmgRep?.damagedProducts.length ?? 0) === 0 ? (
+                <div className="p-6">
+                  <EmptyState icon={<PackageOpen size={22} />} title={t('dmg.empty')} body={t('dmg.emptyHint')} />
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-[46vh] overflow-y-auto">
+                  <table className="w-full min-w-[520px]">
+                    <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                      <tr>
+                        <Th>#</Th>
+                        <Th>{t('prod.name')}</Th>
+                        <Th>{t('prod.category')}</Th>
+                        <Th className="text-right">{t('dmg.colGood')}</Th>
+                        <Th className="text-right">{t('dmg.colDamaged')}</Th>
+                        <Th className="text-right">{t('dmg.colValue')}</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(dmgRep?.damagedProducts || []).map((p, i) => (
+                        <tr key={p.id} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                          <Td className="text-[var(--psa-faint)]">{i + 1}</Td>
+                          <Td className="font-semibold text-[var(--psa-sub)] max-w-48 truncate">{p.name}</Td>
+                          <Td className="text-[var(--psa-muted)]">{p.categoryName || '—'}</Td>
+                          <Td className="text-right tabular-nums text-[#10B981]">{p.quantity || 0}</Td>
+                          <Td className="text-right tabular-nums font-bold text-[#F04458]">{p.damagedQty || 0}</Td>
+                          <Td className="text-right tabular-nums text-[var(--psa-muted)]">{fmtMoney((p.damagedQty || 0) * (p.purchasePrice || 0))}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AdminCard>
+          </div>
+
+          <AdminCard title={t('dmg.movementsTitle')} bodyClass="!p-0">
+            {(dmgRep?.recentMovements.length ?? 0) === 0 ? (
+              <div className="p-6">
+                <EmptyState icon={<PackageOpen size={22} />} title={t('dmg.empty')} />
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[46vh] overflow-y-auto">
+                <table className="w-full min-w-[560px]">
+                  <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
+                    <tr>
+                      <Th>{t('exp.date')}</Th>
+                      <Th>{t('prod.name')}</Th>
+                      <Th>{t('rep.kindCol')}</Th>
+                      <Th className="text-right">{t('prod.qty')}</Th>
+                      <Th>{t('dmg.prevNew')}</Th>
+                      <Th>{t('dmg.reason')}</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(dmgRep?.recentMovements || []).map((m) => (
+                      <tr key={m.id} className="hover:bg-[var(--psa-row-hover)] transition-colors">
+                        <Td className="text-[var(--psa-muted)] whitespace-nowrap">{fmtDate(String(m.createdAt || '').slice(0, 10))}</Td>
+                        <Td className="font-semibold text-[var(--psa-sub)] max-w-44 truncate">{m.productName || '—'}</Td>
+                        <Td>
+                          <Badge tone={m.kind === 'restore' ? 'green' : m.kind === 'writeoff' ? 'red' : 'amber'}>{dmgKindLabel(m.kind, t)}</Badge>
+                        </Td>
+                        <Td className="text-right tabular-nums font-semibold">{m.quantity || 0}</Td>
+                        <Td className="text-[var(--psa-muted)] tabular-nums whitespace-nowrap">{m.previousDamaged}→{m.newDamaged}</Td>
+                        <Td className="text-[var(--psa-muted)] max-w-40 truncate">{m.reason || m.note || '—'}</Td>
                       </tr>
                     ))}
                   </tbody>

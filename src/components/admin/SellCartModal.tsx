@@ -705,6 +705,9 @@ export default function SellCartModal({
     paymentMethod: method,
     paidAmount: method === 'due' ? 0 : paidNow.trim() === '' ? undefined : Math.max(0, Number(paidNow) || 0),
     note,
+    // v2.69.0 PRD Phase 7 — sales attribution (same convention as the other
+    // admin money flows: AdminReturns/AdminPurchases/AdminDamaged use 'admin').
+    createdBy: 'admin',
   });
 
   // v2.35.0 audit: same-frame double-tap guard — two clicks before setBusy

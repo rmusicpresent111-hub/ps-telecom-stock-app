@@ -3263,6 +3263,306 @@ export async function getInventoryReportOffline(
   return { type: 'inventory', granularity: options?.granularity || 'daily', ...range, ...report };
 }
 
+// ============ MASTER PRD PHASE 7 — DASHBOARD, REPORTS & BUSINESS ANALYTICS (v2.69.0) ============
+// Pure report builders (same pattern as buildInventoryReport, v2.62.0): they
+// consume ALREADY-LOADED rows — no extra IndexedDB pass, no schema change, no
+// store write. Money figures reuse the canonical definitions (STOCK_IN rows
+// for purchase money, isRevenueSale + FIFO snapshot cost for sales money) so
+// a Phase-7 report can never disagree with the existing surfaces.
+
+export interface PurchaseSupplierRow {
+  /** Supplier name as written on the STOCK_IN row ('' = manual stock-in
+   *  without a supplier — the UI renders it as a dash). */
+  supplier: string;
+  entries: number;
+  qty: number;
+  value: number;
+  /** Latest purchase date of this supplier (local YYYY-MM-DD). */
+  lastDate: string;
+  /** Distinct products bought from this supplier in the period. */
+  products: number;
+}
+
+export interface PurchaseProductRow {
+  productId: string;
+  name: string;
+  qty: number;
+  value: number;
+  /** Distinct suppliers this product was bought from in the period. */
+  suppliers: number;
+}
+
+export interface PurchaseDayRow {
+  date: string;
+  entries: number;
+  qty: number;
+  value: number;
+}
+
+export interface PurchaseAnalytics {
+  supplierRows: PurchaseSupplierRow[];
+  productRows: PurchaseProductRow[];
+  dayRows: PurchaseDayRow[];
+  totals: { entries: number; qty: number; value: number; suppliers: number; products: number };
+}
+
+/**
+ * Master PRD Phase 7 — supplier/product/date-wise purchase analytics.
+ * Consumes the period's STOCK_IN rows (the canonical purchase feed: GRN
+ * receiving, manual stock-in, approved corrections and bill-cancel reversal
+ * rows are ALL physical arrivals). `value` = the row's booked totalAmount
+ * (qty × unitPrice at row time), never recomputed from today's prices.
+ */
+export function buildPurchaseAnalytics(txns: Transaction[]): PurchaseAnalytics {
+  const sup = new Map<string, PurchaseSupplierRow & { _set: Set<string> }>();
+  const prod = new Map<string, PurchaseProductRow & { _set: Set<string> }>();
+  const day = new Map<string, PurchaseDayRow>();
+
+  for (const t of txns) {
+    if (t.type !== 'STOCK_IN') continue;
+    const qty = Math.max(0, Math.floor(Number(t.quantity) || 0));
+    const value = Number(t.totalAmount) || 0;
+    const date = String(t.date || '').slice(0, 10);
+    const supplier = String(t.supplier || '').trim();
+
+    let s = sup.get(supplier);
+    if (!s) {
+      s = { supplier, entries: 0, qty: 0, value: 0, lastDate: '', products: 0, _set: new Set() };
+      sup.set(supplier, s);
+    }
+    s.entries += 1;
+    s.qty += qty;
+    s.value += value;
+    if (date && date > s.lastDate) s.lastDate = date;
+    s._set.add(t.productId);
+
+    let p = prod.get(t.productId);
+    if (!p) {
+      p = { productId: t.productId, name: t.product?.name || '—', qty: 0, value: 0, suppliers: 0, _set: new Set() };
+      prod.set(t.productId, p);
+    }
+    p.qty += qty;
+    p.value += value;
+    p._set.add(supplier);
+
+    if (date) {
+      let d = day.get(date);
+      if (!d) {
+        d = { date, entries: 0, qty: 0, value: 0 };
+        day.set(date, d);
+      }
+      d.entries += 1;
+      d.qty += qty;
+      d.value += value;
+    }
+  }
+
+  const supplierRows = [...sup.values()]
+    .map(({ _set, ...r }) => ({ ...r, products: _set.size }))
+    .sort((a, b) => b.value - a.value || b.qty - a.qty || a.supplier.localeCompare(b.supplier));
+  const productRows = [...prod.values()]
+    .map(({ _set, ...r }) => ({ ...r, suppliers: _set.size }))
+    .sort((a, b) => b.value - a.value || b.qty - a.qty || a.name.localeCompare(b.name));
+  const dayRows = [...day.values()].sort((a, b) => b.date.localeCompare(a.date));
+
+  return {
+    supplierRows,
+    productRows,
+    dayRows,
+    totals: {
+      entries: supplierRows.reduce((s, r) => s + r.entries, 0),
+      qty: supplierRows.reduce((s, r) => s + r.qty, 0),
+      value: supplierRows.reduce((s, r) => s + r.value, 0),
+      suppliers: supplierRows.length,
+      products: productRows.length,
+    },
+  };
+}
+
+export interface StaffSalesRow {
+  /** Acting user's display name from the SELL row (createdBy). '' = legacy
+   *  rows sold before staff attribution existed — the UI renders a dash. */
+  name: string;
+  salesCount: number;
+  qty: number;
+  revenue: number;
+  cost: number;
+  profit: number;
+}
+
+export interface StaffSalesReport {
+  rows: StaffSalesRow[];
+  totals: { salesCount: number; qty: number; revenue: number; cost: number; profit: number; staff: number };
+}
+
+/**
+ * Master PRD Phase 7 — sales attribution (createdBy). Consumes the period's
+ * transactions; only revenue-side rows (isRevenueSale) count, so
+ * cancelled/draft/correction rows can never inflate a staff member's sales.
+ * QTY AND COST ARE SIGNED (same convention as the sales/profit tab): a
+ * return-credit SELL row (quantity −q, total −credit, FIFO snapshot cost)
+ * carries its own createdBy, so each staff member's NET revenue/profit here
+ * reconciles EXACTLY with the canonical surfaces — the grand total can never
+ * disagree with the sales report.
+ */
+export function buildStaffSalesReport(txns: Transaction[], products: Product[]): StaffSalesReport {
+  const byStaff = new Map<string, StaffSalesRow>();
+  for (const t of txns) {
+    if (!isRevenueSale(t)) continue;
+    const name = String(t.createdBy || '').trim();
+    const q = Math.floor(Number(t.quantity) || 0);
+    const revenue = Number(t.totalAmount) || 0;
+    const cost = q * txnCostBasis(t, products);
+    let row = byStaff.get(name);
+    if (!row) {
+      row = { name, salesCount: 0, qty: 0, revenue: 0, cost: 0, profit: 0 };
+      byStaff.set(name, row);
+    }
+    row.salesCount += 1;
+    row.qty += q;
+    row.revenue += revenue;
+    row.cost += cost;
+    row.profit += revenue - cost;
+  }
+  const rows = [...byStaff.values()].sort((a, b) => b.revenue - a.revenue || b.qty - a.qty || a.name.localeCompare(b.name));
+  return {
+    rows,
+    totals: {
+      salesCount: rows.reduce((s, r) => s + r.salesCount, 0),
+      qty: rows.reduce((s, r) => s + r.qty, 0),
+      revenue: rows.reduce((s, r) => s + r.revenue, 0),
+      cost: rows.reduce((s, r) => s + r.cost, 0),
+      profit: rows.reduce((s, r) => s + r.profit, 0),
+      staff: rows.length,
+    },
+  };
+}
+
+export interface ReturnMethodRow {
+  method: ReturnRefundMethod;
+  count: number;
+  /** Σ refundTotal of the records settled this way. */
+  credit: number;
+  /** Σ refundCash — the money that actually went back to the customer. */
+  cashBack: number;
+  /** Σ dueCredit — credit that settled an outstanding due. */
+  dueCredit: number;
+  /** Σ exchangeCredit — credit applied as the exchange bill's discount. */
+  exchangeCredit: number;
+}
+
+export interface ReturnReasonRow {
+  reason: string;
+  count: number;
+  qty: number;
+  credit: number;
+}
+
+export interface ReturnProductRow {
+  productId: string;
+  name: string;
+  qty: number;
+  credit: number;
+}
+
+export interface ReturnAnalytics {
+  kindCounts: { return: number; exchange: number };
+  /** Records dated today (local) — feeds the dashboard tile. */
+  todayCount: number;
+  todayCredit: number;
+  conditionCounts: { good: number; damaged: number; defective: number };
+  creditTotal: number;
+  refundCashTotal: number;
+  dueCreditTotal: number;
+  exchangeCreditTotal: number;
+  methodRows: ReturnMethodRow[];
+  reasonRows: ReturnReasonRow[];
+  productRows: ReturnProductRow[];
+}
+
+/**
+ * Master PRD Phase 7 — return/exchange analytics. Consumes the period's
+ * returnExchange records (append-only credit notes; pass the pre-filtered
+ * list — listReturnExchangesOffline already sorts newest-first). Every Σ
+ * here mirrors what the ledger booked: creditTotal = refundCashTotal +
+ * dueCreditTotal + exchangeCreditTotal + exchange-leftover refunds.
+ */
+export function buildReturnAnalytics(records: ReturnExchange[]): ReturnAnalytics {
+  const today = localDateStr();
+  const methods = new Map<ReturnRefundMethod, ReturnMethodRow>();
+  const reasons = new Map<string, ReturnReasonRow>();
+  const prods = new Map<string, ReturnProductRow>();
+  const out: ReturnAnalytics = {
+    kindCounts: { return: 0, exchange: 0 },
+    todayCount: 0,
+    todayCredit: 0,
+    conditionCounts: { good: 0, damaged: 0, defective: 0 },
+    creditTotal: 0,
+    refundCashTotal: 0,
+    dueCreditTotal: 0,
+    exchangeCreditTotal: 0,
+    methodRows: [],
+    reasonRows: [],
+    productRows: [],
+  };
+
+  for (const r of records) {
+    const created = String(r.createdAt || '').slice(0, 10);
+    if (created === today) {
+      out.todayCount += 1;
+      out.todayCredit += Number(r.refundTotal) || 0;
+    }
+    if (r.kind === 'exchange') out.kindCounts.exchange += 1;
+    else out.kindCounts.return += 1;
+
+    out.creditTotal += Number(r.refundTotal) || 0;
+    out.refundCashTotal += Number(r.refundCash) || 0;
+    out.dueCreditTotal += Number(r.dueCredit) || 0;
+    out.exchangeCreditTotal += Number(r.exchangeCredit) || 0;
+
+    let m = methods.get(r.refundMethod);
+    if (!m) {
+      m = { method: r.refundMethod, count: 0, credit: 0, cashBack: 0, dueCredit: 0, exchangeCredit: 0 };
+      methods.set(r.refundMethod, m);
+    }
+    m.count += 1;
+    m.credit += Number(r.refundTotal) || 0;
+    m.cashBack += Number(r.refundCash) || 0;
+    m.dueCredit += Number(r.dueCredit) || 0;
+    m.exchangeCredit += Number(r.exchangeCredit) || 0;
+
+    for (const line of r.lines || []) {
+      const cond = line.condition === 'good' || line.condition === 'damaged' || line.condition === 'defective' ? line.condition : null;
+      if (cond) out.conditionCounts[cond] += Math.max(0, Math.floor(Number(line.quantity) || 0));
+
+      const reason = String(line.reason || '').trim();
+      if (reason) {
+        let rr = reasons.get(reason);
+        if (!rr) {
+          rr = { reason, count: 0, qty: 0, credit: 0 };
+          reasons.set(reason, rr);
+        }
+        rr.count += 1;
+        rr.qty += Math.max(0, Math.floor(Number(line.quantity) || 0));
+        rr.credit += Number(line.refundTotal) || 0;
+      }
+
+      let pr = prods.get(line.productId);
+      if (!pr) {
+        pr = { productId: line.productId, name: line.productName || '—', qty: 0, credit: 0 };
+        prods.set(line.productId, pr);
+      }
+      pr.qty += Math.max(0, Math.floor(Number(line.quantity) || 0));
+      pr.credit += Number(line.refundTotal) || 0;
+    }
+  }
+
+  out.methodRows = [...methods.values()].sort((a, b) => b.count - a.count || b.credit - a.credit);
+  out.reasonRows = [...reasons.values()].sort((a, b) => b.count - a.count || b.credit - a.credit);
+  out.productRows = [...prods.values()].sort((a, b) => b.qty - a.qty || b.credit - a.credit);
+  return out;
+}
+
 // ============ PROFILE (Local) ============
 
 export async function getProfileOffline(userId: string) {
@@ -3741,6 +4041,10 @@ export async function createCartBillOffline(data: {
   paidAmount?: number;
   note?: string;
   date?: string;
+  /** v2.69.0 PRD Phase 7 — sales attribution: the acting user's display name
+   *  stamped onto every SELL row this checkout mints (staff reports read it).
+   *  Additive optional — legacy callers omit it, rows decode byte-identical. */
+  createdBy?: string;
 }): Promise<{ bill: Bill }> {
   if (!data.entries.length) throw new Error('Cart is empty');
 
@@ -3867,6 +4171,7 @@ export async function createCartBillOffline(data: {
         date,
         userId: data.userId,
         createdAt: now,
+        ...(data.createdBy ? { createdBy: String(data.createdBy).trim().slice(0, 100) } : {}),
         product: {
           id: product.id,
           name: product.name,
@@ -4403,6 +4708,9 @@ export async function confirmDraftBillOffline(
         date,
         userId,
         createdAt: now,
+        // v2.69.0 PRD Phase 7 — draft confirms attribute their SELL rows too
+        // (opts.actor already reached the audit log; now it reaches the row).
+        ...(opts?.actor ? { createdBy: String(opts.actor).trim().slice(0, 100) } : {}),
         product: {
           id: fresh.id,
           name: fresh.name,
