@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Label PDF Repro Harness</title>
+<script src="/vendor/jsbarcode.min.js"></script>
+<script src="/vendor/html2canvas.min.js"></script>
+<script src="/vendor/jspdf.umd.min.js"></script>
+<style>body{font-family:Arial;background:#eee;padding:16px}#log{white-space:pre-wrap;font:12px monospace;background:#fff;padding:8px;max-height:220px;overflow:auto}</style>
+</head>
+<body>
+<h3>Label PDF repro harness</h3>
+<div id="log"></div>
+<script>
+const LOG = document.getElementById('log');
+function log(s){ LOG.textContent += s + "\n"; }
+
+// ════════ VERBATIM COPIES from src/lib/label-service.ts (v2.73.0) ════════
+const LABEL_SIZES = {
+  small: { wMm: 38, hMm: 19 },
+  medium: { wMm: 50, hMm: 30 },
+  large: { wMm: 60, hMm: 40 },
+  narrow5025: { wMm: 50, hMm: 25 },
+  square4030: { wMm: 40, hMm: 30 },
+  custom: { wMm: 50, hMm: 25 },
+};
+const CUSTOM_SIZE_LIMITS = { w: [15, 210], h: [12, 150], margin: [0, 20], gap: [0, 10] };
+function clampCustomSize(c) {
+  const num = (v, lo, hi, dflt) => { const n = Number(v); if (!Number.isFinite(n)) return dflt; return Math.min(hi, Math.max(lo, n)); };
+  return {
+    wMm: num(c?.wMm, 15, 210, 50),
+    hMm: num(c?.hMm, 12, 150, 25),
+    marginMm: num(c?.marginMm, 0, 20, 3),
+    gapMm: num(c?.gapMm, 0, 10, 2),
+  };
+}
+function sizeDims(size, custom) {
+  if (size === 'custom' && custom) { const c = clampCustomSize(custom); return { wMm: c.wMm, hMm: c.hMm }; }
+  return LABEL_SIZES[size];
+}
+function labelGrid(size, custom) {
+  const { wMm, hMm } = sizeDims(size, custom);
+  const c = size === 'custom' && custom ? clampCustomSize(custom) : null;
+  const margin = c ? c.marginMm : 10;
+  const gap = c ? c.gapMm : 2;
+  const pageW = 210, pageH = 297;
+  const cols = Math.max(1, Math.floor((pageW - 2 * margin + gap) / (wMm + gap)));
+  const rows = Math.max(1, Math.floor((pageH - 2 * margin + gap) / (hMm + gap)));
+  return { cols, rows, perPage: cols * rows, margin, gap };
+}
+function escHtml(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function moneyStr(n) { const v = Number(n || 0); return '₹' + v.toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
+function cardInnerHtml(card, opts) {
+  const shop = opts.showShop && opts.shopName ? `<div class="lc-shop">${escHtml(opts.shopName)}</div>` : '';
+  const price = opts.showPrice && card.price !== undefined ? `<div class="lc-price">${escHtml(moneyStr(card.price))}</div>` : '';
+  const codeText = card.code.length > 28 ? `${card.code.slice(0, 27)}…` : card.code;
+  return `
+    ${shop}
+    <div class="lc-name" title="${escHtml(card.productName)}">${escHtml(card.productName)}</div>
+    <div class="lc-body">
+      <img class="lc-img ${card.kind === 'qr' ? 'lc-qr' : 'lc-bar'}" src="${escHtml(card.imageDataUrl)}" alt="code" />
+      <div class="lc-side">${price}<div class="lc-code">${escHtml(codeText)}</div></div>
+    </div>`;
+}
+function cardCss(pxPerMm) {
+  return `
+    .ps-label-card { box-sizing: border-box; background: #ffffff; color: #111111;
+      border: 1px dotted #b9b9b9; overflow: hidden; display: flex; flex-direction: column;
+      font-family: 'Noto Sans Bengali', 'Hind Siliguri', -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; }
+    .ps-label-card .lc-shop { font-size: ${Math.max(7, 2.4 * pxPerMm)}px; font-weight: 700; letter-spacing: .2px;
+      color: #374151; padding: ${0.8 * pxPerMm}px ${1.5 * pxPerMm}px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ps-label-card .lc-name { font-size: ${Math.max(8, 2.8 * pxPerMm)}px; font-weight: 800; line-height: 1.15;
+      padding: ${0.8 * pxPerMm}px ${1.5 * pxPerMm}px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; }
+    .ps-label-card .lc-body { flex: 1 1 auto; display: flex; align-items: center; gap: ${1 * pxPerMm}px;
+      padding: ${0.6 * pxPerMm}px ${1.5 * pxPerMm}px ${0.8 * pxPerMm}px; min-height: 0; }
+    .ps-label-card .lc-img { display: block; max-width: 100%; object-fit: contain; }
+    .ps-label-card .lc-bar { height: 100%; width: 72%; }
+    .ps-label-card .lc-qr { height: 100%; width: auto; }
+    .ps-label-card .lc-side { flex: 1 1 auto; min-width: 0; text-align: right; display: flex; flex-direction: column;
+      justify-content: center; gap: ${0.6 * pxPerMm}px; }
+    .ps-label-card .lc-price { font-size: ${Math.max(9, 3.2 * pxPerMm)}px; font-weight: 800; color: #111111; white-space: nowrap; }
+    .ps-label-card .lc-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: ${Math.max(7, 2.2 * pxPerMm)}px; color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  `;
+}
+function resolveBarcodeFormat(code) {
+  const c = String(code || '').trim();
+  if (/^\d{13}$/.test(c) && validEan13(c)) return 'EAN13';
+  if (/^\d{12}$/.test(c)) return 'UPC';
+  if (/^\d{8}$/.test(c) || /^\d{7}$/.test(c)) return 'EAN8';
+  return 'CODE128';
+}
+function validEan13(code) {
+  if (!/^\d{13}$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(code[i]) * (i % 2 === 0 ? 1 : 3);
+  return (10 - (sum % 10)) % 10 === Number(code[12]);
+}
+function barcodeDataUrlFmt(code, opts) {
+  const fmt = resolveBarcodeFormat(code);
+  if (fmt !== 'CODE128') {
+    try {
+      const canvas = document.createElement('canvas');
+      JsBarcode(canvas, code, {
+        format: fmt, width: opts?.width ?? 2, height: opts?.height ?? 60,
+        displayValue: true, fontSize: 14, fontOptions: 'bold', textMargin: 2, margin: 6,
+        background: '#ffffff', lineColor: '#111111',
+      });
+      return canvas.toDataURL('image/png');
+    } catch (e) { /* fall through */ }
+  }
+  return barcodeDataUrl(code, opts);
+}
+function barcodeDataUrl(code, opts) {
+  const canvas = document.createElement('canvas');
+  JsBarcode(canvas, code, {
+    format: 'CODE128', width: opts?.width ?? 2, height: opts?.height ?? 60,
+    displayValue: true, fontSize: 14, fontOptions: 'bold', textMargin: 2, margin: 6,
+    background: '#ffffff', lineColor: '#111111',
+  });
+  return canvas.toDataURL('image/png');
+}
+function expandCards(cards) {
+  const out = [];
+  for (const c of cards) {
+    const n = Math.max(1, Math.min(99, Math.floor(Number(c.copies) || 1)));
+    for (let i = 0; i < n; i++) out.push(c);
+  }
+  return out;
+}
+// ════════ END VERBATIM COPIES ════════
+
+const PX = 3.7795;
+async function saveFile(name, b64) {
+  const r = await fetch('/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, b64 }) });
+  if (!r.ok) throw new Error('save failed ' + name);
+}
+
+/** EXACT port of downloadLabelPdf, except pdf.save → POST /save + card png capture. */
+async function reproDownloadLabelPdf(opts) {
+  const [{ jsPDF }] = [window.jspdf];
+  const { wMm, hMm } = sizeDims(opts.size, opts.custom);
+  const expanded = expandCards(opts.cards);
+  if (expanded.length === 0) throw new Error('No labels to print');
+
+  const stage = document.createElement('div');
+  stage.setAttribute('aria-hidden', 'true');
+  stage.style.cssText = 'position:fixed;left:-10000px;top:0;z-index:-1;background:#ffffff;';
+  const style = document.createElement('style');
+  style.textContent = cardCss(PX);
+  stage.appendChild(style);
+  document.body.appendChild(stage);
+
+  try {
+    try { await document.fonts.ready; } catch (e) {}
+    await new Promise((r) => setTimeout(r, 120));
+
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+    const grid = labelGrid(opts.size, opts.custom);
+    const margin = grid.margin, gap = grid.gap;
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    const usableW = Math.min(pageW, 210) - 2 * margin;
+    const effectiveGap = usableW - grid.cols * wMm > 0 ? gap : 0;
+
+    let pages = 0;
+    for (let i = 0; i < expanded.length; i++) {
+      const idxInPage = i % grid.perPage;
+      if (idxInPage === 0) { if (pages > 0) pdf.addPage(); pages += 1; }
+      const col = idxInPage % grid.cols;
+      const row = Math.floor(idxInPage / grid.cols);
+      const x = margin + col * (wMm + effectiveGap);
+      const y = margin + row * (hMm + gap);
+
+      const card = expanded[i];
+      const el = document.createElement('div');
+      el.className = 'ps-label-card';
+      el.style.width = `${Math.round(wMm * PX)}px`;
+      el.style.height = `${Math.round(hMm * PX)}px`;
+      el.innerHTML = cardInnerHtml(card, opts);
+      stage.appendChild(el);
+
+      const canvas = await html2canvas(el, { scale: 3, backgroundColor: '#ffffff', logging: false });
+      if (i === 0) await saveFile(`card-${opts.size}.png`, canvas.toDataURL('image/png').split(',')[1]);
+      const data = canvas.toDataURL('image/jpeg', 0.95);
+      pdf.addImage(data, 'JPEG', x, y, wMm, hMm, undefined, 'FAST');
+      el.remove();
+    }
+
+    const b64 = pdf.output('datauristring').split(',')[1];
+    await saveFile(`pdf-${opts.size}.pdf`, b64);
+    return { pages, labels: expanded.length };
+  } finally {
+    stage.remove();
+  }
+}
+
+async function main() {
+  log('generating barcode images…');
+  const bcEan = barcodeDataUrlFmt('8901234567890');
+  await saveFile('raw-ean13.png', bcEan.split(',')[1]);
+  const bcCode = barcodeDataUrlFmt('PST-MY5IMGCA-3R');
+  await saveFile('raw-code128.png', bcCode.split(',')[1]);
+  log('images done (ean13 + code128 saved)');
+
+  const cards = [
+    { productName: 'Samsung Charger 25W', price: 150, code: '8901234567890', kind: 'barcode', imageDataUrl: bcEan, copies: 2 },
+    { productName: 'Redmi Note 12 Pro Cover', price: 350, code: 'PST-MY5IMGCA-3R', kind: 'barcode', imageDataUrl: bcCode, copies: 2 },
+    { productName: 'Bluetooth Headphone Wireless Over Ear X-2000 Pro Max Ultra', price: 2499, code: '6901234567892', kind: 'barcode', imageDataUrl: barcodeDataUrlFmt('6901234567892'), copies: 1 },
+  ];
+  const opts = { shopName: 'PS TELECOM', lang: 'bn', showPrice: true, showShop: true };
+  const customCfg = { wMm: 50, hMm: 25, marginMm: 3, gapMm: 2 };
+
+  for (const size of ['small', 'medium', 'large', 'narrow5025', 'square4030', 'custom']) {
+    const res = await reproDownloadLabelPdf({ ...opts, cards, size, custom: customCfg });
+    log(`pdf-${size}.pdf → ${res.pages} page(s), ${res.labels} labels`);
+  }
+  log('ALL DONE ✓');
+  window.DONE = true;
+}
+main().catch((e) => { log('ERROR: ' + (e && e.stack || e)); window.DONE = true; window.FAILED = true; });
+</script>
+</body>
+</html>

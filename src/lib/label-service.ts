@@ -438,76 +438,212 @@ export function printSingleLabelCard(opts: LabelSheetOpts & { filenameTitle?: st
   return { printed: 1 };
 }
 
+// ── canvas card raster (v2.74.0 — html2canvas-free PDF path) ─────
+
+/**
+ * v2.74.0 OWNER FIX ("label pdf download korle label er uporer number kete
+ * jachhe, label size gulo kaj korchena"): the old PDF path rasterized each
+ * card with html2canvas. Inside the app environment html2canvas mis-positions
+ * TEXT vertically (its own layout painter shifts text rows ~9px up relative
+ * to the card box) — every downloaded label came out with the shop name /
+ * product name cut in half at the TOP edge, on EVERY size preset. The same
+ * card markup renders perfectly in the browser and in the print dialog, so
+ * the DOM/CSS was never the problem — the rasterizer was.
+ *
+ * The PDF path now paints each card DIRECTLY on a Canvas2D (deterministic
+ * x/y — nothing can shift), keeping the exact same card look as the DOM
+ * card: shop row, name row, code image (contain-fit), price + code column
+ * and the dotted cut border. Bangla/Hindi names are drawn by the browser's
+ * native canvas text shaper (complex-script safe). NO html2canvas, NO DOM
+ * stage — sizes now render mm-exact on every preset.
+ */
+
+const CARD_FONT_STACK = "'Noto Sans Bengali', 'Hind Siliguri', Arial, sans-serif";
+const CARD_MONO_STACK = `ui-monospace, SFMono-Regular, Menlo, monospace`;
+
+/** Decode a data-URL code image (never rejects — a bad image just skips). */
+function loadCardImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/** Draw `text` right-/left-aligned, ellipsising when wider than maxW. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
+  if (ctx.measureText(text).width <= maxW) return text;
+  let lo = text;
+  while (lo.length > 1) {
+    lo = lo.slice(0, -1);
+    const t = `${lo}…`;
+    if (ctx.measureText(t).width <= maxW) return t;
+  }
+  return '';
+}
+
+/**
+ * Paint ONE label card on a fresh canvas — the PDF raster of one sticker.
+ * Layout mirrors the DOM card (cardCss/cardInnerHtml) so the PDF matches the
+ * on-screen preview and the A4 print sheet.
+ */
+async function renderLabelCardCanvas(
+  card: LabelCardSpec,
+  opts: LabelSheetOpts,
+  wMm: number,
+  hMm: number,
+  scale: number,
+): Promise<HTMLCanvasElement | null> {
+  if (typeof document === 'undefined') return null;
+  const PX = 3.7795; // 96dpi mm→px — same unit the DOM card CSS uses
+  const W = Math.round(wMm * PX);
+  const H = Math.round(hMm * PX);
+  if (W < 8 || H < 8) return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(W * scale);
+  canvas.height = Math.round(H * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.scale(scale, scale);
+
+  // paper + dotted cut border (same look as the DOM card)
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#b9b9b9';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([2, 2]);
+  ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+  ctx.setLineDash([]);
+
+  const padX = 1.5 * PX;
+  const padTop = 0.8 * PX;
+  const shopFs = Math.max(7, 2.4 * PX);
+  const nameFs = Math.max(8, 2.8 * PX);
+  const priceFs = Math.max(9, 3.2 * PX);
+  const codeFs = Math.max(7, 2.2 * PX);
+  const colGap = 1 * PX;
+  const sideGap = 0.6 * PX;
+  const availW = W - 2 - 2 * padX; // inside the 1px border
+
+  let y = 1 + padTop;
+  ctx.textBaseline = 'top';
+  try { (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0.2px'; } catch { /* older engines */ }
+
+  // shop row
+  if (opts.showShop && opts.shopName) {
+    ctx.fillStyle = '#374151';
+    ctx.font = `700 ${shopFs}px ${CARD_FONT_STACK}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(fitText(ctx, opts.shopName, availW), 1 + padX, y);
+    y += shopFs * 1.3;
+  }
+
+  // product name row
+  ctx.fillStyle = '#111111';
+  ctx.font = `800 ${nameFs}px ${CARD_FONT_STACK}`;
+  ctx.textAlign = 'left';
+  ctx.fillText(fitText(ctx, card.productName, availW), 1 + padX, y);
+  y += nameFs * 1.15;
+
+  // body = code image + (price / code) column
+  const bodyTop = y + 0.6 * PX;
+  const bodyH = Math.max(8, H - 1 - 0.8 * PX - bodyTop);
+  const bodyW = availW;
+
+  const showPrice = opts.showPrice && card.price !== undefined;
+  const priceText = showPrice ? moneyStr(card.price) : '';
+  const codeText = card.code.length > 28 ? `${card.code.slice(0, 27)}…` : card.code;
+
+  ctx.font = `800 ${priceFs}px ${CARD_FONT_STACK}`;
+  const priceW = showPrice ? ctx.measureText(priceText).width : 0;
+  ctx.font = `${codeFs}px ${CARD_MONO_STACK}`;
+  const codeW = ctx.measureText(codeText).width;
+  const sideW = Math.max(priceW, codeW);
+
+  // image box: barcode 72% of body width (DOM rule) unless the side column
+  // needs more room; QR is square and sized to the body height.
+  let imgBoxW = Math.min(card.kind === 'qr' ? bodyW * 0.5 : bodyW * 0.72, bodyW - sideW - colGap);
+  if (imgBoxW < 10) { imgBoxW = bodyW; }
+
+  const img = await loadCardImage(card.imageDataUrl);
+  if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    const fit = Math.min(imgBoxW / img.naturalWidth, bodyH / img.naturalHeight);
+    const dw = img.naturalWidth * fit;
+    const dh = img.naturalHeight * fit;
+    ctx.drawImage(img, 1 + padX, bodyTop + (bodyH - dh) / 2, dw, dh);
+  }
+
+  // side column — right-aligned, vertically centred against the image
+  if (sideW < bodyW - 10) {
+    const sideX = W - 1 - padX;
+    const sideH = (showPrice ? priceFs * 1.2 : 0) + (showPrice ? sideGap : 0) + codeFs * 1.2;
+    let sy = bodyTop + Math.max(0, (bodyH - sideH) / 2);
+    if (showPrice) {
+      ctx.fillStyle = '#111111';
+      ctx.font = `800 ${priceFs}px ${CARD_FONT_STACK}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(fitText(ctx, priceText, availW - imgBoxW - colGap), sideX, sy);
+      sy += priceFs * 1.2 + sideGap;
+    }
+    ctx.fillStyle = '#4b5563';
+    ctx.font = `${codeFs}px ${CARD_MONO_STACK}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(fitText(ctx, codeText, availW - imgBoxW - colGap), sideX, sy);
+  }
+
+  try { (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = '0px'; } catch { /* ignore */ }
+  return canvas;
+}
+
 // ── PDF download (jsPDF — real .pdf, Android WebView friendly) ──
 
 /**
- * Download the label sheet as a REAL A4 PDF: every card is rasterized
- * individually (Bangla-safe via html2canvas) and placed at exact millimetre
- * grid coordinates — a ready-to-print sticker sheet.
+ * Download the label sheet as a REAL A4 PDF: every card is rasterized on its
+ * own Canvas2D (v2.74.0 — deterministic, Bangla-safe via the native canvas
+ * text shaper) and placed at exact millimetre grid coordinates — a
+ * ready-to-print sticker sheet.
  */
 export async function downloadLabelPdf(opts: LabelSheetOpts & { filename: string }): Promise<{ pages: number; labels: number; skipped: number }> {
   if (typeof window === 'undefined') throw new Error('PDF only works in the app');
-  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-    import('html2canvas'),
-    import('jspdf'),
-  ]);
+  const { jsPDF } = await import('jspdf');
 
   const { wMm, hMm } = sizeDims(opts.size, opts.custom);
   const { expanded, skipped } = expandCapped(opts.cards);
   if (expanded.length === 0) throw new Error('No labels to print');
 
-  const PX = 3.7795; // 96dpi mm→px
-  const stage = document.createElement('div');
-  stage.setAttribute('aria-hidden', 'true');
-  stage.style.cssText = 'position:fixed;left:-10000px;top:0;z-index:-1;background:#ffffff;';
-  const style = document.createElement('style');
-  style.textContent = cardCss(PX);
-  stage.appendChild(style);
-  document.body.appendChild(stage);
+  try { await document.fonts.ready; } catch { /* font API unavailable */ }
+  await new Promise((r) => setTimeout(r, 60)); // let webfonts settle
 
-  try {
-    try { await document.fonts.ready; } catch { /* font API unavailable */ }
-    await new Promise((r) => setTimeout(r, 120)); // images/layout settle
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const grid = labelGrid(opts.size, opts.custom);
+  const margin = grid.margin, gap = grid.gap;
+  const pageW = pdf.internal.pageSize.getWidth();
+  const pageH = pdf.internal.pageSize.getHeight();
+  const usableW = Math.min(pageW, 210) - 2 * margin;
+  const effectiveGap = usableW - grid.cols * wMm > 0 ? gap : 0;
 
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
-    const grid = labelGrid(opts.size, opts.custom);
-    const margin = grid.margin, gap = grid.gap;
-    const pageW = pdf.internal.pageSize.getWidth();
-    const pageH = pdf.internal.pageSize.getHeight();
-    const usableW = Math.min(pageW, 210) - 2 * margin;
-    const effectiveGap = usableW - grid.cols * wMm > 0 ? gap : 0;
-
-    let pages = 0;
-    for (let i = 0; i < expanded.length; i++) {
-      const idxInPage = i % grid.perPage;
-      if (idxInPage === 0) {
-        if (pages > 0) pdf.addPage();
-        pages += 1;
-      }
-      const col = idxInPage % grid.cols;
-      const row = Math.floor(idxInPage / grid.cols);
-      const x = margin + col * (wMm + effectiveGap);
-      const y = margin + row * (hMm + gap);
-
-      const card = expanded[i];
-      const el = document.createElement('div');
-      el.className = 'ps-label-card';
-      el.style.width = `${Math.round(wMm * PX)}px`;
-      el.style.height = `${Math.round(hMm * PX)}px`;
-      el.innerHTML = cardInnerHtml(card, opts);
-      stage.appendChild(el);
-
-      const canvas = await html2canvas(el, { scale: 3, backgroundColor: '#ffffff', logging: false });
-      const data = canvas.toDataURL('image/jpeg', 0.95);
-      pdf.addImage(data, 'JPEG', x, y, wMm, hMm, undefined, 'FAST');
-      el.remove();
+  let pages = 0;
+  for (let i = 0; i < expanded.length; i++) {
+    const idxInPage = i % grid.perPage;
+    if (idxInPage === 0) {
+      if (pages > 0) pdf.addPage();
+      pages += 1;
     }
+    const col = idxInPage % grid.cols;
+    const row = Math.floor(idxInPage / grid.cols);
+    const x = margin + col * (wMm + effectiveGap);
+    const y = margin + row * (hMm + gap);
 
-    pdf.save(opts.filename);
-    return { pages, labels: expanded.length, skipped };
-  } finally {
-    stage.remove();
+    const canvas = await renderLabelCardCanvas(expanded[i], opts, wMm, hMm, 3);
+    if (!canvas) continue;
+    const data = canvas.toDataURL('image/jpeg', 0.95);
+    pdf.addImage(data, 'JPEG', x, y, wMm, hMm, undefined, 'FAST');
   }
+
+  pdf.save(opts.filename);
+  return { pages, labels: expanded.length, skipped };
 }
 
 // ── screen helpers ──────────────────────────────────────────────
