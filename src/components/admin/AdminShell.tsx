@@ -54,6 +54,7 @@ import {
   PackageOpen,
   QrCode,
   Undo2,
+  Tags,
 } from 'lucide-react';
 import { ensureDefaultUser, DEFAULT_USER_ID } from '@/lib/local-auth';
 import { APP_VERSION } from '@/lib/app-version'; // v2.33.0: footer version no longer hardcoded
@@ -84,6 +85,7 @@ import AdminReports from './AdminReports';
 import AdminBillSettings from './AdminBillSettings';
 import AdminSync from './AdminSync';
 import AdminPurchases from './AdminPurchases';
+import AdminLabels from './AdminLabels';
 import AdminDamaged from './AdminDamaged';
 import AdminSerials from './AdminSerials';
 import AdminReturns from './AdminReturns';
@@ -98,6 +100,7 @@ const NAV: { key: AdminSection; icon: React.ComponentType<{ size?: number | stri
   { key: 'invest', icon: Sprout, navKey: 'nav.invest' },
   { key: 'products', icon: Package, navKey: 'nav.products' },
   { key: 'purchases', icon: Truck, navKey: 'nav.purchases' }, // v2.64.0 — Master PRD Phase 2
+  { key: 'labels', icon: Tags, navKey: 'nav.labels' }, // v2.71.0 — Master PRD Phase 3 Label Printing Center (owner order)
   { key: 'damaged', icon: PackageOpen, navKey: 'nav.damaged' }, // v2.66.0 — Master PRD Phase 4
   { key: 'serials', icon: QrCode, navKey: 'nav.serials' }, // v2.68.0 — Master PRD Phase 6
   { key: 'returns', icon: Undo2, navKey: 'nav.returns' }, // v2.68.0 — Master PRD Phase 6
@@ -116,7 +119,7 @@ const NAV: { key: AdminSection; icon: React.ComponentType<{ size?: number | stri
 /** v2.51.0 — logical sidebar groups. EVERY one of the 14 sections stays. */
 const NAV_GROUPS: { labelKey: string; keys: AdminSection[] }[] = [
   { labelKey: 'grp.overview', keys: ['dashboard'] },
-  { labelKey: 'grp.business', keys: ['cash', 'invest', 'products', 'purchases', 'damaged', 'serials', 'returns', 'categories'] },
+  { labelKey: 'grp.business', keys: ['cash', 'invest', 'products', 'purchases', 'labels', 'damaged', 'serials', 'returns', 'categories'] },
   { labelKey: 'grp.sales', keys: ['bills', 'due', 'parties'] },
   { labelKey: 'grp.finance', keys: ['expenses', 'extraincome', 'staff'] },
   { labelKey: 'grp.system', keys: ['reports', 'billsettings', 'sync'] },
@@ -130,6 +133,7 @@ const SECTION_TITLE: Record<AdminSection, string> = {
   invest: 'nav.invest',
   products: 'nav.products',
   purchases: 'nav.purchases', // v2.64.0 — Master PRD Phase 2
+  labels: 'nav.labels', // v2.71.0 — Master PRD Phase 3 Label Printing Center
   damaged: 'nav.damaged', // v2.66.0 — Master PRD Phase 4
   serials: 'nav.serials', // v2.68.0 — Master PRD Phase 6
   returns: 'nav.returns', // v2.68.0 — Master PRD Phase 6
@@ -921,6 +925,7 @@ function AdminShellInner() {
           {section === 'invest' && <AdminInvest />}
           {section === 'products' && <AdminProducts onQuickSell={(p) => openQuickSell(p)} />}
           {section === 'purchases' && <AdminPurchases />}
+          {section === 'labels' && <AdminLabels />}
           {section === 'damaged' && <AdminDamaged />}
           {section === 'serials' && <AdminSerials />}
           {section === 'returns' && <AdminReturns />}

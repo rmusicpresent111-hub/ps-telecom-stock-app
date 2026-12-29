@@ -554,7 +554,11 @@ export default function AdminDashboard({
               </span>
             </span>
           </button>
-          <div className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3">
+          <button
+            type="button"
+            onClick={() => goSection('labels')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-3 text-left psa-lift"
+          >
             <span className="w-9 h-9 rounded-lg bg-gradient-to-br from-[#FF9B35] to-[#F04458] text-white flex items-center justify-center shrink-0" aria-hidden>
               <Tags size={16} />
             </span>
@@ -567,7 +571,7 @@ export default function AdminDashboard({
                 {taf('dash.labelJobsSub', lang, { printed: labelQueue.printed, verified: labelQueue.verified })}
               </span>
             </span>
-          </div>
+          </button>
           <button
             type="button"
             onClick={() => goSection('returns')}

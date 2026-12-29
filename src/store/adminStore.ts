@@ -17,6 +17,7 @@ export type AdminSection =
   | 'invest'
   | 'products'
   | 'purchases' // v2.64.0 — Master PRD Phase 2: Purchase Orders & Goods Receiving
+  | 'labels'    // v2.71.0 — Master PRD Phase 3 Label Printing Center (owner order)
   | 'damaged'   // v2.66.0 — Master PRD Phase 4 (R4): Damaged Stock manager
   | 'serials'   // v2.68.0 — Master PRD Phase 6: Serial/IMEI registry
   | 'returns'   // v2.68.0 — Master PRD Phase 6: Returns & Exchange
@@ -86,6 +87,7 @@ export const useAdminStore = create<AdminState>()(
           'cash',
           'invest',
           'products',
+          'labels', // v2.71.0 — added v2.71.0; a stale value must not bounce off Label Printing
           'damaged', // v2.66.0 — added v2.66.0; a stale value must not bounce off Damaged Stock
           'categories', // v2.53.0 — added v2.48.0; a stale value must not bounce off Manage Categories
           'bills',
