@@ -16,6 +16,11 @@
  *                     format caption, thermal Test Print, A4 Sheet Print,
  *                     Download PDF, Save-as-Job (one job per product line,
  *                     quantity = copies, source manual).
+ *
+ *  OWNER RULE (v2.72.0): admin labels are BARCODE-FIRST — the generator must
+ *  never render or mint a QR. A product with no printable barcode gets a
+ *  CODE128 internal barcode minted (or its existing internal code is
+ *  promoted to the primary barcode, so old QR stickers keep scanning).
  *  TAB 2 PRINT JOBS — the real `labelJobs` queue: status filter chips with
  *                     counts, per-job print (PDF FIRST — counters advance
  *                     only for labels that really came out), verify with
@@ -31,7 +36,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Tags, Printer, FileDown, CheckCircle2, ClipboardCheck, Trash2,
-  Layers, Clock, ScanLine, X, QrCode, Plus, FlaskConical,
+  Layers, Clock, ScanLine, X, Barcode, Plus, FlaskConical,
 } from 'lucide-react';
 import {
   listLabelJobsOffline, createLabelJobOffline, printLabelJobOffline,
@@ -41,7 +46,7 @@ import {
 } from '@/lib/offline-service';
 import {
   MAX_LABELS_PER_JOB, resolveLabelCodes, resolveBarcodeFormat, barcodeFormatLabel,
-  barcodeDataUrlFmt, qrDataUrl, newInternalCode, hasAnyLabelCode,
+  barcodeDataUrlFmt, qrDataUrl, newInternalCode,
   getLabelCustomPref, setLabelCustomPref, getLabelShowPrice, setLabelShowPrice,
   getLabelShowShop, setLabelShowShop, printSingleLabelCard, printLabelSheet,
   downloadLabelPdf, sizeDims, LABEL_SIZES, type LabelCardSpec, type LabelSize,
@@ -97,7 +102,6 @@ export default function AdminLabels() {
   const [showShop, setShowShop] = useState(getLabelShowShop());
   const [preview, setPreview] = useState<{ name: string; price?: number; code: string; kind: 'barcode' | 'qr'; fmt: string; img: string } | null>(null);
   const [genBusy, setGenBusy] = useState<'' | 'test' | 'sheet' | 'pdf' | 'save'>('');
-  const [genQrBusyId, setGenQrBusyId] = useState('');
 
   // ── jobs state ──
   const [jobFilter, setJobFilter] = useState<JobFilter>('all');
@@ -144,39 +148,60 @@ export default function AdminLabels() {
     return url;
   }, []);
 
-  /** Mint an internal QR for a no-code product (same audited path as the app). */
-  const mintInternalQr = useCallback(async (product: Product): Promise<Product> => {
-    const code = newInternalCode();
-    await addProductCodeOffline({ userId: DEFAULT_USER_ID, productId: product.id, code, kind: 'qr', format: 'QR' });
-    await updateProductOffline(product.id, { userId: DEFAULT_USER_ID, internalCode: code });
-    setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, internalCode: code } : p)));
-    adminToast(t('lb.qrOk'));
-    return { ...product, internalCode: code };
+  /**
+   * Give a barcode-less product a printable BARCODE (owner rule v2.72.0 —
+   * the admin generator never mints QR):
+   *  - product already carries an internal code (old QR sticker) → that same
+   *    value is promoted to the primary barcode (Product.barcode) — the old
+   *    stickers keep scanning (code map + field match both still resolve);
+   *  - otherwise a fresh internal code is minted straight into a 'barcode'
+   *    ProductCode row (format CODE128) — addProductCodeOffline auto-fills
+   *    the empty Product.barcode in the SAME transaction.
+   *  The minted result is pushed back into `products` AND `batch` — a stale
+   *  batch row used to re-mint a new code on every later action (duplicate
+   *  code rows per product); that bug is closed here.
+   */
+  const mintInternalBarcode = useCallback(async (product: Product): Promise<Product> => {
+    const promoted = (typeof product.internalCode === 'string' && product.internalCode.trim()) || '';
+    let updated: Product;
+    if (promoted) {
+      await updateProductOffline(product.id, { userId: DEFAULT_USER_ID, barcode: promoted });
+      updated = { ...product, barcode: promoted };
+      adminToast(t('lb.barPromoted'));
+    } else {
+      const code = newInternalCode();
+      await addProductCodeOffline({ userId: DEFAULT_USER_ID, productId: product.id, code, kind: 'barcode', format: 'CODE128' });
+      updated = { ...product, barcode: code };
+      adminToast(t('lb.barOk'));
+    }
+    setProducts((prev) => prev.map((p) => (p.id === product.id ? updated : p)));
+    setBatch((prev) => prev.map((b) => (b.product.id === product.id ? { ...b, product: updated } : b)));
+    return updated;
   }, [t]);
 
-  /** Resolve the printable spec for a product — auto-mints QR when it has none. */
+  /** Resolve the printable spec for a product — BARCODE-FIRST (owner rule):
+   *  auto-mints a barcode when the product has none; QR is never rendered. */
   const ensureSpec = useCallback(async (product: Product, overrides?: { showPrice?: boolean; showShop?: boolean }): Promise<LabelCardSpec | null> => {
     let r = resolveLabelCodes(product, codes);
-    if (!hasAnyLabelCode(r)) {
-      product = await mintInternalQr(product);
+    if (!r.barcode) {
+      product = await mintInternalBarcode(product);
       r = resolveLabelCodes(product, codes);
     }
-    const kind: 'barcode' | 'qr' = r.barcode ? 'barcode' : 'qr';
-    const code = r.barcode || r.qr || '';
+    const code = r.barcode || '';
     if (!code) {
       adminToast(`${product.name || '-'}: ${t('lb.noCode')}`, 'err');
       return null;
     }
-    const img = await imageFor(code, kind);
+    const img = await imageFor(code, 'barcode');
     return {
       productName: product.name || '-',
       ...(overrides?.showPrice !== false && product.sellingPrice !== undefined ? { price: Number(product.sellingPrice) || 0 } : {}),
       code,
-      kind,
+      kind: 'barcode',
       imageDataUrl: img,
       copies: 1,
     };
-  }, [codes, imageFor, mintInternalQr, t]);
+  }, [codes, imageFor, mintInternalBarcode, t]);
 
   // ── batch ops ──
   const suggestions = useMemo(() => {
@@ -210,25 +235,24 @@ export default function AdminLabels() {
     setBatch((prev) => prev.map((b) => (b.product.id === productId ? { ...b, copies: n } : b)));
   }, []);
 
-  // ── preview (first batch item) ──
+  // ── preview (first batch item — BARCODE-FIRST, owner rule) ──
   useEffect(() => {
     let alive = true;
     (async () => {
       const first = batch[0];
       if (!first) { setPreview(null); return; }
       const r = resolveLabelCodes(first.product, codes);
-      const kind: 'barcode' | 'qr' = r.barcode ? 'barcode' : 'qr';
       const code = r.barcode || r.qr || '';
       if (!code) { setPreview(null); return; }
       try {
-        const img = await imageFor(code, kind);
+        const img = await imageFor(code, 'barcode');
         if (!alive) return;
         setPreview({
           name: first.product.name || '-',
           ...(first.product.sellingPrice !== undefined ? { price: Number(first.product.sellingPrice) || 0 } : {}),
           code,
-          kind,
-          fmt: barcodeFormatLabel(kind === 'qr' ? 'QR' : resolveBarcodeFormat(code)),
+          kind: 'barcode',
+          fmt: barcodeFormatLabel(resolveBarcodeFormat(code)),
           img,
         });
       } catch { if (alive) setPreview(null); }
@@ -480,7 +504,7 @@ export default function AdminLabels() {
       {/* tabs */}
       <div className="flex items-center gap-2">
         <Btn variant={tab === 'generate' ? 'primary' : 'outline'} size="sm" onClick={() => setTab('generate')}>
-          <QrCode size={14} /> {t('lb.tabGenerate')}
+          <Barcode size={14} /> {t('lb.tabGenerate')}
         </Btn>
         <Btn variant={tab === 'jobs' ? 'primary' : 'outline'} size="sm" onClick={() => setTab('jobs')}>
           <Tags size={14} /> {t('lb.tabJobs')}
@@ -634,8 +658,10 @@ export default function AdminLabels() {
                     </p>
                   </div>
                 </div>
+              ) : batch.length > 0 ? (
+                <EmptyState icon={<Barcode size={22} />} title={t('lb.previewNoCode')} />
               ) : (
-                <EmptyState icon={<QrCode size={22} />} title={t('lb.previewEmpty')} body={t('lb.empty')} />
+                <EmptyState icon={<Barcode size={22} />} title={t('lb.previewEmpty')} body={t('lb.empty')} />
               )}
             </AdminCard>
 
