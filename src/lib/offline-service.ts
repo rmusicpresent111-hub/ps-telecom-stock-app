@@ -46,7 +46,7 @@ import { generateRecordId } from './id';
 import { notifyLocalDataChanged, notifyLocalWipe } from './sync-events';
 import { computeGst, normalizeGstMode, round2 } from './gst';
 import { Category, Product, Transaction, Expense, CashEntry, ServiceTransaction, ServiceCategoryType, Bill, BillItem, BillingSettings, PaymentMethod, StaffPayment, StaffPaymentKind, Investment, DueEntry, DueScheduleItem, DuePaymentMethod, DuePaymentRecord, DuePaymentPlan, DuePlanFrequency, DuePlanItem, BillTemplateId, ExtraIncome } from './types';
-import type { AuditLog, DamagedMovement, DamagedMovementKind, ExchangeNewItem, GoodsReceipt, GoodsReceiptItem, LabelJob, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, ReturnCondition, ReturnExchange, ReturnExchangeKind, ReturnLine, ReturnRefundMethod, SerialItem, SerialItemStatus, SerialRegistrySummary, ReturnsSummaryData, StaffPermissions, StaffRole, StaffUser, StockAdjustment, StockOutReason } from './types';
+import type { AuditLog, DamagedMovement, DamagedMovementKind, ExchangeNewItem, GoodsReceipt, GoodsReceiptItem, LabelJob, ProductCode, ProductCodeFormat, PurchaseItem, PurchaseOrder, ProductCodeKind, ReturnCondition, ReturnExchange, ReturnExchangeKind, ReturnLine, ReturnRefundMethod, SerialItem, SerialItemStatus, SerialRegistrySummary, ReturnsSummaryData, StockAdjustment, StockOutReason } from './types';
 import { BILL_TEMPLATE_IDS } from './bill-templates';
 
 // ============ DATE HELPERS (local timezone — never use UTC for business days) ============
@@ -61,6 +61,21 @@ export function localDateStr(d: Date = new Date()): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+/**
+ * v2.77.0 audit — local YYYY-MM-DD of an ISO timestamp WITHOUT the UTC-day
+ * drift: ReturnExchange.createdAt is a full UTC ISO string, so slicing it
+ * placed 00:00–05:30 IST rows on the PREVIOUS day in every returns surface
+ * (summary today-tile, list from/to filter, analytics). Date-only strings
+ * stay their own day (AdminDashboard.dayOfIsoLocal convention); invalid
+ * values fall back to the raw slice — never throws, never shifts legacy rows.
+ */
+export function dayOfIsoLocal(iso: string): string {
+  const s = String(iso || '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s.slice(0, 10) : localDateStr(d);
 }
 
 /**
@@ -3548,7 +3563,7 @@ export function buildReturnAnalytics(records: ReturnExchange[]): ReturnAnalytics
   };
 
   for (const r of records) {
-    const created = String(r.createdAt || '').slice(0, 10);
+    const created = dayOfIsoLocal(r.createdAt || '');
     if (created === today) {
       out.todayCount += 1;
       out.todayCredit += Number(r.refundTotal) || 0;
@@ -5945,23 +5960,6 @@ export async function listProductCodesOffline(userId: string, productId?: string
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
-export async function deleteProductCodeOffline(id: string, userId: string): Promise<{ message: string }> {
-  const db = await getOfflineDB();
-  const row = await db.get('productCodes', id);
-  if (!row || row.userId !== userId) throw new Error('Code not found');
-  await db.delete('productCodes', id);
-  await recordPendingDelete('productCodes', id, userId);
-  notifyLocalDataChanged(userId);
-  void appendAuditLog({
-    userId,
-    action: 'product.code.delete',
-    entityType: 'productCode',
-    entityId: id,
-    summary: String(row.code || ''),
-  });
-  return { message: 'Code removed' };
-}
-
 // ---- stock adjustment requests (staff → admin) ----
 
 /**
@@ -6150,319 +6148,9 @@ export async function listStockAdjustmentsOffline(userId: string): Promise<Stock
     .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
 }
 
-// ---- transaction reversal (admin, PRD §10) ----
-
-/**
- * Reverses a completed stock transaction by minting the OPPOSITE movement as
- * a `correction:true` row linked via `reversedTxId`. The original row is
- * NEVER modified or deleted (immutable history — PRD §10 "never permanently
- * delete completed stock transactions"). Double-reversal is refused in-tx.
- * Reversing a STOCK_IN that was already sold out is refused (nothing left to
- * take back) — same "cannot go negative" rule the sell path enforces.
- */
-export async function reverseTransactionOffline(input: {
-  userId: string;
-  transactionId: string;
-  actor?: string;
-}): Promise<{ transaction: Transaction }> {
-  const db = await getOfflineDB();
-  const tx = db.transaction(['products', 'transactions'], 'readwrite');
-  const original = await tx.objectStore('transactions').get(input.transactionId);
-  if (!original || original.userId !== input.userId) {
-    tx.abort();
-    try { await tx.done; } catch { /* aborted as intended */ }
-    throw new Error('Transaction not found');
-  }
-  // Already reversed? One compensating row per original — scan in-tx.
-  const userTxns = await tx.objectStore('transactions').index('by-userId').getAll(input.userId);
-  if (userTxns.some((t) => t.reversedTxId === input.transactionId)) {
-    tx.abort();
-    try { await tx.done; } catch { /* aborted as intended */ }
-    throw new Error('Transaction was already reversed');
-  }
-  const product = await tx.objectStore('products').get(original.productId);
-  if (!product || product.userId !== input.userId) {
-    tx.abort();
-    try { await tx.done; } catch { /* aborted as intended */ }
-    throw new Error('Product no longer exists — cannot reverse');
-  }
-  const qty = Math.max(0, Math.floor(Number(original.quantity)) || 0);
-  if (qty <= 0) {
-    tx.abort();
-    try { await tx.done; } catch { /* aborted as intended */ }
-    throw new Error('Nothing to reverse');
-  }
-  const originalIsOut = original.type === 'STOCK_OUT' || original.type === 'SELL';
-  const delta = originalIsOut ? qty : -qty; // undo the movement
-  const currentQty = product.quantity || 0;
-  if (delta < 0 && currentQty + delta < 0) {
-    tx.abort();
-    try { await tx.done; } catch { /* aborted as intended */ }
-    throw new Error(`Cannot reverse — only ${currentQty} unit(s) left in stock`);
-  }
-
-  const now = new Date().toISOString();
-  const actor = String(input.actor ?? '').trim().slice(0, 100);
-  const row = {
-    id: generateRecordId(),
-    productId: original.productId,
-    type: delta > 0 ? 'STOCK_IN' : 'STOCK_OUT',
-    quantity: qty,
-    unitPrice: 0,
-    totalAmount: 0,
-    date: localDateStr(new Date(now)),
-    userId: input.userId,
-    createdAt: now,
-    // correction:true ⇒ no revenue/profit impact; the reversal only restores
-    // (or takes back) the physical stock movement.
-    correction: true,
-    reason: 'correction',
-    note: `Reversal of ${original.type} ×${qty}`,
-    reversedTxId: original.id,
-    previousStock: currentQty,
-    newStock: currentQty + delta,
-    createdBy: actor,
-    product: {
-      id: product.id,
-      name: product.name,
-      purchasePrice: product.purchasePrice || 0,
-      sellingPrice: product.sellingPrice || 0,
-    },
-    _synced: Date.now(),
-    _dirty: Date.now(),
-  } as OfflineDBSchema['transactions']['value'];
-  tx.objectStore('transactions').put(row);
-  tx.objectStore('products').put({
-    ...product,
-    quantity: currentQty + delta,
-    updatedAt: now,
-    _synced: Date.now(),
-    _dirty: Date.now(),
-  } as OfflineDBSchema['products']['value']);
-  await tx.done;
-
-  notifyLocalDataChanged(input.userId);
-  void appendAuditLog({
-    userId: input.userId,
-    actor,
-    action: 'stock.reverse',
-    entityType: 'transaction',
-    entityId: row.id,
-    summary: `Reversed ${original.type} ×${qty} (${String(original.product?.name || '')})`,
-  });
-  return { transaction: stripSync<Transaction>(row) };
-}
-
 // ---- audit log read API (paginated, PRD §21) ----
-
-export async function listAuditLogsOffline(userId: string, options?: { limit?: number }): Promise<AuditLog[]> {
-  const limit = Math.max(1, Math.min(500, Math.floor(Number(options?.limit ?? 200)) || 200));
-  const rows = await offlineAuditLogs.getAll(userId);
-  return rows
-    .map((r) => stripSync<AuditLog>(r))
-    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-    .slice(0, limit);
-}
-
-// ---- staff users (app-side RBAC, PRD §14) ----
-
-/** Staff-role defaults: operational permissions ON, money visibility OFF. */
-const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
-  scan: true,
-  manualSearch: true,
-  stockIn: true,
-  stockOut: true,
-  adjustmentRequest: true,
-  viewCost: false,
-  viewProfit: false,
-  viewReports: false,
-};
-
-const ADMIN_PERMISSIONS: StaffPermissions = {
-  scan: true,
-  manualSearch: true,
-  stockIn: true,
-  stockOut: true,
-  adjustmentRequest: true,
-  viewCost: true,
-  viewProfit: true,
-  viewReports: true,
-};
-
-/** Salted SHA-256 — the PIN is never stored or synced in recoverable form. */
-async function hashStaffPin(userId: string, name: string, pin: string): Promise<string> {
-  const data = new TextEncoder().encode(`ps-staff-v1:${userId}:${name.toLowerCase()}:${pin}`);
-  const digest = await crypto.subtle.digest('SHA-256', data.buffer as ArrayBuffer);
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function normalizePermissions(role: StaffRole, overrides?: Partial<StaffPermissions>): StaffPermissions {
-  const base = role === 'admin' ? ADMIN_PERMISSIONS : DEFAULT_STAFF_PERMISSIONS;
-  return {
-    scan: overrides?.scan ?? base.scan,
-    manualSearch: overrides?.manualSearch ?? base.manualSearch,
-    stockIn: overrides?.stockIn ?? base.stockIn,
-    stockOut: overrides?.stockOut ?? base.stockOut,
-    adjustmentRequest: overrides?.adjustmentRequest ?? base.adjustmentRequest,
-    viewCost: overrides?.viewCost ?? base.viewCost,
-    viewProfit: overrides?.viewProfit ?? base.viewProfit,
-    viewReports: overrides?.viewReports ?? base.viewReports,
-  };
-}
-
-export async function createStaffUserOffline(input: {
-  userId: string;
-  name: string;
-  pin: string;
-  role?: StaffRole | string;
-  permissions?: Partial<StaffPermissions>;
-}): Promise<{ staffUser: StaffUser }> {
-  const name = String(input.name ?? '').trim().slice(0, 100);
-  const pin = String(input.pin ?? '').trim();
-  if (!name) throw new Error('Staff name is required');
-  if (!/^\d{4,8}$/.test(pin)) throw new Error('PIN must be 4-8 digits');
-  const role: StaffRole = input.role === 'admin' ? 'admin' : 'staff';
-
-  const db = await getOfflineDB();
-  const tx = db.transaction('staffUsers', 'readwrite');
-  const existing = (await tx.objectStore('staffUsers').index('by-userId').getAll(input.userId))
-    .find((r) => String(r.name ?? '').trim().toLowerCase() === name.toLowerCase());
-  if (existing) {
-    tx.abort();
-    try { await tx.done; } catch { /* aborted as intended */ }
-    throw new Error('A staff member with this name already exists');
-  }
-  const now = new Date().toISOString();
-  const row = {
-    id: generateRecordId(),
-    userId: input.userId,
-    name,
-    pinHash: await hashStaffPin(input.userId, name, pin),
-    role,
-    permissions: normalizePermissions(role, input.permissions),
-    active: true,
-    createdAt: now,
-    updatedAt: now,
-    _synced: Date.now(),
-    _dirty: Date.now(),
-  } as OfflineDBSchema['staffUsers']['value'];
-  tx.objectStore('staffUsers').put(row);
-  await tx.done;
-
-  notifyLocalDataChanged(input.userId);
-  void appendAuditLog({
-    userId: input.userId,
-    actor: 'owner',
-    action: 'staff.create',
-    entityType: 'staffUser',
-    entityId: row.id,
-    summary: `${name} (${role})`,
-  });
-  const { pinHash: _ph, ...safe } = stripSync<StaffUser>(row) as StaffUser & { pinHash?: string };
-  return { staffUser: safe as StaffUser };
-}
-
-export async function updateStaffUserOffline(input: {
-  userId: string;
-  staffId: string;
-  name?: string;
-  pin?: string;
-  role?: StaffRole | string;
-  permissions?: Partial<StaffPermissions>;
-  active?: boolean;
-}): Promise<{ staffUser: StaffUser }> {
-  const db = await getOfflineDB();
-  const tx = db.transaction('staffUsers', 'readwrite');
-  const row = await tx.objectStore('staffUsers').get(input.staffId);
-  if (!row || row.userId !== input.userId) {
-    tx.abort();
-    try { await tx.done; } catch { /* aborted as intended */ }
-    throw new Error('Staff member not found');
-  }
-  const now = new Date().toISOString();
-  const nextName = input.name !== undefined ? String(input.name).trim().slice(0, 100) || row.name : row.name;
-  if (nextName.toLowerCase() !== String(row.name).toLowerCase()) {
-    const existing = (await tx.objectStore('staffUsers').index('by-userId').getAll(input.userId))
-      .find((r) => r.id !== input.staffId && String(r.name ?? '').trim().toLowerCase() === nextName.toLowerCase());
-    if (existing) {
-      tx.abort();
-      try { await tx.done; } catch { /* aborted as intended */ }
-      throw new Error('A staff member with this name already exists');
-    }
-  }
-  const role: StaffRole = input.role === 'admin' ? 'admin' : input.role === 'staff' ? 'staff' : (row.role as StaffRole);
-  const pinHash = input.pin !== undefined
-    ? await hashStaffPin(input.userId, nextName, String(input.pin).trim())
-    : row.pinHash;
-  const updated = {
-    ...row,
-    name: nextName,
-    pinHash,
-    role,
-    permissions: normalizePermissions(role, { ...row.permissions, ...(input.permissions ?? {}) }),
-    active: input.active !== undefined ? !!input.active : row.active,
-    updatedAt: now,
-    _synced: Date.now(),
-    _dirty: Date.now(),
-  } as OfflineDBSchema['staffUsers']['value'];
-  tx.objectStore('staffUsers').put(updated);
-  await tx.done;
-
-  notifyLocalDataChanged(input.userId);
-  void appendAuditLog({
-    userId: input.userId,
-    actor: 'owner',
-    action: 'staff.update',
-    entityType: 'staffUser',
-    entityId: row.id,
-    summary: `${nextName}${input.pin !== undefined ? ' (PIN reset)' : ''}${input.active !== undefined ? (updated.active ? ' — activated' : ' — deactivated') : ''}`,
-  });
-  const { pinHash: _ph2, ...safe } = stripSync<StaffUser>(updated) as StaffUser & { pinHash?: string };
-  return { staffUser: safe as StaffUser };
-}
-
-export async function deleteStaffUserOffline(staffId: string, userId: string): Promise<{ message: string }> {
-  const db = await getOfflineDB();
-  const row = await db.get('staffUsers', staffId);
-  if (!row || row.userId !== userId) throw new Error('Staff member not found');
-  await db.delete('staffUsers', staffId);
-  await recordPendingDelete('staffUsers', staffId, userId);
-  notifyLocalDataChanged(userId);
-  void appendAuditLog({
-    userId,
-    actor: 'owner',
-    action: 'staff.update',
-    entityType: 'staffUser',
-    entityId: staffId,
-    summary: `Removed staff "${String(row.name || '')}"`,
-  });
-  return { message: 'Staff member removed' };
-}
-
-/** List staff WITHOUT their PIN hashes — safe shape for any UI. */
-export async function listStaffUsersOffline(userId: string): Promise<StaffUser[]> {
-  const rows = await offlineStaffUsers.getAll(userId);
-  return rows
-    .map((r) => {
-      const { pinHash: _ph, ...safe } = stripSync<StaffUser>(r) as StaffUser & { pinHash?: string };
-      return safe as StaffUser;
-    })
-    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-}
-
-/** Staff sign-in: name + PIN → the staff profile (role/permissions), or null. */
-export async function verifyStaffPinOffline(userId: string, name: string, pin: string): Promise<StaffUser | null> {
-  const wanted = String(name ?? '').trim().toLowerCase();
-  const barePin = String(pin ?? '').trim();
-  if (!wanted || !barePin) return null;
-  const rows = await offlineStaffUsers.getAll(userId);
-  const match = rows.find((r) => r.active && String(r.name ?? '').trim().toLowerCase() === wanted);
-  if (!match) return null;
-  const hash = await hashStaffPin(userId, String(match.name), barePin);
-  if (hash !== match.pinHash) return null;
-  const { pinHash: _ph, ...safe } = stripSync<StaffUser>(match) as StaffUser & { pinHash?: string };
-  return safe as StaffUser;
-}
+// v2.77.0 dead-code audit — the paginated read wrapper was never wired into
+// any UI; the appendAuditLog writes and the backup/restore of the store stay.
 
 // ============ PURCHASE MANAGEMENT & GOODS RECEIVING (v2.64.0 — Master PRD Phase 2) ============
 //
@@ -6902,19 +6590,41 @@ export async function deletePurchaseDraftOffline(input: {
   purchaseId: string;
 }): Promise<{ success: boolean }> {
   const db = await getOfflineDB();
-  const po = await db.get('purchases', input.purchaseId);
-  if (!po || po.userId !== input.userId) throw new Error('Purchase order not found');
-  if (po.status !== 'draft') throw new Error('Only draft purchase orders can be deleted');
-  const receipts = (await db.getAllFromIndex('goodsReceipts', 'by-purchaseId', input.purchaseId))
+  // v2.77.0 audit — same TOCTOU class as the receipt delete: status + no-
+  // receipts guards ran outside any tx and the deletes ran as separate
+  // auto-commit transactions, so a sendPurchaseOrderOffline racing the delete
+  // could erase an already-ordered PO. One readwrite tx re-reads and re-checks
+  // everything in-tx (deleteCategoryOffline v2.55.0 pattern).
+  const tx = db.transaction(['purchases', 'purchaseItems', 'goodsReceipts'], 'readwrite');
+  const po = await tx.objectStore('purchases').get(input.purchaseId);
+  if (!po || po.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Purchase order not found');
+  }
+  if (po.status !== 'draft') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Only draft purchase orders can be deleted');
+  }
+  const receipts = (await tx.objectStore('goodsReceipts').index('by-purchaseId').getAll(input.purchaseId))
     .filter((r) => r.userId === input.userId);
-  if (receipts.length > 0) throw new Error('This purchase order has receipts — cancel it instead');
-  const items = (await db.getAllFromIndex('purchaseItems', 'by-purchaseId', input.purchaseId))
+  if (receipts.length > 0) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('This purchase order has receipts — cancel it instead');
+  }
+  const items = (await tx.objectStore('purchaseItems').index('by-purchaseId').getAll(input.purchaseId))
     .filter((r) => r.userId === input.userId);
   for (const it of items) {
-    await offlinePurchaseItems.delete(it.id);
+    void tx.objectStore('purchaseItems').delete(it.id);
+  }
+  void tx.objectStore('purchases').delete(input.purchaseId);
+  await tx.done;
+
+  for (const it of items) {
     await recordPendingDelete('purchaseItems', it.id, input.userId);
   }
-  await offlinePurchases.delete(input.purchaseId);
   await recordPendingDelete('purchases', input.purchaseId, input.userId);
   notifyLocalDataChanged(input.userId);
   return { success: true };
@@ -7361,16 +7071,37 @@ export async function deleteGoodsReceiptDraftOffline(input: {
   receiptId: string;
 }): Promise<{ success: boolean }> {
   const db = await getOfflineDB();
-  const receipt = await db.get('goodsReceipts', input.receiptId);
-  if (!receipt || receipt.userId !== input.userId) throw new Error('Receipt not found');
-  if (receipt.status !== 'draft') throw new Error('Confirmed receipts are permanent and cannot be deleted');
-  const items = (await db.getAllFromIndex('goodsReceiptItems', 'by-receiptId', input.receiptId))
+  // v2.77.0 audit — the draft-status guard ran OUTSIDE any tx and the deletes
+  // ran as separate auto-commit transactions: a concurrent confirm (which
+  // re-validates 'draft' inside ITS tx, applies stock and flips the status)
+  // landing in that window left stock applied + the confirmed receipt and its
+  // lines deleted — permanent financial history destroyed and tombstoned to
+  // every device. One readwrite tx re-reads and re-checks the status in-tx
+  // (same pattern as deleteCategoryOffline v2.55.0), so a delete and a
+  // confirm can never interleave again.
+  const tx = db.transaction(['goodsReceipts', 'goodsReceiptItems'], 'readwrite');
+  const receipt = await tx.objectStore('goodsReceipts').get(input.receiptId);
+  if (!receipt || receipt.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Receipt not found');
+  }
+  if (receipt.status !== 'draft') {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Confirmed receipts are permanent and cannot be deleted');
+  }
+  const items = (await tx.objectStore('goodsReceiptItems').index('by-receiptId').getAll(input.receiptId))
     .filter((r) => r.userId === input.userId);
   for (const it of items) {
-    await offlineGoodsReceiptItems.delete(it.id);
+    void tx.objectStore('goodsReceiptItems').delete(it.id);
+  }
+  void tx.objectStore('goodsReceipts').delete(input.receiptId);
+  await tx.done;
+
+  for (const it of items) {
     await recordPendingDelete('goodsReceiptItems', it.id, input.userId);
   }
-  await offlineGoodsReceipts.delete(input.receiptId);
   await recordPendingDelete('goodsReceipts', input.receiptId, input.userId);
   notifyLocalDataChanged(input.userId);
   return { success: true };
@@ -9468,8 +9199,8 @@ export async function listReturnExchangesOffline(
     : await offlineReturnExchanges.getAll(userId);
   let out = rows.map((r) => stripSync<ReturnExchange>(r));
   if (options?.kind && options.kind !== 'all') out = out.filter((r) => r.kind === options.kind);
-  if (options?.from) out = out.filter((r) => String(r.createdAt || '').slice(0, 10) >= options.from!);
-  if (options?.to) out = out.filter((r) => String(r.createdAt || '').slice(0, 10) <= options.to!);
+  if (options?.from) out = out.filter((r) => dayOfIsoLocal(r.createdAt || '') >= options.from!);
+  if (options?.to) out = out.filter((r) => dayOfIsoLocal(r.createdAt || '') <= options.to!);
   out.sort((a, b) =>
     String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
     (a.id < b.id ? 1 : -1)
@@ -9493,7 +9224,7 @@ export async function getReturnsSummaryOffline(userId: string): Promise<ReturnsS
     for (const l of (Array.isArray(r.lines) ? r.lines : []) as ReturnLine[]) {
       if (l.condition && l.condition in conditionCounts) conditionCounts[l.condition] += 1;
     }
-    if (String(r.createdAt || '').slice(0, 10) === today) {
+    if (dayOfIsoLocal(r.createdAt || '') === today) {
       todayCount += 1;
       todayRefund = round2(todayRefund + (Number(r.refundTotal) || 0));
     }

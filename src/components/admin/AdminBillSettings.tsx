@@ -73,7 +73,6 @@ function sampleBill(form: BillingSettings): Bill {
   const gstRate = gstEnabled ? form.gstRate : 0;
   const gstMode = normalizeGstMode(form.gstMode);
   const breakup = gstEnabled ? computeGst(subtotal - discountAmount, gstRate, gstMode) : null;
-  const ym = '2602';
   // v2.43.0 — preview mirrors the printed invoice: PS-DDMMYYYY-N invoice
   // number + unique 10-digit Order ID (same format real bills generate).
   const ds = localDateStr().split('-');

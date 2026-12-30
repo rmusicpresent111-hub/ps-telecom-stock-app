@@ -405,49 +405,6 @@
   100% { box-shadow: 0 0 0 0 rgba(212, 168, 83, 0); }
 }
 
-/* Simple fade-in animation - lightweight */
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.fade-in {
-  animation: fadeIn 0.2s ease-out forwards;
-  will-change: opacity, transform;
-}
-
-.fade-in-delay-1 {
-  animation: fadeIn 0.3s ease-out 0.05s forwards;
-  opacity: 0;
-}
-
-.fade-in-delay-2 {
-  animation: fadeIn 0.3s ease-out 0.1s forwards;
-  opacity: 0;
-}
-
-.fade-in-delay-3 {
-  animation: fadeIn 0.3s ease-out 0.15s forwards;
-  opacity: 0;
-}
-
-/* Progress bar animation */
-@keyframes progressFill {
-  from {
-    width: 0%;
-  }
-}
-
-.progress-animated {
-  animation: progressFill 1s ease-out forwards;
-}
-
 /* Splash zoom animation - only used once */
 @keyframes slowZoom {
   from {
@@ -462,59 +419,4 @@
 
 .slow-zoom {
   animation: slowZoom 3s ease-out forwards;
-}
-
-/* Slide up */
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.slide-up {
-  animation: slideUp 0.3s ease-out forwards;
-}
-
-/* Premium gold shimmer */
-@keyframes goldShimmer {
-  0% {
-    background-position: -200% center;
-  }
-  100% {
-    background-position: 200% center;
-  }
-}
-
-.gold-shimmer {
-  background: linear-gradient(90deg, #D4A853, #F5DEB3, #D4A853);
-  background-size: 200% auto;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  animation: goldShimmer 3s linear infinite;
-}
-
-/* Premium card with gold border */
-.premium-card {
-  background: linear-gradient(135deg, rgba(212, 168, 83, 0.06), rgba(19, 23, 38, 0.8));
-  border: 1px solid rgba(212, 168, 83, 0.12);
-  border-radius: 16px;
-  position: relative;
-  overflow: hidden;
-  contain: layout style;
-}
-
-.premium-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(212, 168, 83, 0.3), transparent);
 }

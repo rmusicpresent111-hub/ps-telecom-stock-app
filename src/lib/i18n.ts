@@ -120,40 +120,14 @@ export type TranslationKeys = {
   billingSettingsDesc: string;
   // Cloud Sync (D1)
   d1SyncTitle: string;
-  d1SyncDesc: string;
-  d1SyncNow: string;
   d1LastSync: string;
   d1Never: string;
   d1StateSynced: string;
   d1StateSyncing: string;
   d1StateError: string;
   d1StateOffline: string;
-  d1SetupTitle: string;
   d1SetupShort: string;
-  d1CreateTab: string;
-  d1JoinTab: string;
-  d1IdLabel: string;
-  d1PinLabel: string;
-  d1PinConfirm: string;
-  d1Generate: string;
-  d1CreateBtn: string;
-  d1JoinBtn: string;
-  d1PinHint: string;
-  d1JoinHint: string;
-  d1ErrTaken: string;
-  d1ErrNotFound: string;
-  d1ErrWrongPin: string;
-  d1ErrBadId: string;
-  d1ErrBadPin: string;
-  d1ErrMismatch: string;
-  d1ErrOffline: string;
-  d1ErrFail: string;
-  d1ConnectedToast: string;
-  d1DisconnectedToast: string;
   d1NotConnected: string;
-  d1Disconnect: string;
-  d1DisconnectConfirm: string;
-  d1EncNote: string;
   transactions: string;
   expenses: string;
   shopAddress: string;
@@ -299,7 +273,6 @@ export type TranslationKeys = {
   deNoEntries: string;
   deNoEntriesDesc: string;
   deDeleteConfirm: string;
-  deDetails: string;
   deCollected: string;
   deCollectedOf: string;
   deCollectKisti: string;
@@ -307,8 +280,6 @@ export type TranslationKeys = {
   deOutstanding: string;
   deEntryDate: string;
   deDueOn: string;
-  deChange: string;
-  deUpload: string;
   deRemove: string;
   dePartialAmount: string;
   deFullRemaining: string;
@@ -318,79 +289,7 @@ export type TranslationKeys = {
   productsCsv: string;
   billsCsv: string;
   csvExported: string;
-  cloudStaticTitle: string;
-  cloudStaticBody: string;
-  accountId: string;
-  apiToken: string;
-  databaseId: string;
-  autoSync: string;
-  autoSyncDesc: string;
-  autoSyncDone: string;
-  autoSyncFailed: string;
-  autoSyncFirstNote: string;
-  autoSyncLast: string;
-  autoSyncPending: string;
-  autoSyncRunNow: string;
-  autoSyncRunning: string;
-  backingUp: string;
-  backupNow: string;
-  backupToCloud: string;
-  clearCredentials: string;
-  cloudAutoRestoreDoneToast: string;
-  cloudBackup: string;
-  cloudBackupDone: string;
-  cloudBackupOwner: string;
-  cloudDbEmpty: string;
-  cloudInfo: string;
-  cloudManagedDesc: string;
-  cloudManagedTitle: string;
-  cloudRestoreDesc: string;
-  cloudRestoreDone: string;
-  cloudRestoreTitle: string;
-  cloudStatusConnected: string;
-  cloudStatusNotConnected: string;
-  cloudSync: string;
-  cloudUseOwnCreds: string;
-  connecting: string;
-  connectionFailed: string;
-  connectionOk: string;
-  copy: string;
-  copyFailed: string;
-  fillAllFields: string;
-  invalidAccountIdHint: string;
-  invalidDatabaseIdHint: string;
-  invalidSetupCode: string;
-  lastCloudBackup: string;
-  lastSynced: string;
-  liveSync: string;
-  never: string;
-  neverSynced: string;
-  restoreDifferentAccountWarn: string;
-  restoreFromCloud: string;
-  restoring: string;
-  rulesHint: string;
-  saveTestConnection: string;
-  setupCodeConnect: string;
-  setupCodeCopied: string;
-  setupCodeDesc: string;
-  setupCodePasteLabel: string;
-  setupCodeTitle: string;
-  setupGuide: string;
-  syncDone: string;
-  syncFailed: string;
   syncing: string;
-  tokenSavedHint: string;
-  errTokenInvalid: string;
-  setupStep1: string;
-  setupStep2: string;
-  setupStep3: string;
-  setupStep4: string;
-  setupStep5: string;
-  errMissingCreds: string;
-  errIdsWrong: string;
-  errIdsMalformed: string;
-  errRateLimit: string;
-  errTimeout: string;
   saved: string;
   // Web Admin Panel entry (Profile screen, browser only)
   adminPanel: string;
@@ -400,23 +299,6 @@ export type TranslationKeys = {
   // Setup Code — one-paste credential transfer across the owner's devices
 
   // App Lock (native device screen-lock gate — APK only, v2.18.0)
-  appLock: string;
-  appLockDesc: string;
-  appLockUnavailable: string;
-  appLockOnToast: string;
-  appLockOffToast: string;
-  lockTitle: string;
-  lockSubtitle: string;
-  lockUnlock: string;
-  lockPromptTitle: string;
-  lockPromptSubtitle: string;
-  lockCancelled: string;
-  lockFailed: string;
-  lockSecured: string;
-  lockNow: string;
-  lockNowDesc: string;
-  lockNowToast: string;
-  lockNowFailToast: string;
   // Scanner (v2.57.0 PRD Phase 4)
   scanner: string;
   scannerSubtitle: string;
@@ -534,7 +416,6 @@ export type TranslationKeys = {
   // v2.61.0 PRD Phase 8 — scan-into-invoice + draft/cancel bills
   scanPick: string;
   scanPickShort: string;
-  scanPickFound: string;
   scanPickNotFound: string;
   scanPickHint: string;
   scanPickZero: string;
@@ -559,7 +440,6 @@ export type TranslationKeys = {
   invTo: string;
   brandLabel: string;
   allBrands: string;
-  allStock: string;
   allFilter: string;
   inStockStatus: string;
   // v2.64.0 Master PRD Phase 2 — purchase management & goods receiving
@@ -703,8 +583,6 @@ export type TranslationKeys = {
   dmgSelectProduct: string;
   dmgGoodStock: string;
   dmgDamagedLabel: string;
-  dmgHistory: string;
-  dmgAll: string;
 };
 
 const translations: Record<Language, TranslationKeys> = {
@@ -808,40 +686,14 @@ const translations: Record<Language, TranslationKeys> = {
     billingSettings: 'বিলিং সেটিংস',
     billingSettingsDesc: 'দোকান, GST, সিগনেচার, QR',
     d1SyncTitle: 'ক্লাউড সিঙ্ক (D1)',
-    d1SyncDesc: 'ডেটা সব ডিভাইসে অটো সিঙ্ক হয়',
-    d1SyncNow: 'এখনই সিঙ্ক করুন',
     d1LastSync: 'সর্বশেষ সিঙ্ক',
     d1Never: 'এখনও হয়নি',
     d1StateSynced: 'আপ টু ডেট ✓',
     d1StateSyncing: 'সিঙ্ক হচ্ছে…',
     d1StateError: 'সিঙ্ক সমস্যা — আবার চাপুন',
     d1StateOffline: 'অফলাইন — নিজে থেকেই চেষ্টা হবে',
-    d1SetupTitle: 'ক্লাউড সিঙ্ক সেটআপ',
     d1SetupShort: 'সেটআপ',
-    d1CreateTab: 'নতুন সিঙ্ক',
-    d1JoinTab: 'ডিভাইস জয়েন',
-    d1IdLabel: 'সিঙ্ক আইডি',
-    d1PinLabel: 'সিক্রেট পিন',
-    d1PinConfirm: 'পিন আবার লিখুন',
-    d1Generate: 'নতুন আইডি',
-    d1CreateBtn: 'সিঙ্ক শুরু করুন',
-    d1JoinBtn: 'যুক্ত হন',
-    d1PinHint: 'কমপক্ষে ৬ অক্ষর — এই পিন দিয়েই ডেটা এনক্রিপ্ট হয় ও অন্য ডিভাইস যুক্ত হয়। ভুলে গেলে আর ডেটা মেলানো যাবে না।',
-    d1JoinHint: 'প্রথম ডিভাইসে তৈরি করা সিঙ্ক আইডি ও পিন দিন — সব ডেটা এই ডিভাইসেও দেখা যাবে।',
-    d1ErrTaken: 'এই সিঙ্ক আইডি আগে থেকেই আছে — অন্যটা দিন',
-    d1ErrNotFound: 'এই সিঙ্ক আইডি পাওয়া যায়নি',
-    d1ErrWrongPin: 'পিন ভুল',
-    d1ErrBadId: 'আইডি কমপক্ষে ৪ অক্ষরের হতে হবে (a-z, 0-9, -)',
-    d1ErrBadPin: 'পিন কমপক্ষে ৬ অক্ষরের হতে হবে',
-    d1ErrMismatch: 'দুটো পিন মিলছে না',
-    d1ErrOffline: 'ইন্টারনেট নেই — পরে আবার চাপুন',
-    d1ErrFail: 'সংযোগ ব্যর্থ — আবার চাপুন',
-    d1ConnectedToast: 'সিঙ্ক চালু হয়েছে ✓',
-    d1DisconnectedToast: 'সিঙ্ক বন্ধ হয়েছে',
     d1NotConnected: 'সিঙ্ক চালু নেই — সেটআপ করতে চাপুন',
-    d1Disconnect: 'বন্ধ করুন',
-    d1DisconnectConfirm: 'নিশ্চিত?',
-    d1EncNote: 'ডেটা পিন দিয়ে এনক্রিপ্টেড — কেউ পড়তে পারবে না',
     transactions: 'লেনদেন',
     expenses: 'খরচ',
     shopAddress: 'দোকানের ঠিকানা',
@@ -984,7 +836,6 @@ const translations: Record<Language, TranslationKeys> = {
     deNoEntries: 'কোনো বাকি এন্ট্রি নেই',
     deNoEntriesDesc: 'ছবি ও কিস্তি সহ নতুন বাকি এন্ট্রি যোগ করুন',
     deDeleteConfirm: 'এই বাকি এন্ট্রি মুছে ফেলবেন? সব ডিভাইস থেকে মুছে যাবে।',
-    deDetails: 'বাকির বিস্তারিত',
     deCollected: 'কালেক্ট হয়েছে',
     deCollectedOf: 'জমা',
     deCollectKisti: 'এই কিস্তির টাকা নিন',
@@ -992,8 +843,6 @@ const translations: Record<Language, TranslationKeys> = {
     deOutstanding: 'মোট বাকি',
     deEntryDate: 'এন্ট্রির তারিখ',
     deDueOn: 'জমা দেওয়ার তারিখ',
-    deChange: 'বদলান',
-    deUpload: 'আপলোড',
     deRemove: 'সরান',
     dePartialAmount: 'আংশিক পরিমাণ দিন (বাকি: ₹{amount})',
     deFullRemaining: 'পুরো বাকি (₹{amount}) জমা হিসেবে নেবে?',
@@ -1002,100 +851,11 @@ const translations: Record<Language, TranslationKeys> = {
     productsCsv: 'প্রোডাক্ট CSV',
     billsCsv: 'বিল CSV',
     csvExported: 'CSV ডাউনলোড হয়েছে',
-    cloudStaticTitle: 'ক্লাউড সিঙ্ক এই মিররে বন্ধ',
-    cloudStaticBody: 'এটি অ্যাপের static ওয়েব মিরর (GitHub Pages) — ব্রাউজার থেকে সরাসরি Cloudflare D1 এ সংযোগ সম্ভব নয়। ফোনের APK বা Vercel-এ হোস্ট করা সংস্করণে অটো-সিঙ্ক চলে। এই ব্রাউজারে যা লিখবেন তা এই ডিভাইসেই নিরাপদে থাকবে।',
-    setupStep1: 'dash.cloudflare.com এ লগইন করুন',
-    setupStep2: 'Workers & Pages → D1 থেকে আপনার ডেটাবেস খুলুন',
-    setupStep3: 'Database ID ও Account ID কপি করুন',
-    setupStep4: 'My Profile → API Tokens থেকে একটি টোকেন বানান',
-    setupStep5: 'টোকেনসহ তিনটি মান এখানে পেস্ট করে সংরক্ষণ করুন',
-    accountId: 'অ্যাকাউন্ট আইডি',
-    apiToken: 'API টোকেন',
-    databaseId: 'ডেটাবেস আইডি',
-    autoSync: 'অটো সিঙ্ক',
-    autoSyncDesc: 'ব্যাকআপ ও সিঙ্ক ব্যাকগ্রাউন্ডে নিজেই চলে',
-    autoSyncDone: 'সিঙ্ক সম্পূর্ণ হয়েছে',
-    autoSyncFailed: 'সিঙ্ক ব্যর্থ হয়েছে',
-    autoSyncFirstNote: 'প্রথম সিঙ্কে সব ডেটা যায়, এরপর শুধু পরিবর্তন যায়',
-    autoSyncLast: 'শেষ সিঙ্ক',
-    autoSyncPending: 'পরিবর্তন সিঙ্কের অপেক্ষায়',
-    autoSyncRunNow: 'এখনই সিঙ্ক করুন',
-    autoSyncRunning: 'সিঙ্ক হচ্ছে…',
-    backingUp: 'ব্যাকআপ হচ্ছে…',
-    backupNow: 'এখনই ব্যাকআপ',
-    backupToCloud: 'ক্লাউডে ব্যাকআপ',
-    clearCredentials: 'সংরক্ষিত কী মুছে ফেলুন',
-    cloudAutoRestoreDoneToast: 'ক্লাউড থেকে ডেটা ফিরিয়ে আনা হয়েছে',
-    cloudBackup: 'ক্লাউড ব্যাকআপ',
-    cloudBackupDone: 'ক্লাউড ব্যাকআপ সম্পূর্ণ',
-    cloudBackupOwner: 'মালিক',
-    cloudDbEmpty: 'ক্লাউড ডেটাবেস খালি',
-    cloudInfo: 'আপনার ডেটা এনক্রিপ্ট হয়ে ক্লাউডে যায় — কী ছাড়া কেউ পড়তে পারে না।',
-    cloudManagedDesc: 'এই ডিভাইস অ্যাপ-পরিচালিত ক্লাউড সংযোগ ব্যবহার করছে — কিছু পেস্ট করতে হবে না।',
-    cloudManagedTitle: 'পরিচালিত সংযোগ',
-    cloudRestoreDesc: 'এতে এই ডিভাইসের ডেটা ক্লাউড কপি দিয়ে বদলে যাবে। চালিয়ে যাবেন?',
-    cloudRestoreDone: 'রিস্টোর সম্পূর্ণ হয়েছে',
-    cloudRestoreTitle: 'ক্লাউড থেকে রিস্টোর',
-    cloudStatusConnected: 'সংযুক্ত',
-    cloudStatusNotConnected: 'সংযোগ নেই',
-    cloudSync: 'ক্লাউড সিঙ্ক',
-    cloudUseOwnCreds: 'নিজের কী ব্যবহার করুন',
-    connecting: 'সংযোগ হচ্ছে…',
-    connectionFailed: 'সংযোগ ব্যর্থ হয়েছে',
-    connectionOk: 'সংযোগ ঠিক আছে',
-    copy: 'কপি',
-    copyFailed: 'কপি করা যায়নি',
-    fillAllFields: 'সব ঘর পূরণ করুন',
-    invalidAccountIdHint: '৩২ অক্ষরের হেক্স Account ID দিন',
-    invalidDatabaseIdHint: 'UUID ফরম্যাটের Database ID দিন',
-    invalidSetupCode: 'সেটআপ কোডটি সঠিক নয়',
-    lastCloudBackup: 'শেষ ব্যাকআপ',
-    lastSynced: 'শেষ সিঙ্ক',
-    liveSync: 'লাইভ সিঙ্ক',
-    never: 'কখনো হয়নি',
-    neverSynced: 'কখনো সিঙ্ক হয়নি',
-    restoreDifferentAccountWarn: 'ক্লাউড ব্যাকআপটি {email} অ্যাকাউন্টের — ভিন্ন অ্যাকাউন্টে রিস্টোর করবেন না।',
-    restoreFromCloud: 'ক্লাউড থেকে রিস্টোর করুন',
-    restoring: 'রিস্টোর হচ্ছে…',
-    rulesHint: 'ব্যাকআপ নিয়ম',
-    saveTestConnection: 'সংরক্ষণ ও সংযোগ পরীক্ষা',
-    setupCodeConnect: 'সেটআপ কোড দিয়ে সংযোগ',
-    setupCodeCopied: 'সেটআপ কোড কপি হয়েছে',
-    setupCodeDesc: 'একবার কপি-পেস্টেই এই ডিভাইসের ক্লাউড কী অন্য ডিভাইসে চলে যাবে।',
-    setupCodePasteLabel: 'সেটআপ কোড পেস্ট করুন',
-    setupCodeTitle: 'সেটআপ কোড',
-    setupGuide: 'সেটআপ গাইড',
-    syncDone: 'সিঙ্ক সম্পূর্ণ',
-    syncFailed: 'সিঙ্ক ব্যর্থ',
     syncing: 'সিঙ্ক হচ্ছে…',
-    tokenSavedHint: 'টোকেন শুধু এই ডিভাইসেই থাকে',
-    errTokenInvalid: 'API টোকেন ভুল বা মেয়াদ শেষ',
-    errMissingCreds: 'Account ID, Database ID ও টোকেন — সবই দরকার',
-    errIdsWrong: 'Account/Database ID টোকেনের সাথে মেলে না',
-    errIdsMalformed: 'আইডির ফরম্যাট ভুল — ড্যাশবোর্ড থেকে আবার কপি করুন',
-    errRateLimit: 'অনেক বেশি অনুরোধ — একটু অপেক্ষা করুন',
-    errTimeout: 'Cloudflare অনুরোধের সময় শেষ',
     saved: 'সংরক্ষিত হয়েছে',
     adminPanel: 'অ্যাডমিন প্যানেল (ওয়েব)',
     adminPanelDesc: 'ব্রাউজারে আলাদা Vyapar-স্টাইল কনসোল — একই ডেটাবেস',
     // App Lock (v2.18.0)
-    appLock: 'অ্যাপ লক',
-    appLockDesc: 'অ্যাপ খুলতে ফোনের স্ক্রিন লক লাগবে (ফিঙ্গারপ্রিন্ট/পিন)',
-    appLockUnavailable: 'এই ফোনে স্ক্রিন লক সেট করা নেই — আগে ফোনের সেটিংসে স্ক্রিন লক দিন',
-    appLockOnToast: 'অ্যাপ লক চালু হয়েছে — এখন থেকে অ্যাপ খুলতে স্ক্রিন লক লাগবে',
-    appLockOffToast: 'অ্যাপ লক বন্ধ হয়েছে',
-    lockTitle: 'অ্যাপ লক করা আছে',
-    lockSubtitle: 'চালিয়ে যেতে ফোনের স্ক্রিন লক দিয়ে নিজেকে যাচাই করুন',
-    lockUnlock: 'আনলক করুন',
-    lockPromptTitle: 'PS TELECOM আনলক করুন',
-    lockPromptSubtitle: 'ফোনের স্ক্রিন লক দিয়ে যাচাই করুন',
-    lockCancelled: 'আনলক বাতিল হয়েছে — আবার চেষ্টা করুন',
-    lockFailed: 'যাচাই করা যায়নি — আবার চেষ্টা করুন',
-    lockSecured: 'এই অ্যাপ আপনার ফোনের স্ক্রিন লক দিয়ে সুরক্ষিত',
-    lockNow: 'এখনই লক করুন',
-    lockNowDesc: 'অ্যাপ সাথে সাথে লক হবে — স্ক্রিন লক দিয়ে খুলবেন',
-    lockNowToast: 'অ্যাপ লক হয়ে গেছে — ফিরে এসে আনলক করুন',
-    lockNowFailToast: 'লক করা যায়নি — ফোনে স্ক্রিন লক সেট করুন',
     // Scanner (v2.57.0 PRD Phase 4)
     scanner: 'স্ক্যানার',
     scannerSubtitle: 'প্রোডাক্ট খুঁজতে স্ক্যান করুন',
@@ -1212,7 +972,6 @@ const translations: Record<Language, TranslationKeys> = {
     // v2.61.0 PRD Phase 8 — scan-into-invoice + draft/cancel bills
     scanPick: 'স্ক্যান করে বাছুন',
     scanPickShort: 'স্ক্যান',
-    scanPickFound: 'পাওয়া গেছে',
     scanPickNotFound: 'এই কোডে কোনো প্রোডাক্ট পাওয়া যায়নি',
     scanPickHint: 'স্ক্যানার দিয়ে কোড স্ক্যান করুন — অথবা নিচে হাতে লিখুন',
     scanPickZero: 'স্টক শেষ — তবু যোগ করা হলো, চেকআউটে আবার যাচাই হবে',
@@ -1237,7 +996,6 @@ const translations: Record<Language, TranslationKeys> = {
     invTo: 'পর্যন্ত',
     brandLabel: 'ব্র্যান্ড',
     allBrands: 'সব ব্র্যান্ড',
-    allStock: 'সব স্টক',
     allFilter: 'সব',
     inStockStatus: 'স্টকে আছে',
     // v2.64.0 Master PRD Phase 2 — ক্রয় ব্যবস্থাপনা ও মাল গ্রহণ
@@ -1381,8 +1139,6 @@ const translations: Record<Language, TranslationKeys> = {
     dmgSelectProduct: 'পণ্য নির্বাচন করুন',
     dmgGoodStock: 'ভালো স্টক',
     dmgDamagedLabel: 'নষ্ট',
-    dmgHistory: 'নষ্ট স্টক ইতিহাস',
-    dmgAll: 'সব',
   },
   en: {
     appName: 'PS TELECOM',
@@ -1484,40 +1240,14 @@ const translations: Record<Language, TranslationKeys> = {
     billingSettings: 'Billing Settings',
     billingSettingsDesc: 'Shop, GST, signature, QR',
     d1SyncTitle: 'Cloud Sync (D1)',
-    d1SyncDesc: 'Data syncs across all your devices',
-    d1SyncNow: 'Sync now',
     d1LastSync: 'Last sync',
     d1Never: 'Never',
     d1StateSynced: 'Up to date ✓',
     d1StateSyncing: 'Syncing…',
     d1StateError: 'Sync error — tap to retry',
     d1StateOffline: 'Offline — will retry automatically',
-    d1SetupTitle: 'Cloud Sync Setup',
     d1SetupShort: 'Set up',
-    d1CreateTab: 'New sync',
-    d1JoinTab: 'Join device',
-    d1IdLabel: 'Sync ID',
-    d1PinLabel: 'Secret PIN',
-    d1PinConfirm: 'Confirm PIN',
-    d1Generate: 'New ID',
-    d1CreateBtn: 'Start sync',
-    d1JoinBtn: 'Join',
-    d1PinHint: 'At least 6 characters — this PIN encrypts your data and links other devices. If forgotten, data cannot be re-linked.',
-    d1JoinHint: 'Enter the Sync ID & PIN created on the first device — all its data will appear here too.',
-    d1ErrTaken: 'This Sync ID already exists — pick another',
-    d1ErrNotFound: 'Sync ID not found',
-    d1ErrWrongPin: 'Wrong PIN',
-    d1ErrBadId: 'ID must be at least 4 characters (a-z, 0-9, -)',
-    d1ErrBadPin: 'PIN must be at least 6 characters',
-    d1ErrMismatch: 'PINs do not match',
-    d1ErrOffline: 'No internet — try again later',
-    d1ErrFail: 'Connection failed — try again',
-    d1ConnectedToast: 'Sync connected ✓',
-    d1DisconnectedToast: 'Sync disconnected',
     d1NotConnected: 'Sync off — tap to set up',
-    d1Disconnect: 'Disconnect',
-    d1DisconnectConfirm: 'Sure?',
-    d1EncNote: 'Data is PIN-encrypted — nobody can read it',
     transactions: 'Transactions',
     expenses: 'Expenses',
     shopAddress: 'Shop Address',
@@ -1660,7 +1390,6 @@ const translations: Record<Language, TranslationKeys> = {
     deNoEntries: 'No due entries yet',
     deNoEntriesDesc: 'Add one with customer & product photos',
     deDeleteConfirm: 'Delete this due entry? It will be removed from all devices.',
-    deDetails: 'Due details',
     deCollected: 'Collected',
     deCollectedOf: 'collected',
     deCollectKisti: 'Collect this installment',
@@ -1668,8 +1397,6 @@ const translations: Record<Language, TranslationKeys> = {
     deOutstanding: 'Outstanding',
     deEntryDate: 'Entry date',
     deDueOn: 'Due on',
-    deChange: 'Change',
-    deUpload: 'Upload',
     deRemove: 'Remove',
     dePartialAmount: 'Enter a partial amount (due: ₹{amount})',
     deFullRemaining: 'Record the full due (₹{amount}) as paid?',
@@ -1678,100 +1405,11 @@ const translations: Record<Language, TranslationKeys> = {
     productsCsv: 'Products CSV',
     billsCsv: 'Bills CSV',
     csvExported: 'CSV downloaded',
-    cloudStaticTitle: 'Cloud sync is off on this mirror',
-    cloudStaticBody: 'This is the static web mirror (GitHub Pages) — browsers cannot reach Cloudflare D1 directly from here. Auto-sync runs on the phone APK or a server-hosted build (Vercel/Workers). Anything you enter here stays safely in this browser.',
-    setupStep1: 'Log in at dash.cloudflare.com',
-    setupStep2: 'Open your database under Workers & Pages → D1',
-    setupStep3: 'Copy the Database ID and Account ID',
-    setupStep4: 'Create an API token under My Profile → API Tokens',
-    setupStep5: 'Paste all three values with the token and Save',
-    accountId: 'Account ID',
-    apiToken: 'API Token',
-    databaseId: 'Database ID',
-    autoSync: 'Auto Sync',
-    autoSyncDesc: 'Backup and sync run automatically in the background',
-    autoSyncDone: 'Sync complete',
-    autoSyncFailed: 'Sync failed',
-    autoSyncFirstNote: 'The first sync uploads everything, after that only changes',
-    autoSyncLast: 'Last sync',
-    autoSyncPending: 'Changes waiting to sync',
-    autoSyncRunNow: 'Sync now',
-    autoSyncRunning: 'Syncing…',
-    backingUp: 'Backing up…',
-    backupNow: 'Backup now',
-    backupToCloud: 'Backup to Cloud',
-    clearCredentials: 'Clear saved credentials',
-    cloudAutoRestoreDoneToast: 'Data restored from the cloud',
-    cloudBackup: 'Cloud Backup',
-    cloudBackupDone: 'Cloud backup complete',
-    cloudBackupOwner: 'Owner',
-    cloudDbEmpty: 'Cloud database is empty',
-    cloudInfo: 'Your data is encrypted before it reaches the cloud — nobody can read it without the key.',
-    cloudManagedDesc: 'This device uses the app-managed cloud connection — nothing to paste.',
-    cloudManagedTitle: 'Managed connection',
-    cloudRestoreDesc: 'This will REPLACE the data on this device with the cloud copy. Continue?',
-    cloudRestoreDone: 'Restore complete',
-    cloudRestoreTitle: 'Restore from cloud',
-    cloudStatusConnected: 'Connected',
-    cloudStatusNotConnected: 'Not connected',
-    cloudSync: 'Cloud Sync',
-    cloudUseOwnCreds: 'Use my own keys',
-    connecting: 'Connecting…',
-    connectionFailed: 'Connection failed',
-    connectionOk: 'Connection OK',
-    copy: 'Copy',
-    copyFailed: 'Copy failed',
-    fillAllFields: 'Fill in all fields',
-    invalidAccountIdHint: 'Enter the 32-character hex Account ID',
-    invalidDatabaseIdHint: 'Enter the UUID-format Database ID',
-    invalidSetupCode: 'Invalid setup code',
-    lastCloudBackup: 'Last backup',
-    lastSynced: 'Last synced',
-    liveSync: 'Live sync',
-    never: 'Never',
-    neverSynced: 'Never synced',
-    restoreDifferentAccountWarn: 'The cloud backup belongs to {email} — do not restore it into a different account.',
-    restoreFromCloud: 'Restore from Cloud',
-    restoring: 'Restoring…',
-    rulesHint: 'Backup rules',
-    saveTestConnection: 'Save & Test Connection',
-    setupCodeConnect: 'Connect with Setup Code',
-    setupCodeCopied: 'Setup code copied',
-    setupCodeDesc: 'One copy-paste carries this device cloud keys to your other device.',
-    setupCodePasteLabel: 'Paste setup code',
-    setupCodeTitle: 'Setup Code',
-    setupGuide: 'Setup guide',
-    syncDone: 'Sync complete',
-    syncFailed: 'Sync failed',
     syncing: 'Syncing…',
-    tokenSavedHint: 'The token stays on this device only',
-    errTokenInvalid: 'The API token is invalid or expired',
-    errMissingCreds: 'Account ID, Database ID and token are all required',
-    errIdsWrong: 'The Account/Database ID does not match the token',
-    errIdsMalformed: 'The ID format is wrong — copy them again from the dashboard',
-    errRateLimit: 'Too many requests — wait a moment',
-    errTimeout: 'The Cloudflare request timed out',
     saved: 'Saved successfully',
     adminPanel: 'Admin Panel (Web)',
     adminPanelDesc: 'Separate Vyapar-style console in the browser — same database',
     // App Lock (v2.18.0)
-    appLock: 'App Lock',
-    appLockDesc: 'Opening the app needs your phone screen lock (fingerprint / PIN)',
-    appLockUnavailable: 'No screen lock is set on this phone — set one in phone Settings first',
-    appLockOnToast: 'App Lock on — the phone screen lock will be asked when opening the app',
-    appLockOffToast: 'App Lock off',
-    lockTitle: 'App is locked',
-    lockSubtitle: 'Verify with your phone screen lock to continue',
-    lockUnlock: 'Unlock',
-    lockPromptTitle: 'Unlock PS TELECOM',
-    lockPromptSubtitle: 'Verify with your phone screen lock',
-    lockCancelled: 'Unlock cancelled — tap Unlock to try again',
-    lockFailed: 'Could not verify — try again',
-    lockSecured: 'This app is protected by your phone screen lock',
-    lockNow: 'Lock Now',
-    lockNowDesc: 'Lock the app instantly — unlock with your screen lock',
-    lockNowToast: 'App locked — unlock when you return',
-    lockNowFailToast: 'Could not lock — set up a screen lock on this phone first',
     // Scanner (v2.57.0 PRD Phase 4)
     scanner: 'Scanner',
     scannerSubtitle: 'Scan a barcode to find a product',
@@ -1888,7 +1526,6 @@ const translations: Record<Language, TranslationKeys> = {
     // v2.61.0 PRD Phase 8 — scan-into-invoice + draft/cancel bills
     scanPick: 'Scan to pick',
     scanPickShort: 'Scan',
-    scanPickFound: 'Found',
     scanPickNotFound: 'No product found for this code',
     scanPickHint: 'Scan a code with the scanner — or type it below',
     scanPickZero: 'Out of stock — added anyway, checkout will re-validate',
@@ -1913,7 +1550,6 @@ const translations: Record<Language, TranslationKeys> = {
     invTo: 'To',
     brandLabel: 'Brand',
     allBrands: 'All Brands',
-    allStock: 'All Stock',
     allFilter: 'All',
     inStockStatus: 'In Stock',
     // v2.64.0 Master PRD Phase 2 — purchase management & goods receiving
@@ -2057,8 +1693,6 @@ const translations: Record<Language, TranslationKeys> = {
     dmgSelectProduct: 'Select product',
     dmgGoodStock: 'Good stock',
     dmgDamagedLabel: 'Damaged',
-    dmgHistory: 'Damaged stock history',
-    dmgAll: 'All',
   },
   hi: {
     appName: 'PS TELECOM',
@@ -2160,40 +1794,14 @@ const translations: Record<Language, TranslationKeys> = {
     billingSettings: 'बिलिंग सेटिंग्स',
     billingSettingsDesc: 'दुकान, GST, हस्ताक्षर, QR',
     d1SyncTitle: 'क्लाउड सिंक (D1)',
-    d1SyncDesc: 'डेटा सभी डिवाइस पर ऑटो सिंक होता है',
-    d1SyncNow: 'अभी सिंक करें',
     d1LastSync: 'अंतिम सिंक',
     d1Never: 'अभी तक नहीं',
     d1StateSynced: 'अप टु डेट ✓',
     d1StateSyncing: 'सिंक हो रहा है…',
     d1StateError: 'सिंक समस्या — दोबारा दबाएं',
     d1StateOffline: 'ऑफलाइन — खुद कोशिश करेगा',
-    d1SetupTitle: 'क्लाउड सिंक सेटअप',
     d1SetupShort: 'सेटअप',
-    d1CreateTab: 'नया सिंक',
-    d1JoinTab: 'डिवाइस जोड़ें',
-    d1IdLabel: 'सिंक आईडी',
-    d1PinLabel: 'सीक्रेट पिन',
-    d1PinConfirm: 'पिन फिर लिखें',
-    d1Generate: 'नई आईडी',
-    d1CreateBtn: 'सिंक शुरू करें',
-    d1JoinBtn: 'जुड़ें',
-    d1PinHint: 'कम से कम 6 अक्षर — इसी पिन से डेटा एन्क्रिप्ट होता है और दूसरे डिवाइस जुड़ते हैं। भूल गए तो डेटा दोबारा नहीं जुड़ेगा।',
-    d1JoinHint: 'पहले डिवाइस पर बनाई सिंक आईडी और पिन दें — सारा डेटा यहाँ भी दिखेगा।',
-    d1ErrTaken: 'यह सिंक आईडी पहले से मौजूद है — दूसरी चुनें',
-    d1ErrNotFound: 'सिंक आईडी नहीं मिली',
-    d1ErrWrongPin: 'पिन गलत है',
-    d1ErrBadId: 'आईडी कम से कम 4 अक्षर की हो (a-z, 0-9, -)',
-    d1ErrBadPin: 'पिन कम से कम 6 अक्षर का हो',
-    d1ErrMismatch: 'दोनों पिन मेल नहीं खा रहे',
-    d1ErrOffline: 'इंटरनेट नहीं — बाद में कोशिश करें',
-    d1ErrFail: 'कनेक्शन विफल — फिर कोशिश करें',
-    d1ConnectedToast: 'सिंक चालू हो गया ✓',
-    d1DisconnectedToast: 'सिंक बंद हो गया',
     d1NotConnected: 'सिंक बंद — सेटअप के लिए दबाएं',
-    d1Disconnect: 'बंद करें',
-    d1DisconnectConfirm: 'पक्का?',
-    d1EncNote: 'डेटा पिन-एन्क्रिप्टेड — कोई नहीं पढ़ सकता',
     transactions: 'लेनदेन',
     expenses: 'खर्च',
     shopAddress: 'दुकान का पता',
@@ -2336,7 +1944,6 @@ const translations: Record<Language, TranslationKeys> = {
     deNoEntries: 'कोई उधार एंट्री नहीं',
     deNoEntriesDesc: 'फोटो और किस्ती के साथ नई उधार एंट्री जोड़ें',
     deDeleteConfirm: 'यह उधार एंट्री हटाएं? सभी डिवाइस से हट जाएगी।',
-    deDetails: 'उधार विवरण',
     deCollected: 'वसूल हुआ',
     deCollectedOf: 'जमा',
     deCollectKisti: 'यह किस्ती वसूलें',
@@ -2344,8 +1951,6 @@ const translations: Record<Language, TranslationKeys> = {
     deOutstanding: 'कुल बाकी',
     deEntryDate: 'एंट्री तिथि',
     deDueOn: 'देय तिथि',
-    deChange: 'बदलें',
-    deUpload: 'अपलोड',
     deRemove: 'हटाएं',
     dePartialAmount: 'आंशिक राशि दर्ज करें (बाकी: ₹{amount})',
     deFullRemaining: 'पूरा उधार (₹{amount}) भुगतान दर्ज करें?',
@@ -2354,100 +1959,11 @@ const translations: Record<Language, TranslationKeys> = {
     productsCsv: 'प्रोडक्ट CSV',
     billsCsv: 'बिल CSV',
     csvExported: 'CSV डाउनलोड हुआ',
-    cloudStaticTitle: 'इस मिरर पर क्लाउड सिंक बंद है',
-    cloudStaticBody: 'यह ऐप का स्टैटिक वेब मिरर (GitHub Pages) है — ब्राउज़र से सीधे Cloudflare D1 तक पहुँच संभव नहीं है। ऑटो-सिंक फ़ोन APK या सर्वर-होस्टेड बिल्ड (Vercel/Workers) पर चलता है। यहाँ डाला डेटा इसी ब्राउज़र में सुरक्षित रहता है।',
-    setupStep1: 'dash.cloudflare.com पर लॉगिन करें',
-    setupStep2: 'Workers & Pages → D1 के अंतर्गत अपना डेटाबेस खोलें',
-    setupStep3: 'Database ID और Account ID कॉपी करें',
-    setupStep4: 'My Profile → API Tokens से एक टोकन बनाएँ',
-    setupStep5: 'तीनों मान टोकन सहित पेस्ट करके सेव करें',
-    accountId: 'अकाउंट आईडी',
-    apiToken: 'API टोकन',
-    databaseId: 'डेटाबेस आईडी',
-    autoSync: 'ऑटो सिंक',
-    autoSyncDesc: 'बैकअप और सिंक बैकग्राउंड में अपने आप चलता है',
-    autoSyncDone: 'सिंक पूरा हुआ',
-    autoSyncFailed: 'सिंक विफल हुआ',
-    autoSyncFirstNote: 'पहली सिंक में पूरा डेटा जाता है, फिर केवल बदलाव जाते हैं',
-    autoSyncLast: 'अंतिम सिंक',
-    autoSyncPending: 'बदलाव सिंक की प्रतीक्षा में',
-    autoSyncRunNow: 'अभी सिंक करें',
-    autoSyncRunning: 'सिंक हो रहा है…',
-    backingUp: 'बैकअप हो रहा है…',
-    backupNow: 'अभी बैकअप करें',
-    backupToCloud: 'क्लाउड पर बैकअप',
-    clearCredentials: 'सेव की गई कुंजियाँ हटाएँ',
-    cloudAutoRestoreDoneToast: 'क्लाउड से डेटा रिस्टोर हुआ',
-    cloudBackup: 'क्लाउड बैकअप',
-    cloudBackupDone: 'क्लाउड बैकअप पूरा',
-    cloudBackupOwner: 'मालिक',
-    cloudDbEmpty: 'क्लाउड डेटाबेस खाली है',
-    cloudInfo: 'आपका डेटा एन्क्रिप्ट होकर क्लाउड जाता है — कुंजी के बिना कोई नहीं पढ़ सकता।',
-    cloudManagedDesc: 'यह डिवाइस ऐप-प्रबंधিত क्लাউड कনেক्शन उपयोग कर रहा है — कुछ पेस्ट करने की ज़रूरत नहीं।',
-    cloudManagedTitle: 'प्रबंधিত कनेक्शन',
-    cloudRestoreDesc: 'इससे इस डिवাইस का डेटा क्लाउड कॉपी से बदल जाएगा। जारी रखें?',
-    cloudRestoreDone: 'रिस्टोर पूरा हुआ',
-    cloudRestoreTitle: 'क्लाउड से रिस्टोर',
-    cloudStatusConnected: 'कनेक्टेड',
-    cloudStatusNotConnected: 'कनेक्टेड नहीं',
-    cloudSync: 'क्लाउड सिंक',
-    cloudUseOwnCreds: 'अपनी कुंजी उपयोग करें',
-    connecting: 'कनेक्ट हो रहा है…',
-    connectionFailed: 'कनेक्शन विफल',
-    connectionOk: 'कनेक्शन ठीक है',
-    copy: 'कॉपी',
-    copyFailed: 'कॉपी नहीं हुआ',
-    fillAllFields: 'सभी फ़ील्ड भरें',
-    invalidAccountIdHint: '32 अक्षर का हेक्स Account ID दें',
-    invalidDatabaseIdHint: 'UUID फ़ॉर्मेट का Database ID दें',
-    invalidSetupCode: 'सेटअप कोड अमान्य है',
-    lastCloudBackup: 'अंतिम बैकअप',
-    lastSynced: 'अंतिम सिंक',
-    liveSync: 'लाइव सिंक',
-    never: 'कभी नहीं',
-    neverSynced: 'कभी सिंक नहीं हुआ',
-    restoreDifferentAccountWarn: 'क्लाउड बैकअप {email} अकाउंट का है — दूसरे अकाउंट पर रिस्टोर न करें।',
-    restoreFromCloud: 'क्लाउड से रिस्टोर करें',
-    restoring: 'रिस्टोर हो रहा है…',
-    rulesHint: 'बैकअप नियम',
-    saveTestConnection: 'सेव और कनेक्शन जाँच',
-    setupCodeConnect: 'सेटअप कोड से कनेक्ट कরেন',
-    setupCodeCopied: 'सेटअप कोड कॉपी हुआ',
-    setupCodeDesc: 'एक कॉपी-पेस्ट में इस डिवाइस की क्लाउड कुंजी दूसरे डिवाइस पर चली जाएगी।',
-    setupCodePasteLabel: 'सेटअप कोड पेस্ট करें',
-    setupCodeTitle: 'सेटअप कोड',
-    setupGuide: 'सेटअप गाइड',
-    syncDone: 'सिंক पूरा',
-    syncFailed: 'सिंक विफল',
     syncing: 'सिंक हो रहा है…',
-    tokenSavedHint: 'टोकन केवल इसी डिवाइस पर रहता है',
-    errTokenInvalid: 'API टोकन अमान्य या समाप्त',
-    errMissingCreds: 'Account ID, Database ID और टोकन — तीनों चाहिए',
-    errIdsWrong: 'Account/Database ID टोकन से मेल नहीं खाता',
-    errIdsMalformed: 'आईडी फ़ॉर्मेट गलत है — डैशबोर्ड से फिर कॉपी करें',
-    errRateLimit: 'बहुत अधिक अनुरोध — थोड़ा रुकें',
-    errTimeout: 'Cloudflare अनुरोध का समय समाप्त',
     saved: 'सहेजा गया',
     adminPanel: 'एडमिन पैनल (वेब)',
     adminPanelDesc: 'ब्राउज़र में अलग Vyapar-स्टाइल कंसोल — वही डेटाबेस',
     // App Lock (v2.18.0)
-    appLock: 'ऐप लॉक',
-    appLockDesc: 'ऐप खोलने के लिए फ़ोन का स्क्रीन लॉक लगेगा (फ़िंगरप्रिंट/पिन)',
-    appLockUnavailable: 'इस फ़ोन पर स्क्रीन लॉक सेट नहीं है — पहले फ़ोन सेटिंग्स में स्क्रीन लॉक लगाएं',
-    appLockOnToast: 'ऐप लॉक चालू — अब ऐप खोलने पर स्क्रीन लॉक मांगा जाएगा',
-    appLockOffToast: 'ऐप लॉक बंद',
-    lockTitle: 'ऐप लॉक है',
-    lockSubtitle: 'जारी रखने के लिए फ़ोन के स्क्रीन लॉक से सत्यापित करें',
-    lockUnlock: 'अनलॉक करें',
-    lockPromptTitle: 'PS TELECOM अनलॉक करें',
-    lockPromptSubtitle: 'फ़ोन के स्क्रीन लॉक से सत्यापित करें',
-    lockCancelled: 'अनलॉक रद्द हुआ — फिर से कोशिश करें',
-    lockFailed: 'सत्यापित नहीं हो सका — फिर कोशिश करें',
-    lockSecured: 'यह ऐप आपके फ़ोन के स्क्रीन लॉक से सुरक्षित है',
-    lockNow: 'अभी लॉक करें',
-    lockNowDesc: 'ऐप तुरंत लॉक होगा — स्क्रीन लॉक से खोलें',
-    lockNowToast: 'ऐप लॉक हो गया — वापस आकर अनलॉक करें',
-    lockNowFailToast: 'लॉक नहीं हो सका — पहले फ़ोन में स्क्रीन लॉक सेट करें',
     // Scanner (v2.57.0 PRD Phase 4)
     scanner: 'स्कैनर',
     scannerSubtitle: 'प्रोडक्ट खोजने के लिए स्कैन करें',
@@ -2564,7 +2080,6 @@ const translations: Record<Language, TranslationKeys> = {
     // v2.61.0 PRD Phase 8 — scan-into-invoice + draft/cancel bills
     scanPick: 'स्कैन करके चुनें',
     scanPickShort: 'स्कैन',
-    scanPickFound: 'मिल गया',
     scanPickNotFound: 'इस कोड का कोई प्रोडक्ट नहीं मिला',
     scanPickHint: 'स्कैनर से कोड स्कैन करें — या नीचे टाइप करें',
     scanPickZero: 'स्टॉक खत्म — फिर भी जोड़ा गया, चेकआउट में दोबारा जांच होगी',
@@ -2589,7 +2104,6 @@ const translations: Record<Language, TranslationKeys> = {
     invTo: 'तक',
     brandLabel: 'ब्रांड',
     allBrands: 'सभी ब्रांड',
-    allStock: 'सभी स्टॉक',
     allFilter: 'सभी',
     inStockStatus: 'स्टॉक में',
     // v2.64.0 Master PRD Phase 2 — purchase management & goods receiving
@@ -2733,8 +2247,6 @@ const translations: Record<Language, TranslationKeys> = {
     dmgSelectProduct: 'उत्पाद चुनें',
     dmgGoodStock: 'अच्छा स्टॉक',
     dmgDamagedLabel: 'डैमेज',
-    dmgHistory: 'डैमेज स्टॉक इतिहास',
-    dmgAll: 'सभी',
   },
 };
 

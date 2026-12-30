@@ -204,7 +204,7 @@ export default function StockOperationScreen() {
     if (!q) return allProducts.slice(0, MAX_SUGGESTIONS);
     const matches: Product[] = [];
     for (const p of allProducts) {
-      if (p.name.toLowerCase().includes(q)) {
+      if ((p.name || '').toLowerCase().includes(q)) {
         matches.push(p);
         if (matches.length >= MAX_SUGGESTIONS) break;
       }

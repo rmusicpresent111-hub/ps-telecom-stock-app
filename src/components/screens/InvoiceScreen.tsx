@@ -13,7 +13,7 @@ import {
   type BtDevice,
 } from '@/lib/thermal-print';
 import {
-  generateBillPdf, downloadBlob, sendBillViaWhatsapp, shopInitials, formatMoney, formatDate,
+  generateBillPdf, downloadBlob, sendBillViaWhatsapp, formatMoney,
   isValidIndianMobile,
   type GeneratedPdf,
 } from '@/lib/bill-pdf';

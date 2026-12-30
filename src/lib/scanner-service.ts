@@ -166,11 +166,6 @@ export function setWedgeCapture(active: boolean): void {
   if (wedgeActive) ensureWedgeListener();
 }
 
-/** True while at least one consumer holds wedge capture (scanner listening). */
-export function isWedgeCaptureActive(): boolean {
-  return wedgeActive;
-}
-
 export function onDeviceScan(fn: (hit: ScanHit) => void): () => void {
   ensureWedgeListener();
   wedgeListeners.add(fn);
@@ -183,12 +178,6 @@ export function getDeviceLastSeen(): number {
     const v = localStorage.getItem(LS_DEVICE_LAST);
     return v ? Number(v) || 0 : 0;
   } catch { return 0; }
-}
-
-/** A device seen in the last 12h counts as "connected & working". */
-export function isDeviceRecentlySeen(): boolean {
-  const last = getDeviceLastSeen();
-  return last > 0 && Date.now() - last < 12 * 60 * 60 * 1000;
 }
 
 // ---------- camera scanner ----------

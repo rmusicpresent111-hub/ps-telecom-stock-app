@@ -19,9 +19,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Plus, Pencil, Trash2, ImageUp, Upload, Loader2, HandCoins,
-  Check, ChevronDown, Users, MessageCircle, Search,
-  CalendarClock, Package, CircleAlert, Smartphone,
+  Plus, Pencil, Trash2, Upload, Loader2, HandCoins,
+  Check, Users, MessageCircle, Search,
+  Package, CircleAlert, Smartphone,
 } from 'lucide-react';
 import {
   getDueEntriesOffline,
@@ -221,19 +221,6 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
   useEffect(() => {
     if (formSignal > 0) openAdd();
   }, [formSignal]);
-
-  const stats = useMemo(() => {
-    let overdue = 0;
-    const today = localDateStr();
-    for (const e of entries) {
-      if (dueEntryOutstanding(e) > EPS) {
-        for (const it of e.schedule || []) {
-          if (it.dueDate && it.dueDate < today && it.amount - (it.paidAmount || 0) > EPS) overdue++;
-        }
-      }
-    }
-    return { overdue };
-  }, [entries]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -531,7 +518,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
                          
                         <img src={e.customerPhotoDataUrl} alt={e.customerName} className="w-full h-full object-cover" />
                       ) : (
-                        <span className="text-sm font-bold text-[#1769FF]">{e.customerName.charAt(0).toUpperCase()}</span>
+                        <span className="text-sm font-bold text-[#1769FF]">{String(e.customerName || '').charAt(0).toUpperCase()}</span>
                       )}
                     </span>
                     <span className="min-w-0 grow">

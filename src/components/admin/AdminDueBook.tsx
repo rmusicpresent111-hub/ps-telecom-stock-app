@@ -354,8 +354,11 @@ export default function AdminDueBook() {
     }
     return m;
   }, [groups]);
+  // v2.77.0 audit — today computed at render and included in the deps so the
+  // overdue count rolls over at midnight without needing a data write.
+  const overdueTodayKey = todayLocal();
   const overdueItems = useMemo(() => {
-    const today = todayLocal(); // local day — UTC slicing mislabels 00:00–05:30 IST
+    const today = overdueTodayKey; // local day — UTC slicing mislabels 00:00–05:30 IST
     let n = 0;
     for (const e of dueEntries) {
       if (dueEntryOutstanding(e) <= EPS) continue;
@@ -364,7 +367,7 @@ export default function AdminDueBook() {
       }
     }
     return n;
-  }, [dueEntries]);
+  }, [dueEntries, overdueTodayKey]);
 
   // ── history: day-wise due made/collected + running outstanding ──
   const daily = useMemo(() => {

@@ -98,10 +98,11 @@ export default function AdminExpenses() {
     };
   }, [tick]);
 
+  // v2.77.0 audit — month prefix computed at render + in deps (midnight rollover)
+  const monthKey = localDateStr().slice(0, 7);
   const monthTotal = useMemo(() => {
-    const prefix = localDateStr().slice(0, 7);
-    return expenses.filter((e) => e.date.startsWith(prefix)).reduce((s, e) => s + (e.amount || 0), 0);
-  }, [expenses]);
+    return expenses.filter((e) => e.date.startsWith(monthKey)).reduce((s, e) => s + (e.amount || 0), 0);
+  }, [expenses, monthKey]);
 
   // ── history: day-wise expense + running cumulative (v2.27) ──
   const daily = useMemo(

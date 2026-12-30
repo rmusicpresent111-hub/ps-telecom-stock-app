@@ -33,8 +33,6 @@ type StatusFilter = 'all' | PurchaseOrderStatus;
 type FormLine = { productId: string; name: string; orderedQty: string; unitCost: string };
 type ReceiveLine = { purchaseItemId: string; productId: string; name: string; orderedQty: number; alreadyReceived: number; alreadyDamaged: number; receivedQty: string; damagedQty: string; unitCost: string };
 
-const STATUS_FILTERS: StatusFilter[] = ['all', 'draft', 'ordered', 'partially_received', 'received', 'cancelled'];
-
 function fmtDay(iso: string | undefined): string {
   const s = String(iso ?? '');
   if (!s) return '—';

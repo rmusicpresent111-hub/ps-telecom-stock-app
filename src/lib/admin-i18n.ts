@@ -108,6 +108,8 @@ const D: Record<string, Entry> = {
   'hero.sub': { bn: 'আজ আপনার দোকানের সারসংক্ষেপ দেখুন', en: "Here's what's happening in your shop today", hi: 'आज आपकी दुकान में क्या चल रहा है' },
   'hero.addProduct': { bn: 'প্রোডাক্ট যোগ করুন', en: 'Add Product', hi: 'उत्पाद जोड़ें' },
   'hero.createSale': { bn: 'নতুন বিক্রি', en: 'Create Sale', hi: 'नई बिक्री' },
+  // v2.77.0 — pending-cart value chip shown ON the hero Create Sale button
+  'hero.cartChip': { bn: 'কার্টে', en: 'In cart', hi: 'कार्ट में' },
   'hero.todayBadge': { bn: 'আজ', en: 'Today', hi: 'आज' },
   'qa.title': { bn: 'কুইক অ্যাকশন', en: 'Quick Actions', hi: 'क्विक एक्शन' },
   'chart.range7': { bn: '৭ দিন', en: '7D', hi: '7दि' },

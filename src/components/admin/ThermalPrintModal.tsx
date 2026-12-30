@@ -18,7 +18,7 @@ import { saveBillingSettingsOffline } from '@/lib/offline-service';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore } from '@/store/adminStore';
 import { ta } from '@/lib/admin-i18n';
-import { Modal, Btn, adminToast } from './admin-ui';
+import { Modal, adminToast } from './admin-ui';
 import {
   isWebSerialSupported,
   isSerialPickerCancelled,

@@ -24,7 +24,7 @@
 
 import JsBarcode from 'jsbarcode';
 import type { Language, Product, ProductCode } from './types';
-import type { LabelCustomSize, LabelSizeKey } from './types';
+import type { LabelCustomSize } from './types';
 
 // ── label size presets (millimetres) ────────────────────────────
 
@@ -243,16 +243,6 @@ export async function qrDataUrl(text: string): Promise<string> {
     width: 256,
     color: { dark: '#111111', light: '#ffffff' },
   });
-}
-
-/**
- * Generate the image for one label code. Picks barcode first (manufacturer
- * code preferred on stickers), QR as the fallback — exactly the inverse of
- * what `resolveLabelCodes` preserves. Barcode images render in the RESOLVED
- * format (EAN-13/EAN-8/UPC-A when the digits qualify — Phase 3).
- */
-export async function labelImageDataUrl(code: string, kind: 'barcode' | 'qr'): Promise<string> {
-  return kind === 'qr' ? qrDataUrl(code) : barcodeDataUrlFmt(code);
 }
 
 // ── shared card markup (one source of truth for print + PDF) ────

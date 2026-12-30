@@ -112,12 +112,6 @@
 .psa-neu {
   box-shadow: var(--psa-shadow-card);
 }
-.psa-neu-sm {
-  box-shadow: 0 1px 2px rgba(16, 29, 58, 0.04), 0 6px 16px -10px rgba(23, 42, 84, 0.14);
-}
-.psadmin.admin-dark .psa-neu-sm {
-  box-shadow: 0 1px 2px rgba(3, 10, 24, 0.45), 0 6px 16px -10px rgba(3, 10, 24, 0.6);
-}
 /* pressed/inset surface — chips, wells */
 .psa-neu-in {
   box-shadow: inset 0 1px 3px rgba(16, 29, 58, 0.08);
@@ -174,9 +168,6 @@
 }
 .psa-glow-blue {
   box-shadow: 0 6px 18px -6px rgba(37, 139, 255, 0.55);
-}
-.psa-glow-purple {
-  box-shadow: 0 6px 18px -6px rgba(129, 60, 255, 0.55);
 }
 
 /* ── global fields — clean white/navy inputs with blue focus ring ── */

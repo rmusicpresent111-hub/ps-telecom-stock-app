@@ -238,6 +238,24 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const sql = rawSql.trim();
   const params = Array.isArray(body.params) ? body.params : undefined;
 
+  // v2.77.0 audit — content-length can be absent (chunked transfer), which
+  // would skip the pre-parse cap above. Enforce the same byte budget on the
+  // PARSED body too (SQL text + bound params), so no path can relay an
+  // unbounded payload to the D1 endpoint.
+  {
+    let paramBytes = 0;
+    if (params) {
+      try {
+        paramBytes = JSON.stringify(params).length;
+      } catch {
+        return json({ ok: false, error: 'Invalid request body' }, 400);
+      }
+    }
+    if (sql.length + paramBytes > MAX_BODY_BYTES) {
+      return json({ ok: false, error: 'Request body too large' }, 413);
+    }
+  }
+
   if (!accountId || !databaseId || !apiToken) {
     return json({
       ok: false,

@@ -9,7 +9,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, PiggyBank, CalendarDays, Sprout } from 'lucide-react';
 import {
-  getInvestmentsOffline,
   createInvestmentOffline,
   deleteInvestmentOffline,
 } from '@/lib/offline-service';
@@ -64,10 +63,11 @@ export default function AdminInvest() {
     };
   }, [tick]);
 
+  // v2.77.0 audit — month prefix computed at render + in deps (midnight rollover)
+  const monthKey = localDateStr().slice(0, 7);
   const monthTotal = useMemo(() => {
-    const prefix = localDateStr().slice(0, 7);
-    return items.filter((i) => i.date.startsWith(prefix)).reduce((s, i) => s + (i.amount || 0), 0);
-  }, [items]);
+    return items.filter((i) => i.date.startsWith(monthKey)).reduce((s, i) => s + (i.amount || 0), 0);
+  }, [items, monthKey]);
 
   const openAdd = () => {
     setForm({ date: localDateStr(), amount: '', purpose: '' });

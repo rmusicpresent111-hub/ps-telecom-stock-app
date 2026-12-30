@@ -68,7 +68,7 @@ import { ta, type AdminLang } from '@/lib/admin-i18n';
 // v2.75.0 — shell-level scanner watch: the whole admin panel detects a
 // USB/Bluetooth scanner (keyboard wedge) for the whole session.
 import { onDeviceScan, setWedgeCapture } from '@/lib/scanner-service';
-import { AdminToaster, Badge, Btn } from './admin-ui';
+import { AdminToaster, Badge } from './admin-ui';
 import { prefetchAdminData } from './adminCache';
 import SellCartModal from './SellCartModal';
 import AdminDashboard from './AdminDashboard';
@@ -649,7 +649,8 @@ function AdminShellInner() {
   const [qsInitialStep, setQsInitialStep] = useState<'shop' | 'cart'>('shop');
   const [injectScan, setInjectScan] = useState<{ code: string; nonce: number } | null>(null);
   const qsOpenRef = useRef(false);
-  const [cartCount, setCartCount] = useState(0); // pending cart lines — hero cart badge (read side back v2.75.0)
+  const [cartCount, setCartCount] = useState(0); // pending cart lines — reported by SellCartModal (v2.75.0)
+  const [cartValue, setCartValue] = useState(0); // v2.77.0 — pending cart VALUE (₹, Σ line totals) for the hero Create Sale chip
   // latest-open flag for the scan-anywhere listener (event-handler read only)
   useEffect(() => {
     qsOpenRef.current = qsOpen;
@@ -830,8 +831,8 @@ function AdminShellInner() {
             <AdminDashboard
               goSection={(s) => goSection(s)}
               onQuickSell={() => openQuickSell()}
-              onOpenCart={() => openQuickSell(null, 'cart')}
               cartCount={cartCount}
+              cartValue={cartValue}
             />
           )}
           {section === 'cash' && <AdminCash />}
@@ -905,7 +906,10 @@ function AdminShellInner() {
         open={qsOpen}
         onClose={closeQuickSell}
         prefill={qsPrefill}
-        onCartChange={setCartCount}
+        onCartChange={(n, v) => {
+          setCartCount(n);
+          setCartValue(v);
+        }}
         onGoBills={() => goSection('bills')}
         initialStep={qsInitialStep}
         injectScan={injectScan}

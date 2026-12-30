@@ -60,6 +60,11 @@ export default function A4Preview({ html, ariaLabel }: { html: string; ariaLabel
           ref={frameRef}
           title={ariaLabel || 'A4 document preview'}
           srcDoc={html}
+          // v2.77.0 audit — sandbox WITHOUT allow-scripts: the print builders
+          // emit static escaped HTML (no script), and allow-same-origin keeps
+          // the onLoad scrollHeight measurement working. Defense-in-depth so a
+          // future escaping mistake can never become same-origin XSS.
+          sandbox="allow-same-origin"
           onLoad={() => {
             try {
               const d = frameRef.current?.contentDocument;

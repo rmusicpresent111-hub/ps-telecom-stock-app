@@ -127,8 +127,10 @@ export default function SellCartModal({
   /** When set (Products-page sell button), the qty/price sheet opens at once. */
   prefill: Product | null;
   onGoBills: () => void;
-  /** Reports the pending cart item count — the header cart badge. */
-  onCartChange?: (count: number) => void;
+  /** Reports the pending cart item count + VALUE (Σ line totals, the same
+   *  figure the cart bar shows before GST/discount) — v2.77.0: the value
+   *  rides with the count so the hero Create Sale button can show it. */
+  onCartChange?: (count: number, value: number) => void;
   /** v2.75.0 — hero-cart entry point: open straight onto the cart view. */
   initialStep?: 'shop' | 'cart';
   /** v2.75.0 — scan-anywhere routing: a device burst caught by the shell
@@ -233,13 +235,16 @@ export default function SellCartModal({
   /** Always-latest scan handler — wedge/camera/manual all route through it. */
   const scanHitRef = useRef<(hit: ScanHit) => void>(() => undefined);
 
-  // report the pending cart count upward (header cart badge) — ref keeps the
-  // effect stable even though the parent passes a fresh callback each render
+  // report the pending cart count + value upward (header cart badge → now
+  // also the hero Create Sale value chip) — ref keeps the effect stable even
+  // though the parent passes a fresh callback each render. Inline Σ so the
+  // effect stays dependency-light (same rounding as the cart bar's lineTotal).
   const onCartChangeRef = useRef(onCartChange);
   onCartChangeRef.current = onCartChange;
   useEffect(() => {
-    onCartChangeRef.current?.(cart.length);
-  }, [cart.length]);
+    const value = round2(cart.reduce((s, l) => s + round2(l.unitPrice * l.quantity), 0));
+    onCartChangeRef.current?.(cart.length, value);
+  }, [cart]);
 
   // ── load data every time the dialog opens ────────────────────
   useEffect(() => {
@@ -821,7 +826,7 @@ export default function SellCartModal({
       setPaidNow('');
       setNote('');
       startNewSale();
-      onCartChangeRef.current?.(0);
+      onCartChangeRef.current?.(0, 0);
       adminToast(t('bills.draftSaved'));
     } catch (err) {
       adminToast((err as Error)?.message || t('c.error'), 'err');

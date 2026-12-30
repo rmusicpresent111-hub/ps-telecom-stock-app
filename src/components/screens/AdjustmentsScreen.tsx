@@ -16,8 +16,6 @@ import { printAdjustmentsRegister, downloadInventoryCsv } from '@/lib/inventory-
 
 type StatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
 
-const STATUS_FILTERS: StatusFilter[] = ['all', 'pending', 'approved', 'rejected'];
-
 function fmtDay(iso: string | undefined): string {
   const s = String(iso ?? '');
   if (!s) return '—';

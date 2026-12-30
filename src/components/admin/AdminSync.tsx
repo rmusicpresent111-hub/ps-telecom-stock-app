@@ -7,7 +7,7 @@
  * this tab shows live status, CSV export and a full JSON backup.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CloudCheck,
   RefreshCw,
@@ -30,6 +30,11 @@ import {
 import { DEFAULT_USER_ID, getLocalUser } from '@/lib/local-auth';
 import { useAdminStore } from '@/store/adminStore';
 import { ta } from '@/lib/admin-i18n';
+// v2.77.0 — scanner-device chip moved here from the dashboard hero banner
+// (owner order). The admin shell still holds keyboard-wedge capture for the
+// whole session, so any USB/Bluetooth scanner attached to the PC lights this
+// chip up wherever the user is; it now lives beside the sync status.
+import { onDeviceScan } from '@/lib/scanner-service';
 import { useAdminDataTick } from './useAdminData';
 import { csvEscape, downloadBlob } from './csv'; // v2.33.0: shared CSV helpers (were local copies)
 import {
@@ -40,6 +45,46 @@ import {
   adminToast,
   fmtDateTime,
 } from './admin-ui';
+
+/**
+ * v2.75.0 — scanner-device detection chip (was: dashboard hero banner).
+ * v2.77.0 — moved into Cloud Sync & Settings per owner order. Green pulse for
+ * a few seconds after each hardware burst, steady "ready" otherwise. Styling
+ * rides the section's CSS variables so both light and dark themes read well.
+ */
+function ScannerChip() {
+  const lang = useAdminStore((s) => s.language);
+  const [flash, setFlash] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    const off = onDeviceScan(() => {
+      setFlash(true);
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setFlash(false), 6000);
+    });
+    return () => {
+      off();
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+  return (
+    <span
+      data-testid="scanner-chip"
+      title={ta('cart.scannerHint', lang)}
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold border transition-colors ${
+        flash
+          ? 'bg-[#10B981]/15 border-[#10B981]/60 text-[#0F9D6E] dark:text-[#5EEAD4]'
+          : 'bg-[var(--psa-soft-slate)] border-[var(--psa-border)] text-[var(--psa-muted)]'
+      }`}
+    >
+      <span className="relative flex w-2 h-2">
+        {flash && <span className="absolute inline-flex w-full h-full rounded-full bg-[#10B981] opacity-60 animate-ping" />}
+        <span className={`relative inline-flex w-2 h-2 rounded-full ${flash ? 'bg-[#10B981]' : 'bg-[var(--psa-muted)]'}`} />
+      </span>
+      {flash ? ta('cart.scannerDetected', lang) : ta('cart.scannerReady', lang)}
+    </span>
+  );
+}
 
 export default function AdminSync() {
   const lang = useAdminStore((s) => s.language);
@@ -180,7 +225,7 @@ export default function AdminSync() {
 
   return (
     <div>
-      <PageHeader title={t('sync.title')} />
+      <PageHeader title={t('sync.title')} action={<ScannerChip />} />
 
       {staticHost && (
         <div className="mb-4 flex items-start gap-3 bg-[var(--psa-soft-amber)] border border-[var(--psa-amber-line)] rounded-xl p-4">

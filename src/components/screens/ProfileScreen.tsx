@@ -10,6 +10,8 @@ import { getSyncAccount, type SyncAccount } from '@/lib/d1-config';
 import { motion } from 'framer-motion';
 import { User, Pencil, Moon, Sun, Globe, FileText, Download, Upload, Trash2, Receipt, ReceiptText, RefreshCw, CloudUpload, HandCoins, FileSpreadsheet, Monitor, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
+// v2.77.0 audit — shared CSV helper (formula-injection safe) for the exports
+import { csvEscape } from '@/components/admin/csv';
 import type { User as UserType, Category } from '@/lib/types';
 
 /** True inside the Capacitor APK — the Admin Panel link is browser-only. */
@@ -21,7 +23,7 @@ function isNativeApp(): boolean {
 
 export default function ProfileScreen() {
   const {
-    user, language, setLanguage, theme, setTheme,
+    user, language, theme, setTheme,
     setUser, navigateTo, setCategories,
   } = useAppStore();
 
@@ -159,7 +161,7 @@ export default function ProfileScreen() {
   const handleExportCsv = async (kind: 'products' | 'bills') => {
     if (!user?.id) return;
     try {
-      const esc = (v: unknown) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+      const esc = csvEscape; // v2.77.0 audit — shared helper neutralizes =/+/@/- formula prefixes (Excel injection)
       let csv = '\uFEFF';
       if (kind === 'products') {
         const products = await getProductsOffline(user.id);
@@ -219,6 +221,14 @@ export default function ProfileScreen() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    // v2.77.0 audit — cap the restore payload before parse: a crafted/huge
+    // file must not OOM the WebView during JSON.parse. Real backups are a few
+    // hundred KB; 25 MB is a generous ceiling far above any legitimate export.
+    if (file.size > 25 * 1024 * 1024) {
+      toast.error(t('error', language));
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     try {
       const text = await file.text();
       const backupData = JSON.parse(text) as Record<string, unknown>;
@@ -254,6 +264,23 @@ export default function ProfileScreen() {
         dueEntries: arr('dueEntries'),
         duePlans: arr('duePlans'),
         extraIncome: arr('extraIncome'),
+        // v2.77.0 audit — the 12 newer stores (v2.56→v2.68) MUST be passed
+        // too: the import wipes EVERY store before writing, so omitting any
+        // store that the backup file contains silently erases it (purchase/
+        // receiving history, label jobs, serial registry, return credit notes,
+        // staff PINs, adjustments, audit log). Same rule as the five above.
+        productCodes: arr('productCodes'),
+        adjustments: arr('adjustments'),
+        auditLogs: arr('auditLogs'),
+        staffUsers: arr('staffUsers'),
+        purchases: arr('purchases'),
+        purchaseItems: arr('purchaseItems'),
+        goodsReceipts: arr('goodsReceipts'),
+        goodsReceiptItems: arr('goodsReceiptItems'),
+        labelJobs: arr('labelJobs'),
+        damagedMovements: arr('damagedMovements'),
+        serialItems: arr('serialItems'),
+        returnExchanges: arr('returnExchanges'),
         billingSettings: backupData.billingSettings,
       });
       // Refresh the UI-side category cache from the imported rows (Add Product's

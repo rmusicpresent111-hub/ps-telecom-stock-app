@@ -28,7 +28,6 @@ import {
   ArrowUpRight,
   ReceiptText,
   Undo2,
-  Info,
   LineChart as LineChartIcon,
 } from 'lucide-react';
 import {
@@ -48,7 +47,7 @@ import { useAdminStore } from '@/store/adminStore';
 import { ta } from '@/lib/admin-i18n';
 import { useAdminDataTick } from './useAdminData';
 import { loadCached } from './adminCache';
-import { AdminCard, StatCard, Badge, Btn, fmtMoney, fmtDate, EmptyState } from './admin-ui';
+import { AdminCard, StatCard, Badge, fmtMoney, fmtDate, EmptyState } from './admin-ui';
 
 type KindTone = {
   icon: React.ComponentType<{ size?: number | string }>;

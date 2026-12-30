@@ -29,7 +29,7 @@ import { Bill, DueEntry, DueScheduleItem } from '@/lib/types';
 import {
   ArrowLeft, HandCoins, Search, MessageCircle, Check, ChevronDown,
   ChevronUp, IndianRupee, Users, ReceiptText, Plus, Pencil, Trash2,
-  Package, CalendarClock, X, Upload, Loader2, WalletCards,
+  Package, X, Upload, Loader2, WalletCards,
 } from 'lucide-react';
 import { toast } from 'sonner';
 

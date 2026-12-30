@@ -108,7 +108,7 @@ function CategoryField({
 
 export default function AddProductScreen() {
   const {
-    user, language, goBack, navigateTo,
+    user, language, goBack,
     categories, selectedProductId, setSelectedProductId,
     selectedCategoryId,
   } = useAppStore();

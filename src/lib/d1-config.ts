@@ -119,17 +119,6 @@ export function setSyncAccount(account: SyncAccount): void {
   });
 }
 
-export function clearSyncAccount(): void {
-  localStorage.removeItem(LS_KEY);
-  accountListeners.forEach((fn) => {
-    try {
-      fn();
-    } catch {
-      /* non-fatal */
-    }
-  });
-}
-
 /** Subscribe to connect/disconnect events (used by the sync engine). */
 export function onSyncAccountChanged(fn: AccountListener): () => void {
   accountListeners.add(fn);

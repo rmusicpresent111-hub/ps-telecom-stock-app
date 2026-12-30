@@ -19,7 +19,6 @@ import { toastWhatsappResult } from '@/lib/share-toasts';
 import { printTransactionsReport, downloadInventoryCsv } from '@/lib/inventory-print';
 
 type FilterType = 'ALL' | 'STOCK_IN' | 'STOCK_OUT' | 'SELL';
-type ViewType = 'transactions' | 'bills';
 
 // v2.59.0 PRD Phase 6 — non-sale stock-out reason → i18n key (also used by
 // the CSV/print exports so every surface spells reasons identically).

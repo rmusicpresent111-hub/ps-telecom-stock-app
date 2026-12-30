@@ -163,7 +163,7 @@ function RoyalGoldReceipt({ bill, settings, language }: InnerProps) {
           <span className="text-right">{t('quantity', language)}/₹</span>
           <span className="text-right w-16">{t('revenue', language)}</span>
         </div>
-        {bill.items.map((item, idx) => (
+        {(Array.isArray(bill.items) ? bill.items : []).map((item, idx) => (
           <div key={idx} className="grid grid-cols-[1fr_auto_auto] gap-x-4 items-center py-2.5 border-b border-white/5">
             <span className="min-w-0">
               <span className="block text-xs text-white/85">{item.name}</span>
@@ -306,7 +306,7 @@ function RoyalBlueReceipt({ bill, settings, language }: InnerProps) {
           <span className="text-right">{t('quantity', language)}</span>
           <span className="text-right">{t('revenue', language)}</span>
         </div>
-        {bill.items.map((item, idx) => (
+        {(Array.isArray(bill.items) ? bill.items : []).map((item, idx) => (
           <div key={idx} className="grid grid-cols-[1fr_44px_72px] gap-x-3 px-3 py-2.5 border-x border-b border-[#1E3A8A]/12 bg-white">
             <span className="min-w-0">
               <span className="block text-xs text-[#0F1F45] font-medium">{item.name}</span>
@@ -442,7 +442,7 @@ function ClassicWhiteReceipt({ bill, settings, language }: InnerProps) {
                 </tr>
               </thead>
               <tbody>
-                {bill.items.map((item, idx) => (
+                {(Array.isArray(bill.items) ? bill.items : []).map((item, idx) => (
                   <tr key={idx} className="border-b border-dotted border-[#1c1c1c]/40">
                     <td className="py-1.5 text-[#1c1c1c]/60">{idx + 1}.</td>
                     <td className="py-1.5">
@@ -573,7 +573,7 @@ function ModernDarkReceipt({ bill, settings, language }: InnerProps) {
 
         {/* items */}
         <div className="mt-4 space-y-3">
-          {bill.items.map((item, idx) => (
+          {(Array.isArray(bill.items) ? bill.items : []).map((item, idx) => (
             <div key={idx}>
               <div className="flex justify-between items-baseline gap-2">
                 <p className="font-mono text-xs text-white/85 truncate">{item.name}</p>
@@ -683,7 +683,7 @@ function ThermalReceipt({ bill, settings }: InnerProps) {
         <ThermalDash />
 
         {/* items */}
-        {bill.items.map((item, idx) => (
+        {(Array.isArray(bill.items) ? bill.items : []).map((item, idx) => (
           <div key={idx} className="mb-1.5">
             <p className="font-semibold">{item.name}{item.categoryName ? ` (${item.categoryName})` : ''}</p>
             <div className="flex justify-between">

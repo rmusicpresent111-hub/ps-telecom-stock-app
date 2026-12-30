@@ -15,7 +15,7 @@
  *  - charts read the same canonical sale/profit definitions — no dummy data
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import {
   Boxes,
@@ -57,31 +57,20 @@ import {
 } from 'recharts';
 import {
   getDashboardOffline,
-  getInventoryDashboardOffline,
-  getCashBookOffline,
-  getDueEntriesOffline,
   dueEntryOutstanding,
-  getTransactionsOffline,
-  getProductsOffline,
-  getCategoriesOffline,
-  getServiceTransactionsOffline,
-  getExtraIncomeOffline,
   isRevenueSale,
   localDateStr,
-  listLabelJobsOffline,
-  getReturnsSummaryOffline,
 } from '@/lib/offline-service';
 import type { CashBook, InventoryDashboardData } from '@/lib/offline-service';
 import type { DueEntry, Transaction, Product, Category, ServiceTransaction, ExtraIncome, LabelJob, ReturnsSummaryData } from '@/lib/types';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore, type AdminSection } from '@/store/adminStore';
-// v2.75.0 — hero banner: scanner-device detection chip (any USB/Bluetooth
-// gun plugged into the PC lights it up on every burst).
-import { onDeviceScan } from '@/lib/scanner-service';
+// v2.77.0 — the scanner-device chip moved to the Cloud Sync & Settings
+// section (owner order); the hero banner no longer imports scanner-service.
 import { ta, taf } from '@/lib/admin-i18n';
 import { useAdminDataTick } from './useAdminData';
 import { loadCached } from './adminCache';
-import { AdminCard, StatCard, Badge, Btn, Modal, Spinner, fmtMoney, EmptyState } from './admin-ui';
+import { AdminCard, StatCard, Badge, Modal, Spinner, fmtMoney, EmptyState } from './admin-ui';
 import type { Bill } from '@/lib/types';
 
 type Dashboard = Awaited<ReturnType<typeof getDashboardOffline>>;
@@ -155,59 +144,20 @@ const QUICK_ACTIONS: {
   { labelKey: 'nav.reports', icon: BarChart3, grad: 'psa-grad-primary', go: 'reports' },
 ];
 
-/**
- * v2.75.0 — scanner-device detection chip (hero banner, owner order:
- * “webpage jeno scanner detact kore”). The admin shell holds keyboard-wedge
- * capture for the whole session, so ANY USB/Bluetooth scanner attached to
- * the PC is detected everywhere; this chip proves it visually — green pulse
- * for a few seconds after each hardware burst, steady "ready" otherwise.
- */
-function ScannerChip() {
-  const lang = useAdminStore((s) => s.language);
-  const [flash, setFlash] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  useEffect(() => {
-    const off = onDeviceScan(() => {
-      setFlash(true);
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setFlash(false), 6000);
-    });
-    return () => {
-      off();
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-  return (
-    <span
-      data-testid="hero-scanner-chip"
-      title={ta('cart.scannerHint', lang)}
-      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold border transition-colors ${
-        flash
-          ? 'bg-[#10B981]/20 border-[#10B981]/50 text-[#5EEAD4]'
-          : 'bg-white/10 border-white/15 text-[#BFE0FF]'
-      }`}
-    >
-      <span className="relative flex w-2 h-2">
-        {flash && <span className="absolute inline-flex w-full h-full rounded-full bg-[#10B981] opacity-60 animate-ping" />}
-        <span className={`relative inline-flex w-2 h-2 rounded-full ${flash ? 'bg-[#10B981]' : 'bg-[#5EA0FF]'}`} />
-      </span>
-      {flash ? ta('cart.scannerDetected', lang) : ta('cart.scannerReady', lang)}
-    </span>
-  );
-}
-
 export default function AdminDashboard({
   goSection,
   onQuickSell,
-  onOpenCart,
   cartCount = 0,
+  cartValue = 0,
 }: {
   goSection: (s: AdminSection) => void;
   onQuickSell: () => void;
-  /** v2.75.0 — hero cart button: opens the cart view straight onto checkout. */
-  onOpenCart?: () => void;
-  /** v2.75.0 — pending cart lines for the hero cart badge. */
+  /** v2.75.0 — pending cart lines, reported up from SellCartModal. */
   cartCount?: number;
+  /** v2.77.0 — pending cart VALUE (₹ Σ line totals): shown ON the Create
+   *  Sale button (owner order: the standalone hero cart button is gone and
+   *  "create sale option er sathe cart value show hobe"). */
+  cartValue?: number;
 }) {
   const lang = useAdminStore((s) => s.language);
   const dark = useAdminStore((s) => s.theme === 'dark');
@@ -292,8 +242,12 @@ export default function AdminDashboard({
   // todayIn: Σ today's STOCK_IN rows = GRN receiving + manual stock-in), the
   // canonical purchase feed. Label-job queue + today's returns summaries
   // come straight from their Phase-3/Phase-6 stores.
+  // v2.77.0 audit — computed at RENDER and fed into the memos below so a shop
+  // open past midnight recomputes "today" even when the data deps are unchanged
+  // (AdminExtraIncome's pattern).
+  const todayKey = localDateStr();
   const todayPurchase = useMemo(() => {
-    const today = localDateStr();
+    const today = todayKey;
     let entries = 0;
     let qty = 0;
     let value = 0;
@@ -305,7 +259,7 @@ export default function AdminDashboard({
       value += Number(t.totalAmount) || 0;
     }
     return { entries, qty, value };
-  }, [txns]);
+  }, [txns, todayKey]);
 
   const labelQueue = useMemo(() => {
     let pending = 0;
@@ -325,8 +279,11 @@ export default function AdminDashboard({
   const rangeOverview = useMemo<SalesPoint[]>(() => {
     if (range === 7) return (data?.saleOverview || []) as SalesPoint[];
     const byDay = new Map<string, { sales: number; profit: number }>();
+    // v2.77.0 audit — buckets derive from todayKey (render-time local day) so
+    // a midnight rollover rebuilds the window even with unchanged data deps.
+    const todayDate = new Date(`${todayKey}T00:00:00`);
     for (let i = range - 1; i >= 0; i--) {
-      const d = new Date();
+      const d = new Date(todayDate);
       d.setDate(d.getDate() - i);
       byDay.set(localDateStr(d), { sales: 0, profit: 0 });
     }
@@ -359,7 +316,7 @@ export default function AdminDashboard({
         : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
       return { label, sales: v.sales, profit: v.profit };
     });
-  }, [range, data, txns, prodCost, extraByDay]);
+  }, [range, data, txns, prodCost, extraByDay, todayKey]);
 
   /** Stock distribution (real inventory counts). */
   const stockDist = useMemo(() => {
@@ -426,31 +383,6 @@ export default function AdminDashboard({
             <p className="text-[13px] text-white/70 mt-1">{t('hero.sub')}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            {/* v2.75.0 — BIG shopping-cart button (owner order: “hero banner e ekta
-                shopping kart symbol bao size ta ektu boro korbe”). Clicking it opens
-                the cart with the scan-added / cart-added products and the checkout →
-                sellout flow (nothing else in between). */}
-            <button
-              type="button"
-              onClick={onOpenCart}
-              data-testid="hero-cart-btn"
-              title={t('cart.title')}
-              aria-label={t('cart.title')}
-              className="relative w-16 h-16 sm:w-[4.75rem] sm:h-[4.75rem] rounded-2xl psa-grad-primary psa-glow-blue text-white flex flex-col items-center justify-center gap-0.5 hover:brightness-110 hover:scale-105 active:scale-95 transition-all shrink-0"
-            >
-              <ShoppingCart size={32} strokeWidth={2.2} />
-              <span className="text-[9px] font-black uppercase tracking-wider opacity-90">{t('cart.title')}</span>
-              {cartCount > 0 && (
-                <span
-                  data-testid="hero-cart-badge"
-                  className="absolute -top-2 -right-2 min-w-[1.5rem] h-6 px-1.5 rounded-full bg-[#FF9B35] text-white text-[11px] font-black flex items-center justify-center shadow-[0_2px_8px_rgba(255,155,53,0.5)] border-2 border-[#0b2a63]"
-                >
-                  {cartCount}
-                </span>
-              )}
-            </button>
-            {/* v2.75.0 — scanner-device detection chip (green pulse on any gun burst) */}
-            <ScannerChip />
             <button
               type="button"
               onClick={() => goSection('products')}
@@ -458,12 +390,26 @@ export default function AdminDashboard({
             >
               <Plus size={15} /> {t('hero.addProduct')}
             </button>
+            {/* v2.77.0 — Create Sale now carries the pending cart VALUE chip
+                (owner order: "create sale option er sathe cart value show hobe");
+                opening it still lands on the same Sell Cart modal — scan-added /
+                cart-added products, checkout → sellout unchanged. */}
             <button
               type="button"
               onClick={onQuickSell}
-              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl psa-grad-primary psa-glow-blue text-sm font-bold text-white hover:brightness-110 active:scale-[0.98] transition-all"
+              data-testid="hero-create-sale"
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-xl psa-grad-primary psa-glow-blue text-sm font-bold text-white hover:brightness-110 active:scale-[0.98] transition-all"
             >
               <ShoppingCart size={15} /> {t('hero.createSale')}
+              {cartValue > 0 && (
+                <span
+                  data-testid="hero-cart-value"
+                  title={`${t('cart.title')} · ${cartCount}`}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#FF9B35] text-white text-[11px] font-black px-2.5 py-1 shadow-[0_2px_8px_rgba(255,155,53,0.5)]"
+                >
+                  {t('hero.cartChip')} · {fmtMoney(cartValue)}
+                </span>
+              )}
             </button>
           </div>
         </div>

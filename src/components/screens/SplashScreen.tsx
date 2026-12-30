@@ -5,7 +5,6 @@ import { motion } from 'framer-motion';
 import { useAppStore } from '@/store/appStore';
 import { ensureDefaultUser } from '@/lib/local-auth';
 import { seedDefaultCategoriesOffline } from '@/lib/offline-service';
-import { t } from '@/lib/i18n';
 
 const floatingIcons = ['📱', '🎧', '🔌', '⌚', '📺'];
 
@@ -20,7 +19,6 @@ const iconPositions = [
 
 export default function SplashScreen() {
   const { resetNavigation, hasSeenTutorial, _hasHydrated } = useAppStore();
-  const language = useAppStore(s => s.language);
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {

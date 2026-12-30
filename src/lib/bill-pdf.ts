@@ -777,7 +777,7 @@ function buildBillMessage(bill: Bill, opts?: { withPdfNote?: boolean }): string 
     const pct = bill.discountType === 'percent' ? ` (${bill.discountValue}%)` : '';
     lines.push(`Discount${pct}: -₹${formatMoney(bill.discountAmount)}`);
   }
-  if (bill.gstEnabled && bill.gstAmount > 0) lines.push(`GST (${bill.gstRate}%): ₹${formatMoney(bill.gstAmount)}`);
+  if (bill.gstEnabled && bill.gstAmount > 0) lines.push(`GST (${Number(bill.gstRate) || 0}%): ₹${formatMoney(bill.gstAmount)}`);
   lines.push(`*GRAND TOTAL: ₹${formatMoney(bill.total)}*`);
   if (bill.paidAmount > 0) lines.push(`Paid: ₹${formatMoney(bill.paidAmount)}`);
   if (bill.dueAmount > 0) lines.push(`⚠ Balance Due: ₹${formatMoney(bill.dueAmount)}`);

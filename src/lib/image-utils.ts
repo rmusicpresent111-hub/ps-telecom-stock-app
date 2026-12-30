@@ -3,7 +3,6 @@
  * into data URLs small enough to live comfortably in IndexedDB.
  */
 
-const MAX_SIGNATURE_BYTES = 120 * 1024; // 120 KB
 const MAX_QR_BYTES = 250 * 1024; // 250 KB (QR must stay sharp)
 
 /** Known image extensions — some Android file pickers report an empty MIME type. */

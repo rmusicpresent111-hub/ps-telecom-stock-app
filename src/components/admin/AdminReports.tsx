@@ -68,6 +68,7 @@ import {
   getCategoriesOffline,
   getStaffPaymentsOffline,
   localDateStr,
+  dayOfIsoLocal,
   isRevenueSale,
   buildInventoryReport,
   buildPurchaseAnalytics,
@@ -395,7 +396,9 @@ export default function AdminReports() {
   const periodReturns = useMemo(
     () =>
       reRecords.filter((r) => {
-        const d = String(r.createdAt || '').slice(0, 10);
+        // v2.77.0 audit — createdAt is a full UTC ISO string; the old UTC slice
+        // pushed 00:00–05:30 IST returns into the previous local day.
+        const d = dayOfIsoLocal(r.createdAt || '');
         return d >= range.from && d <= range.to;
       }),
     [reRecords, range.from, range.to],
@@ -1181,7 +1184,7 @@ export default function AdminReports() {
             rows: grnRows.slice(0, 30).map((g, i) => [
               String(i + 1),
               escHtml(g.receiptNumber),
-              fmtDate(String(g.createdAt || '').slice(0, 10)),
+              fmtDate(dayOfIsoLocal(g.createdAt || '')),
               escHtml(g.supplier || '—'),
               escHtml(g.status === 'confirmed' ? t('po.received') : t('po.draft')),
               String(g.totalReceivedQty || 0),
@@ -1324,7 +1327,7 @@ export default function AdminReports() {
             rows: periodReturns.slice(0, 20).map((r, i) => [
               String(i + 1),
               escHtml(r.number),
-              fmtDate(String(r.createdAt || '').slice(0, 10)),
+              fmtDate(dayOfIsoLocal(r.createdAt || '')),
               escHtml(r.kind === 'exchange' ? t('ret.kindExchange') : t('ret.kindReturn')),
               escHtml(r.billNumber || '—'),
               fmtMoney(r.refundTotal || 0),
@@ -2799,7 +2802,7 @@ export default function AdminReports() {
                       {periodReturns.slice(0, 20).map((r) => (
                         <tr key={r.id} className="hover:bg-[var(--psa-row-hover)] transition-colors">
                           <Td className="font-semibold text-[var(--psa-sub)] whitespace-nowrap">{r.number}</Td>
-                          <Td className="text-[var(--psa-muted)] whitespace-nowrap">{fmtDate(String(r.createdAt || '').slice(0, 10))}</Td>
+                          <Td className="text-[var(--psa-muted)] whitespace-nowrap">{fmtDate(dayOfIsoLocal(r.createdAt || ''))}</Td>
                           <Td>
                             <Badge tone={r.kind === 'exchange' ? 'amber' : 'orange'}>{r.kind === 'exchange' ? t('ret.kindExchange') : t('ret.kindReturn')}</Badge>
                           </Td>

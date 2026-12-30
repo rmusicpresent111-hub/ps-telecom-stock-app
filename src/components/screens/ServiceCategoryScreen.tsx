@@ -6,7 +6,7 @@ import { t } from '@/lib/i18n';
 import { ServiceTransaction, ServiceCategoryType } from '@/lib/types';
 import { getServiceTransactionsOffline, createServiceTransactionOffline, deleteServiceTransactionOffline } from '@/lib/offline-service';
 import { registerBackModal } from '@/lib/modal-back';
-import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, IndianRupee, FileText } from 'lucide-react';
+import { ArrowLeft, Trash2, TrendingUp, TrendingDown, IndianRupee, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
 

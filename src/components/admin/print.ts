@@ -611,8 +611,6 @@ export function buildBillReceiptHtml(
 
   const disc = bill.discountAmount || 0;
   const gstAmt = bill.gstAmount || 0;
-  const due = bill.dueAmount || 0;
-  const paid = Number(bill.paidAmount) || 0;
 
   const methodLabel =
     bill.paymentMethod === 'cash'

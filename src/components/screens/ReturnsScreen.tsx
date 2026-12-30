@@ -17,8 +17,7 @@ import { toast } from 'sonner';
 import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import {
-  getBillsOffline, getProductsOffline, createReturnOffline,
-  listReturnExchangesOffline,
+  getBillsOffline, getProductsOffline,
 } from '@/lib/offline-service';
 import type { Bill, Product, ReturnCondition, ReturnRefundMethod, ReturnsSummaryData } from '@/lib/types';
 import { registerBackModal } from '@/lib/modal-back';
@@ -47,7 +46,6 @@ export default function ReturnsScreen() {
   const user = useAppStore(s => s.user);
   const language = useAppStore(s => s.language);
   const goBack = useAppStore(s => s.goBack);
-  const navigateTo = useAppStore(s => s.navigateTo);
 
   const [bills, setBills] = useState<Bill[]>([]);
   const [products, setProducts] = useState<Product[]>([]);

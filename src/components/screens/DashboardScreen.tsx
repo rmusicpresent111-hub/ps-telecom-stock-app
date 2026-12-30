@@ -6,7 +6,7 @@ import { useAppStore } from '@/store/appStore';
 import { t } from '@/lib/i18n';
 import { getDashboard, listStockAdjustmentsOffline } from '@/lib/offline-service';
 import { DashboardStats, Category, Product } from '@/lib/types';
-import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, ArrowUpRight, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags, ArrowDownToLine, ArrowUpFromLine, PackageX, TruckIcon, Undo2 } from 'lucide-react';
+import { Search, Plus, Package, AlertTriangle, ArrowLeftRight, IndianRupee, User, ChevronRight, TrendingUp, BarChart3, Wrench, HandCoins, ScanLine, SlidersHorizontal, Tags, ArrowDownToLine, ArrowUpFromLine, PackageX, TruckIcon, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import dynamic from 'next/dynamic';
 

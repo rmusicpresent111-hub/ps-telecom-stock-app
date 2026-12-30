@@ -86,10 +86,6 @@ function asciiLine(s: string): string {
 
 // ============ text layout helpers ============
 
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
-
 function billDate(date: string): string {
   // bill.date is YYYY-MM-DD (local) → DD-MM-YYYY
   // v2.52.0 audit — slice(0,10) first: a legacy/cloud row carrying a full ISO

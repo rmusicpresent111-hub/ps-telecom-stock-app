@@ -67,7 +67,6 @@ import {
   DEFAULT_SYNC_CONFIGURED,
   getSyncAccount,
   setSyncAccount,
-  clearSyncAccount,
   onSyncAccountChanged,
   isStaticWebHost,
   SYNC_ID_RE,
@@ -857,6 +856,12 @@ async function pushDataItems(
         pushed.push(...batch.map(b => b.ref));
       } catch (err) {
         if (batch.length === 1) throw err;
+        // v2.77.0 audit — a 429 rate-limit must NOT fall into the per-row
+        // fallback: N standalone requests would each count against the same
+        // 90/min window and DEEPEN the lockout. Fail the cycle instead; rows
+        // keep their _dirty stamp and re-push on the next poll (the cycle
+        // runner stays silent about watermarks — nothing is falsely acked).
+        if (/429|too many requests/i.test((err as Error)?.message || '')) throw err;
         // v2.52.0 audit — per-batch isolation: retry each row on its own so
         // one oversized/pathological row can never keep its siblings (and
         // every later batch in the cycle) unpushed forever. A row that fails
@@ -1446,7 +1451,8 @@ async function pullOnce(syncId: string): Promise<{ ok: boolean; error?: string }
   try {
     if (Date.now() - clockOffsetUpdatedAt > 10 * 60 * 1000) await refreshClockOffset();
 
-    const db = await getOfflineDB();
+    // v2.77.0 dead-code audit — the local handle was never read here; the
+    // pull path works purely on decrypted rows + watermarks.
     let maxVer = pullWatermark;
 
     // v2.47.0 audit fix — keyset pagination: the old loop advanced the
