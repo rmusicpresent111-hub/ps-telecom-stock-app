@@ -30,17 +30,32 @@ import type { LabelCustomSize, LabelSizeKey } from './types';
 
 // v2.60 legacy keys preserved (small/medium/large); v2.65 adds the Master
 // PRD Phase-3 presets (narrow 50×25, square 40×30) + full custom geometry.
+// v2.76.0 OWNER SPEC: medium is now 52.5×25mm and maps to the standard 48-up
+// A4 sticker sheet (see labelGrid) — old saved 'medium' jobs re-render at the
+// new size, which is exactly what the owner asked for.
 export type LabelSize = 'small' | 'medium' | 'large' | 'narrow5025' | 'square4030' | 'custom';
 export type { LabelSizeKey, LabelCustomSize } from './types';
 
 export const LABEL_SIZES: Record<LabelSize, { wMm: number; hMm: number }> = {
   small: { wMm: 38, hMm: 19 },
-  medium: { wMm: 50, hMm: 30 },
+  medium: { wMm: 52.5, hMm: 25 },   // v2.76.0 owner spec — 48-up A4 sheet
   large: { wMm: 60, hMm: 40 },
   narrow5025: { wMm: 50, hMm: 25 }, // Master PRD Phase 3
   square4030: { wMm: 40, hMm: 30 }, // Master PRD Phase 3
   custom: { wMm: 50, hMm: 25 },     // overridden by a CustomSize config
 };
+
+/**
+ * The A4 sheet map of the MEDIUM size (v2.76.0 owner spec): "medium size e dao
+ * 52.5×25mm, print korar somoy ei map diye page e barcode sajabe, ekta A4 size
+ * page e ek line e 4ta, total 48 ta barcode". 4 columns × 12 rows = 48 per A4
+ * page, laid EDGE-TO-EDGE like a real pre-cut sticker sheet:
+ *  - width divides exactly: 4 × 52.5mm = 210mm (A4 width, zero side margin);
+ *  - 12 raw 25mm rows would need 300mm on a 297mm page, so the row pitch is
+ *    297/12 = 24.75mm — the standard 48-up geometry — while every sticker's
+ *    CONTENT is designed for 52.5×25mm and inset ~1.5mm, so nothing clips.
+ */
+export const MEDIUM_A4_SHEET = { cols: 4, rows: 12, perPage: 48, cellW: 210 / 4, cellH: 297 / 12 } as const;
 
 /** Sanity clamps for custom geometry — a typo must never explode the sheet. */
 export const CUSTOM_SIZE_LIMITS = { w: [15, 210] as const, h: [12, 150] as const, margin: [0, 20] as const, gap: [0, 10] as const };
@@ -68,16 +83,26 @@ export function sizeDims(size: LabelSize, custom?: LabelCustomSize | null): { wM
   return LABEL_SIZES[size];
 }
 
-/** A4 portrait + margins + gaps → how many cards fit per page (per size). */
-export function labelGrid(size: LabelSize, custom?: LabelCustomSize | null): { cols: number; rows: number; perPage: number; margin: number; gap: number } {
+/** A4 portrait + margins + gaps → how many cards fit per page (per size).
+ *  cellW/cellH are the effective DRAWN cell (position pitch) — usually the
+ *  preset dims, but the medium 48-up sheet squeezes the row pitch to 24.75mm
+ *  (see MEDIUM_A4_SHEET) so the print/PDF paths must place cards by cell, not
+ *  by preset height. */
+export interface LabelGridInfo { cols: number; rows: number; perPage: number; margin: number; gap: number; cellW: number; cellH: number; }
+
+export function labelGrid(size: LabelSize, custom?: LabelCustomSize | null): LabelGridInfo {
   const { wMm, hMm } = sizeDims(size, custom);
   const c = size === 'custom' && custom ? clampCustomSize(custom) : null;
   const margin = c ? c.marginMm : 10;
   const gap = c ? c.gapMm : 2;
   const pageW = 210, pageH = 297;
+  // v2.76.0 owner spec — medium rides the fixed 48-up A4 sticker map.
+  if (size === 'medium') {
+    return { cols: MEDIUM_A4_SHEET.cols, rows: MEDIUM_A4_SHEET.rows, perPage: MEDIUM_A4_SHEET.perPage, margin: 0, gap: 0, cellW: MEDIUM_A4_SHEET.cellW, cellH: MEDIUM_A4_SHEET.cellH };
+  }
   const cols = Math.max(1, Math.floor((pageW - 2 * margin + gap) / (wMm + gap)));
   const rows = Math.max(1, Math.floor((pageH - 2 * margin + gap) / (hMm + gap)));
-  return { cols, rows, perPage: cols * rows, margin, gap };
+  return { cols, rows, perPage: cols * rows, margin, gap, cellW: wMm, cellH: hMm };
 }
 
 /** Hard safety cap — a runaway batch must never freeze the WebView. */
@@ -363,17 +388,27 @@ export interface LabelSheetOpts {
   custom?: LabelCustomSize | null;
 }
 
-/** Build the full A4 sheet document (used by the print path). */
+/** Build the full A4 sheet document (used by the print path).
+ *  v2.76.0: cards are drawn at the GRID cell (cellW×cellH — the medium 48-up
+ *  map's 24.75mm row pitch), and the batch is chunked into one explicit
+ *  `.sheet` page per `perPage` cards with a hard page break after each —
+ *  pagination can never drift a row when the grid is edge-to-edge. */
 function buildSheetHtml(opts: LabelSheetOpts): { html: string; expanded: LabelCardSpec[]; skipped: number } {
-  const { wMm, hMm } = sizeDims(opts.size, opts.custom);
   const { expanded, skipped } = expandCapped(opts.cards);
+  const grid = labelGrid(opts.size, opts.custom);
 
-  const cardsHtml = expanded
-    .map((c) => `<div class="ps-label-card" style="width:${wMm}mm;height:${hMm}mm">${cardInnerHtml(c, opts)}</div>`)
-    .join('');
+  const cardHtml = (c: LabelCardSpec) =>
+    `<div class="ps-label-card" style="width:${grid.cellW}mm;height:${grid.cellH}mm">${cardInnerHtml(c, opts)}</div>`;
+
+  const pages: string[] = [];
+  for (let i = 0; i < expanded.length; i += grid.perPage) {
+    pages.push(expanded.slice(i, i + grid.perPage).map(cardHtml).join(''));
+  }
+  const sheetsHtml = pages
+    .map((p, n) => `<div class="sheet${n < pages.length - 1 ? ' sheet-break' : ''}">${p}</div>`)
+    .join('\n');
 
   const title = opts.lang === 'bn' ? 'লেবেল শিট' : opts.lang === 'hi' ? 'लेबल शीट' : 'Label Sheet';
-  const grid = labelGrid(opts.size, opts.custom);
 
   const html = `<!DOCTYPE html>
 <html>
@@ -385,11 +420,12 @@ function buildSheetHtml(opts: LabelSheetOpts): { html: string; expanded: LabelCa
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { margin: 0; background: #fff; }
   .sheet { display: flex; flex-wrap: wrap; gap: ${grid.gap}mm; align-content: flex-start; }
+  .sheet-break { break-after: page; page-break-after: always; }
   ${cardCss(3.7795)}
 </style>
 </head>
 <body>
-  <div class="sheet">${cardsHtml}</div>
+${sheetsHtml}
 </body>
 </html>`;
   return { html, expanded, skipped };
@@ -618,11 +654,6 @@ export async function downloadLabelPdf(opts: LabelSheetOpts & { filename: string
 
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const grid = labelGrid(opts.size, opts.custom);
-  const margin = grid.margin, gap = grid.gap;
-  const pageW = pdf.internal.pageSize.getWidth();
-  const pageH = pdf.internal.pageSize.getHeight();
-  const usableW = Math.min(pageW, 210) - 2 * margin;
-  const effectiveGap = usableW - grid.cols * wMm > 0 ? gap : 0;
 
   let pages = 0;
   for (let i = 0; i < expanded.length; i++) {
@@ -633,13 +664,15 @@ export async function downloadLabelPdf(opts: LabelSheetOpts & { filename: string
     }
     const col = idxInPage % grid.cols;
     const row = Math.floor(idxInPage / grid.cols);
-    const x = margin + col * (wMm + effectiveGap);
-    const y = margin + row * (hMm + gap);
+    // v2.76.0 — cards sit on the GRID cell pitch (medium 48-up: x = col·52.5,
+    // y = row·24.75 → exactly 4 per line, 48 per A4 page, edge-to-edge).
+    const x = grid.margin + col * (grid.cellW + grid.gap);
+    const y = grid.margin + row * (grid.cellH + grid.gap);
 
-    const canvas = await renderLabelCardCanvas(expanded[i], opts, wMm, hMm, 3);
+    const canvas = await renderLabelCardCanvas(expanded[i], opts, grid.cellW, grid.cellH, 3);
     if (!canvas) continue;
     const data = canvas.toDataURL('image/jpeg', 0.95);
-    pdf.addImage(data, 'JPEG', x, y, wMm, hMm, undefined, 'FAST');
+    pdf.addImage(data, 'JPEG', x, y, grid.cellW, grid.cellH, undefined, 'FAST');
   }
 
   pdf.save(opts.filename);
