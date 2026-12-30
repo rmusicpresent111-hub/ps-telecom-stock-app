@@ -147,12 +147,28 @@ function ensureWedgeListener(): void {
  * Turn keyboard-wedge capture ON/OFF (screens opt in on mount and OFF on
  * unmount). While ON, any connected USB/Bluetooth scanner emits ScanHit
  * events to subscribers — anywhere on that screen, no input focus needed.
+ *
+ * v2.75.0 — REF-COUNTED: capture is held while at least one consumer asked
+ * for it. Two overlapping consumers (e.g. the admin shell's scan-anywhere
+ * watch + the open Sell Cart modal) must not kill each other: the old
+ * boolean last-write-wins let a consumer's cleanup turn capture OFF while
+ * another still needed it. Every consumer keeps its symmetric
+ * true-on-mount / false-on-unmount pair; the flag simply stays ON until the
+ * LAST consumer releases.
  */
+let wedgeRetains = 0;
+
 export function setWedgeCapture(active: boolean): void {
-  wedgeActive = active;
+  wedgeRetains = Math.max(0, wedgeRetains + (active ? 1 : -1));
+  wedgeActive = wedgeRetains > 0;
   wedgeBuf = '';
   wedgeLastTs = 0;
-  if (active) ensureWedgeListener();
+  if (wedgeActive) ensureWedgeListener();
+}
+
+/** True while at least one consumer holds wedge capture (scanner listening). */
+export function isWedgeCaptureActive(): boolean {
+  return wedgeActive;
 }
 
 export function onDeviceScan(fn: (hit: ScanHit) => void): () => void {

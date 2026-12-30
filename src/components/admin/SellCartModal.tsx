@@ -119,6 +119,8 @@ export default function SellCartModal({
   prefill,
   onGoBills,
   onCartChange,
+  initialStep,
+  injectScan,
 }: {
   open: boolean;
   onClose: () => void;
@@ -127,6 +129,12 @@ export default function SellCartModal({
   onGoBills: () => void;
   /** Reports the pending cart item count — the header cart badge. */
   onCartChange?: (count: number) => void;
+  /** v2.75.0 — hero-cart entry point: open straight onto the cart view. */
+  initialStep?: 'shop' | 'cart';
+  /** v2.75.0 — scan-anywhere routing: a device burst caught by the shell
+   *  while this modal was CLOSED is replayed through the normal scan
+   *  handler on open (dedupe/duplicate/serial rules all apply as usual). */
+  injectScan?: { code: string; nonce: number } | null;
 }) {
   const lang = useAdminStore((s) => s.language);
   const t = (k: string) => ta(k, lang);
@@ -187,6 +195,11 @@ export default function SellCartModal({
     void scanHitRef.current({ code, source: 'manual', at: Date.now() });
     setQuickScan('');
   };
+
+  // v2.75.0 — hardware-scanner flash for the scan bar's status pill: ANY
+  // device burst (wedge) flips the pill to “detected” for a few seconds.
+  const [devScanFlash, setDevScanFlash] = useState(false);
+  const devScanTimerRef = useRef<number | null>(null);
 
   // checkout state
   const [customerName, setCustomerName] = useState('');
@@ -280,6 +293,27 @@ export default function SellCartModal({
       editIndex: -1,
     });
   }, [open, prefill]);
+
+  // ── v2.75.0 — hero-cart entry: open straight onto the cart view so the
+  // scan-added / cart-added lines and the checkout button are right there
+  // (the owner: cart click → checkout → sellout, nothing else in between).
+  const initialStepRef = useRef(initialStep);
+  initialStepRef.current = initialStep;
+  useEffect(() => {
+    if (!open || prefill) return;
+    if (initialStepRef.current === 'cart') setStep('cart');
+  }, [open, prefill]);
+
+  // ── v2.75.0 — scan-anywhere replay: a device burst the shell caught while
+  // this modal was CLOSED lands here once (nonce-guarded) and flows through
+  // the SAME handleScanHit rules as an in-modal scan.
+  const lastInjectNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!open || !injectScan) return;
+    if (lastInjectNonceRef.current === injectScan.nonce) return;
+    lastInjectNonceRef.current = injectScan.nonce;
+    void scanHitRef.current({ code: injectScan.code, source: 'device', at: Date.now() });
+  }, [open, injectScan]);
 
   // ── PRD Phase 8 · scan-into-invoice ──────────────────────────
   // ONE handler for every source (hardware wedge, camera, manual). The
@@ -376,6 +410,25 @@ export default function SellCartModal({
           (resolved.item.status === 'returned' && inStockList.includes(String(resolved.item.imei1).toLowerCase())))
         ? [resolved.item.imei1]
         : [];
+      // ── v2.75.0 OWNER RULE — “ekta barcode ekbar add hobe” ──────────
+      // A registry unit whose IMEI/serial is ALREADY sitting on a cart line
+      // is a DUPLICATE: the same physical barcode is rejected with an error
+      // buzz + toast and never added twice. (After a successful sellout the
+      // unit leaves stock, so the same barcode becomes scannable again on a
+      // fresh cart.)
+      if (resolved.type === 'serialItem' && registryPrefill.length > 0) {
+        const imei = String(resolved.item.imei1);
+        const imeiLc = imei.toLowerCase();
+        const alreadyOnCart = cart.some((l) =>
+          l.serials.some((s) => String(s).toLowerCase() === imeiLc)
+        );
+        if (alreadyOnCart) {
+          playScanNotFoundFeedback();
+          closeScanDialog();
+          adminToast(taf('cart.scanDuplicateSn', lang, { imei }), 'err');
+          return;
+        }
+      }
       playScanHitFeedback();
       closeScanDialog();
       if (resolved.type === 'serialItem') {
@@ -415,36 +468,28 @@ export default function SellCartModal({
         }
         const idx = cart.findIndex((l) => l.productId === product.id);
         if (idx >= 0) {
-          if (cart[idx].quantity + 1 > product.quantity) {
-            // repeat scan would exceed the shelf — surface the sheet prefilled
-            // with the line so the seller sees the real stock left
-            adminToast(`${t('qsell.errStock')} (${product.quantity})`, 'err');
-            setEditing({
-              product,
-              qty: String(cart[idx].quantity),
-              rate: String(cart[idx].unitPrice),
-              serials: [...cart[idx].serials],
-              editIndex: idx,
-            });
-            return;
-          }
-          const nextQty = cart[idx].quantity + 1;
-          setCart((prev) => prev.map((l, i) => (i === idx ? { ...l, quantity: l.quantity + 1 } : l)));
-          adminToast(taf('cart.scanAdded', lang, { name: product.name, n: nextQty }));
-        } else {
-          const line: CartLine = {
-            productId: product.id,
-            name: product.name,
-            categoryName: catNameOf(product.categoryId),
-            unitPrice: product.sellingPrice || 0,
-            quantity: 1,
-            serials: [],
-            stock: product.quantity,
-            availableSerials: [],
-          };
-          setCart((prev) => [...prev, line]);
-          adminToast(taf('cart.scanAdded', lang, { name: product.name, n: 1 }));
+          // ── v2.75.0 OWNER RULE — “second time same barcode add korle
+          // duplicate bolbe ar add hobena”: the same product barcode scanned
+          // (or typed) again is a DUPLICATE — error feedback + toast, the
+          // line is NEVER auto-incremented. Qty can still be corrected
+          // manually via the line's edit sheet; checkout's atomic validation
+          // stays the real stock gate.
+          playScanNotFoundFeedback();
+          adminToast(taf('cart.scanDuplicate', lang, { name: product.name }), 'err');
+          return;
         }
+        const line: CartLine = {
+          productId: product.id,
+          name: product.name,
+          categoryName: catNameOf(product.categoryId),
+          unitPrice: product.sellingPrice || 0,
+          quantity: 1,
+          serials: [],
+          stock: product.quantity,
+          availableSerials: [],
+        };
+        setCart((prev) => [...prev, line]);
+        adminToast(taf('cart.scanAdded', lang, { name: product.name, n: 1 }));
         return;
       }
 
@@ -479,16 +524,21 @@ export default function SellCartModal({
   scanHitRef.current = handleScanHit;
 
   // hardware scanner gun — wedge capture ON for the whole open lifetime of
-  // this modal, ONE subscription (closed/unmounted → capture OFF)
+  // this modal, ONE subscription (closed/unmounted → capture OFF). The same
+  // subscription also drives the scan bar's "scanner detected" pill flash.
   useEffect(() => {
     if (!open) return;
     setWedgeCapture(true);
     const off = onDeviceScan((hit) => {
+      setDevScanFlash(true);
+      if (devScanTimerRef.current) window.clearTimeout(devScanTimerRef.current);
+      devScanTimerRef.current = window.setTimeout(() => setDevScanFlash(false), 6000);
       void scanHitRef.current(hit);
     });
     return () => {
       off();
       setWedgeCapture(false);
+      if (devScanTimerRef.current) window.clearTimeout(devScanTimerRef.current);
     };
   }, [open]);
 
@@ -890,8 +940,10 @@ export default function SellCartModal({
   );
 
   // PRD Phase 5 — the POS scan bar: quick-scan focus field + fast-scan
-  // toggle, rendered at the top of the shop AND cart steps so a scan is
-  // always one keystroke away and the mode is always visible.
+  // toggle + scanner-status pill, rendered at the top of the shop AND cart
+  // steps so a scan is always one keystroke away and the mode is always
+  // visible. v2.75.0: the pill proves the scanner device is detected — it
+  // lights up on every hardware burst (USB / Bluetooth keyboard-wedge gun).
   const posScanBar = (
     <div className="flex items-center gap-2 rounded-xl border border-[var(--psa-border)] bg-[var(--psa-card)] px-3 py-2" data-testid="pos-scan-bar">
       <ScanLine size={15} className="text-[#258BFF] shrink-0" />
@@ -906,6 +958,22 @@ export default function SellCartModal({
         data-testid="pos-quick-scan"
       />
       <kbd className="shrink-0 rounded border border-[var(--psa-border)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--psa-faint)] hidden sm:block">Enter</kbd>
+      {/* v2.75.0 — scanner device detection pill (green pulse on any burst) */}
+      <span
+        data-testid="pos-scanner-pill"
+        title={t('cart.scannerHint')}
+        className={`shrink-0 inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-bold transition-colors ${
+          devScanFlash
+            ? 'bg-[var(--psa-soft-green)] border-[#10B981]/40 text-[#10B981]'
+            : 'bg-[var(--psa-hover)] border-[var(--psa-border)] text-[var(--psa-muted)]'
+        }`}
+      >
+        <span className="relative flex w-1.5 h-1.5">
+          {devScanFlash && <span className="absolute inline-flex w-full h-full rounded-full bg-[#10B981] opacity-60 animate-ping" />}
+          <span className={`relative inline-flex w-1.5 h-1.5 rounded-full ${devScanFlash ? 'bg-[#10B981]' : 'bg-[var(--psa-faint)]'}`} />
+        </span>
+        {devScanFlash ? t('cart.scannerDetected') : t('cart.scannerReady')}
+      </span>
       <button
         type="button"
         onClick={toggleFastScan}
@@ -1172,14 +1240,19 @@ export default function SellCartModal({
           <div className="py-8 text-center">
             <PackageOpen size={34} className="mx-auto text-[var(--psa-faint)] mb-3" />
             <p className="text-sm text-[var(--psa-muted)]">{t('cart.empty')}</p>
+            {/* v2.75.0 — the scan-anywhere promise, visible where the seller looks */}
+            <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#1769FF]">
+              <ScanLine size={12} /> {t('cart.emptyScan')}
+            </p>
             <Btn size="sm" className="mt-4" onClick={() => setStep('shop')}>
               <Plus size={14} /> {t('cart.addMore')}
             </Btn>
           </div>
         ) : (
           <div className="space-y-3">
-            {/* PRD Phase 5 — scan bar rides along in the cart: a scan adds
-                +1 to the lines without leaving the view */}
+            {/* v2.75.0 — the scan bar rides along in the cart: a scan adds its
+                barcode ONCE (repeat scan of the same code = duplicate, never
+                auto-incremented) without leaving the view */}
             {posScanBar}
             {/* lines */}
             <div className="rounded-xl border border-[var(--psa-border)] divide-y divide-[var(--psa-line)]">

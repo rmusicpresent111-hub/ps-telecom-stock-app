@@ -65,6 +65,9 @@ import {
 import type { Product } from '@/lib/types';
 import { useAdminStore, type AdminSection } from '@/store/adminStore';
 import { ta, type AdminLang } from '@/lib/admin-i18n';
+// v2.75.0 — shell-level scanner watch: the whole admin panel detects a
+// USB/Bluetooth scanner (keyboard wedge) for the whole session.
+import { onDeviceScan, setWedgeCapture } from '@/lib/scanner-service';
 import { AdminToaster, Badge, Btn } from './admin-ui';
 import { prefetchAdminData } from './adminCache';
 import SellCartModal from './SellCartModal';
@@ -642,17 +645,32 @@ function AdminShellInner() {
   const [shopName, setShopName] = useState('');
   const [qsOpen, setQsOpen] = useState(false);
   const [qsPrefill, setQsPrefill] = useState<import('@/lib/types').Product | null>(null);
-  const [, setCartCount] = useState(0); // pending cart lines — SellCartModal reports; header badge removed v2.73.0
+  // v2.75.0 — hero-cart entry step + scan-anywhere replay payload
+  const [qsInitialStep, setQsInitialStep] = useState<'shop' | 'cart'>('shop');
+  const [injectScan, setInjectScan] = useState<{ code: string; nonce: number } | null>(null);
+  const qsOpenRef = useRef(false);
+  const [cartCount, setCartCount] = useState(0); // pending cart lines — hero cart badge (read side back v2.75.0)
+  // latest-open flag for the scan-anywhere listener (event-handler read only)
+  useEffect(() => {
+    qsOpenRef.current = qsOpen;
+  }, [qsOpen]);
 
-  /** Opens the cart flow; with a product → its qty/price sheet opens at once. */
-  const openQuickSell = (product: import('@/lib/types').Product | null = null) => {
+  /** Opens the cart flow; with a product → its qty/price sheet opens at once;
+   *  with initialStep='cart' → straight onto the cart view (hero cart button). */
+  const openQuickSell = (
+    product: import('@/lib/types').Product | null = null,
+    initialStep: 'shop' | 'cart' = 'shop'
+  ) => {
     setQsPrefill(product);
+    setQsInitialStep(initialStep);
     setQsOpen(true);
   };
 
   const closeQuickSell = () => {
     setQsOpen(false);
     setQsPrefill(null); // a stray reopen must not jump back to the old product
+    setQsInitialStep('shop');
+    setInjectScan(null);
   };
 
   const goSection = (s: AdminSection) => {
@@ -681,6 +699,30 @@ function AdminShellInner() {
     // Object.hasOwn — a plain truthy check walks the prototype chain, so a
     // crafted hash like "#constructor" would pass and blank the panel.
     if (Object.hasOwn(SECTION_TITLE, hash)) setSection(hash);
+  }, []);
+
+  // ── v2.75.0 — SCAN ANYWHERE (owner order: "jekono scanner device pc te
+  // lagale admin panel theke jeno kaj hoy … webpage jeno scanner detact
+  // kore") ──────────────────────────────────────────────────────────────
+  // Wedge capture is held for the WHOLE admin session (ref-counted in
+  // scanner-service, so the Sell Cart modal's own capture coexists): any
+  // USB/Bluetooth scanner burst is detected on every section. While the
+  // Sell Cart modal is CLOSED the burst is routed into it — the modal opens
+  // on the cart view and the scanned barcode flows through the SAME scan
+  // rules (add once / duplicate rejected / serial unit picker / stock
+  // checks). While the modal is OPEN its own subscription already handles
+  // the burst, so the shell stays silent (no double handling).
+  useEffect(() => {
+    setWedgeCapture(true);
+    const off = onDeviceScan((hit) => {
+      if (qsOpenRef.current) return; // the modal's own listener owns this burst
+      setInjectScan({ code: hit.code, nonce: Date.now() });
+      openQuickSell(null, 'cart');
+    });
+    return () => {
+      off();
+      setWedgeCapture(false);
+    };
   }, []);
 
   const title = ta(SECTION_TITLE[section], lang);
@@ -788,6 +830,8 @@ function AdminShellInner() {
             <AdminDashboard
               goSection={(s) => goSection(s)}
               onQuickSell={() => openQuickSell()}
+              onOpenCart={() => openQuickSell(null, 'cart')}
+              cartCount={cartCount}
             />
           )}
           {section === 'cash' && <AdminCash />}
@@ -856,13 +900,15 @@ function AdminShellInner() {
 
       <AdminToaster />
 
-      {/* global Sell Cart dialog (top-bar cart button, dashboard, per-product sell) */}
+      {/* Sell Cart dialog — dashboard + products + hero-banner cart + scan-anywhere routing */}
       <SellCartModal
         open={qsOpen}
         onClose={closeQuickSell}
         prefill={qsPrefill}
         onCartChange={setCartCount}
         onGoBills={() => goSection('bills')}
+        initialStep={qsInitialStep}
+        injectScan={injectScan}
       />
     </div>
   );

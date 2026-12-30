@@ -506,8 +506,17 @@ const D: Record<string, Entry> = {
   // PRD Phase 5 — Fast POS: scan bar + fast-scan mode (5.4)
   'cart.scanAdded': { bn: '+১ {name} — কার্টে {n}টি', en: '+1 {name} — {n} in cart', hi: '+1 {name} — {n} कार्ट में' },
   'cart.fastScan': { bn: 'ফাস্ট স্ক্যান', en: 'Fast scan', hi: 'फास्ट स्कैन' },
-  'cart.fastScanOn': { bn: 'স্ক্যান = সাথে সাথে +১, আবার স্ক্যান = +১ (কোনো কনফার্ম নেই)', en: 'Scan = +1 instantly, repeat scan = +1 more (no confirm)', hi: 'स्कैन = तुरंत +1, दोबारा स्कैन = +1 (कोई कन्फर्म नहीं)' },
+  // v2.75.0 — owner rule: a barcode adds ONCE; a repeat scan of the same
+  // barcode is a DUPLICATE and is never added (qty edits stay manual).
+  'cart.fastScanOn': { bn: 'স্ক্যান = সাথে সাথে কার্টে যোগ · একই বারকোড আবার = ডুপ্লিকেট (যোগ হবে না)', en: 'Scan = added instantly · same barcode again = duplicate (not added)', hi: 'स्कैन = तुरंत कार्ट में · वही बारकोड दोबारा = डुप्लिकेट (नहीं जुड़ेगा)' },
   'cart.fastScanOff': { bn: 'স্ক্যান = শিট কনফার্ম (পুরনো নিয়ম)', en: 'Scan = sheet confirm (legacy)', hi: 'स्कैन = शीट कन्फर्म (पुराना)' },
+  // v2.75.0 — duplicate-barcode guard + scanner-device detection + scan hint
+  'cart.scanDuplicate': { bn: 'ডুপ্লিকেট! {name} কার্টে আগেই আছে — একই বারকোড একবারই যোগ হয়', en: 'Duplicate! {name} is already in the cart — one barcode adds once', hi: 'डुप्लिकेट! {name} पहले से कार्ट में है — एक बारकोड एक बार ही जुड़ता है' },
+  'cart.scanDuplicateSn': { bn: 'ডুপ্লিকেট! IMEI {imei} কার্টে আগেই আছে — একই ইউনিট একবারই যোগ হয়', en: 'Duplicate! IMEI {imei} is already in the cart — one unit adds once', hi: 'डुप्लिकेट! IMEI {imei} पहले से कार्ट में है — एक यूनिट एक बार ही जुड़ता है' },
+  'cart.scannerReady': { bn: 'স্ক্যানার রেডি', en: 'Scanner ready', hi: 'स्कैनर तैयार' },
+  'cart.scannerDetected': { bn: 'স্ক্যানার ডিটেক্ট হয়েছে', en: 'Scanner detected', hi: 'स्कैनर डिटेक्ट हुआ' },
+  'cart.scannerHint': { bn: 'PC-তে লাগানো যেকোনো USB/ব্লুটুথ স্ক্যানার এখানেই কাজ করবে — স্ক্যান করলেই কার্টে যোগ হবে; একই বারকোড দ্বিতীয়বার স্ক্যান করলে ডুপ্লিকেট বলে আটকাবে', en: 'Any USB/Bluetooth scanner attached to the PC works right here — a scan adds straight to the cart; scanning the same barcode again is blocked as a duplicate', hi: 'PC से जुड़ा कोई भी USB/ब्लूटूथ स्कैनर यहीं काम करेगा — स्कैन सीधे कार्ट में जुड़ेगा; वही बारकोड दोबारा स्कैन करने पर डुप्लिकेट बताकर रोक देगा' },
+  'cart.emptyScan': { bn: 'স্ক্যানার দিয়ে স্ক্যান করলেই প্রোডাক্ট কার্টে যোগ হবে — এক বারকোড একবারই', en: 'Scanning with the scanner gun adds the product straight to this cart — one barcode, once', hi: 'स्कैनर गन से स्कैन करते ही प्रोडक्ट इस कार्ट में जुड़ जाएगा — एक बारकोड, एक बार' },
   'cart.quickScan': { bn: 'কোড টাইপ করুন → Enter', en: 'Type a code → Enter', hi: 'कोड टाइप करें → Enter' },
   'cart.serialScan': { bn: 'সিরিয়াল আইটেম — ইউনিট বেছে নিন (ডুপ্লিকেট গার্ড)', en: 'Serialized item — pick the exact unit (duplicate guard)', hi: 'सीरियल आइटम — सही यूनिट चुनें (डुप्लिकेट गार्ड)' },
   'cart.registryScan': { bn: 'IMEI রেজিস্ট্রি ম্যাচ — ইউনিট প্রি-পিক হয়েছে', en: 'IMEI registry match — unit pre-picked', hi: 'IMEI रजिस्ट्री मैच — यूनिट प्री-पिक्ड' },

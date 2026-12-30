@@ -15,7 +15,7 @@
  *  - charts read the same canonical sale/profit definitions — no dummy data
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import {
   Boxes,
@@ -75,6 +75,9 @@ import type { CashBook, InventoryDashboardData } from '@/lib/offline-service';
 import type { DueEntry, Transaction, Product, Category, ServiceTransaction, ExtraIncome, LabelJob, ReturnsSummaryData } from '@/lib/types';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore, type AdminSection } from '@/store/adminStore';
+// v2.75.0 — hero banner: scanner-device detection chip (any USB/Bluetooth
+// gun plugged into the PC lights it up on every burst).
+import { onDeviceScan } from '@/lib/scanner-service';
 import { ta, taf } from '@/lib/admin-i18n';
 import { useAdminDataTick } from './useAdminData';
 import { loadCached } from './adminCache';
@@ -152,12 +155,59 @@ const QUICK_ACTIONS: {
   { labelKey: 'nav.reports', icon: BarChart3, grad: 'psa-grad-primary', go: 'reports' },
 ];
 
+/**
+ * v2.75.0 — scanner-device detection chip (hero banner, owner order:
+ * “webpage jeno scanner detact kore”). The admin shell holds keyboard-wedge
+ * capture for the whole session, so ANY USB/Bluetooth scanner attached to
+ * the PC is detected everywhere; this chip proves it visually — green pulse
+ * for a few seconds after each hardware burst, steady "ready" otherwise.
+ */
+function ScannerChip() {
+  const lang = useAdminStore((s) => s.language);
+  const [flash, setFlash] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    const off = onDeviceScan(() => {
+      setFlash(true);
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setFlash(false), 6000);
+    });
+    return () => {
+      off();
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+  return (
+    <span
+      data-testid="hero-scanner-chip"
+      title={ta('cart.scannerHint', lang)}
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold border transition-colors ${
+        flash
+          ? 'bg-[#10B981]/20 border-[#10B981]/50 text-[#5EEAD4]'
+          : 'bg-white/10 border-white/15 text-[#BFE0FF]'
+      }`}
+    >
+      <span className="relative flex w-2 h-2">
+        {flash && <span className="absolute inline-flex w-full h-full rounded-full bg-[#10B981] opacity-60 animate-ping" />}
+        <span className={`relative inline-flex w-2 h-2 rounded-full ${flash ? 'bg-[#10B981]' : 'bg-[#5EA0FF]'}`} />
+      </span>
+      {flash ? ta('cart.scannerDetected', lang) : ta('cart.scannerReady', lang)}
+    </span>
+  );
+}
+
 export default function AdminDashboard({
   goSection,
   onQuickSell,
+  onOpenCart,
+  cartCount = 0,
 }: {
   goSection: (s: AdminSection) => void;
   onQuickSell: () => void;
+  /** v2.75.0 — hero cart button: opens the cart view straight onto checkout. */
+  onOpenCart?: () => void;
+  /** v2.75.0 — pending cart lines for the hero cart badge. */
+  cartCount?: number;
 }) {
   const lang = useAdminStore((s) => s.language);
   const dark = useAdminStore((s) => s.theme === 'dark');
@@ -375,7 +425,32 @@ export default function AdminDashboard({
             </h2>
             <p className="text-[13px] text-white/70 mt-1">{t('hero.sub')}</p>
           </div>
-          <div className="flex flex-wrap gap-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* v2.75.0 — BIG shopping-cart button (owner order: “hero banner e ekta
+                shopping kart symbol bao size ta ektu boro korbe”). Clicking it opens
+                the cart with the scan-added / cart-added products and the checkout →
+                sellout flow (nothing else in between). */}
+            <button
+              type="button"
+              onClick={onOpenCart}
+              data-testid="hero-cart-btn"
+              title={t('cart.title')}
+              aria-label={t('cart.title')}
+              className="relative w-16 h-16 sm:w-[4.75rem] sm:h-[4.75rem] rounded-2xl psa-grad-primary psa-glow-blue text-white flex flex-col items-center justify-center gap-0.5 hover:brightness-110 hover:scale-105 active:scale-95 transition-all shrink-0"
+            >
+              <ShoppingCart size={32} strokeWidth={2.2} />
+              <span className="text-[9px] font-black uppercase tracking-wider opacity-90">{t('cart.title')}</span>
+              {cartCount > 0 && (
+                <span
+                  data-testid="hero-cart-badge"
+                  className="absolute -top-2 -right-2 min-w-[1.5rem] h-6 px-1.5 rounded-full bg-[#FF9B35] text-white text-[11px] font-black flex items-center justify-center shadow-[0_2px_8px_rgba(255,155,53,0.5)] border-2 border-[#0b2a63]"
+                >
+                  {cartCount}
+                </span>
+              )}
+            </button>
+            {/* v2.75.0 — scanner-device detection chip (green pulse on any gun burst) */}
+            <ScannerChip />
             <button
               type="button"
               onClick={() => goSection('products')}
