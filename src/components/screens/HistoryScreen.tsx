@@ -399,7 +399,7 @@ export default function HistoryScreen() {
       }
       if (action === 'view') {
         const url = URL.createObjectURL(pdf.blob);
-        window.open(url, '_blank');
+        window.open(url, '_blank', 'noopener,noreferrer');
         setTimeout(() => URL.revokeObjectURL(url), 60000);
         return;
       }

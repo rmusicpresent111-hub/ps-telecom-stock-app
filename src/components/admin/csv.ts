@@ -12,7 +12,9 @@ export function csvEscape(v: unknown): string {
   // v2.47.0 audit: neutralize spreadsheet formula injection — a customer or
   // product name like "=HYPERLINK(...)" / "+cmd" / "@..." would EXECUTE when
   // the exported CSV opens in Excel. Quote-prefixed cells are inert text.
-  if (/^[=+@\t\r-]/.test(s)) s = `'${s}`;
+  // v2.80.0 hardening — also catch leading whitespace and the '|' bar char
+  // (extended from the v2.47.0 first-char-only guard).
+  if (/^\s*[=+@\t\r|/-]/.test(s)) s = `'${s}`;
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

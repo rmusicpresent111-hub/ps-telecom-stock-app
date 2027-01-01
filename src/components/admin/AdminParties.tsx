@@ -172,7 +172,7 @@ export default function AdminParties() {
       adminToast(t('parties.noMobile'), 'err');
       return;
     }
-    window.open(`https://wa.me/${phone.length === 10 ? '91' : ''}${phone}`, '_blank');
+    window.open(`https://wa.me/${phone.length === 10 ? '91' : ''}${phone}`, '_blank', 'noopener,noreferrer');
   };
 
   const printPartyStatement = (party: Party) => {

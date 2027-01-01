@@ -384,7 +384,7 @@ export default function InvoiceScreen() {
     const pdf = await makePdf(targetBill);
     if (!pdf) return;
     const url = URL.createObjectURL(pdf.blob);
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }, [makePdf]);
 

@@ -39,6 +39,11 @@ export default function SplashScreen() {
     // Hoisted so the effect cleanup can ALWAYS clear it — previously a leaked
     // hydration-wait interval could fire a second navigation after re-render.
     let hydrationWaiter: ReturnType<typeof setInterval> | null = null;
+    // v2.80.0 audit L1 — belt-and-braces force boot (see the timeout below).
+    let forceBootTimer: ReturnType<typeof setTimeout> | null = null;
+    // Boot exactly once — the hydration fix and the force-boot can both reach
+    // boot(); a second run would double-seed and re-navigate.
+    let booted = false;
 
     // Wait for hydration + splash duration before navigating
     const navTimer = setTimeout(() => {
@@ -52,6 +57,17 @@ export default function SplashScreen() {
             void boot();
           }
         }, 100);
+        // v2.80.0 audit L1 — if the store NEVER hydrates (corrupt
+        // localStorage JSON used to hang rehydration forever and stick the
+        // app on this splash at 100%), boot with defaults after 10s instead
+        // of bricking the app. boot() runs exactly once (booted flag).
+        forceBootTimer = setTimeout(() => {
+          if (hydrationWaiter) {
+            clearInterval(hydrationWaiter);
+            hydrationWaiter = null;
+            void boot();
+          }
+        }, 10_000);
         return;
       }
       void boot();
@@ -60,6 +76,8 @@ export default function SplashScreen() {
     // No login system: guarantee the device-local profile exists (every
     // screen keys its data on user.id), then go straight into the app.
     async function boot() {
+      if (booted) return;
+      booted = true;
       const state = useAppStore.getState();
       if (!state.user) {
         try {
@@ -95,6 +113,7 @@ export default function SplashScreen() {
       clearInterval(timer);
       clearTimeout(navTimer);
       if (hydrationWaiter) clearInterval(hydrationWaiter);
+      if (forceBootTimer) clearTimeout(forceBootTimer);
     };
   }, [resetNavigation, hasSeenTutorial, _hasHydrated]);
 

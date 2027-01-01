@@ -69,7 +69,7 @@ import { ta, type AdminLang } from '@/lib/admin-i18n';
 // USB/Bluetooth scanner (keyboard wedge) for the whole session.
 import { onDeviceScan, setWedgeCapture } from '@/lib/scanner-service';
 import { AdminToaster, Badge } from './admin-ui';
-import { prefetchAdminData } from './adminCache';
+import { loadCached, prefetchAdminData } from './adminCache';
 import SellCartModal from './SellCartModal';
 import AdminDashboard from './AdminDashboard';
 import AdminCash from './AdminCash';
@@ -410,16 +410,18 @@ function GlobalSearch({ onGoSection, onSell }: { onGoSection: (s: AdminSection) 
   const [cats, setCats] = useState<{ id: string; name: string }[] | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
-  // load real search sources on EVERY open — IndexedDB reads are cheap and
-  // a product/category created since the last open must be findable (v2.51.1)
+  // load real search sources on EVERY open — v2.80.0 perf: they ride the
+  // shared admin cache now (invalidated on every write + finished sync), so
+  // an open still sees fresh rows without re-scanning IndexedDB (v2.51.1
+  // freshness rule intact).
   useEffect(() => {
     if (!open) return;
     let alive = true;
     (async () => {
       try {
         const [p, c] = await Promise.all([
-          getProductsOffline(DEFAULT_USER_ID),
-          getCategoriesOffline(DEFAULT_USER_ID),
+          loadCached('admin:products', () => getProductsOffline(DEFAULT_USER_ID)),
+          loadCached('admin:categories', () => getCategoriesOffline(DEFAULT_USER_ID)),
         ]);
         if (!alive) return;
         setProducts(p as Product[]);

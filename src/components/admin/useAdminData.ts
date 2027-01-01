@@ -18,7 +18,13 @@ export function useAdminDataTick(): number {
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    const bump = () => setTick((t) => t + 1);
+    const bump = () => {
+      // v2.80.0 perf — a hidden tab / backgrounded APK WebView has no visible
+      // data to refresh; bumping there only queues invisible reloads. The
+      // visibilitychange listener below refreshes the moment it returns.
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setTick((t) => t + 1);
+    };
 
     const offLocal = onLocalDataChanged(() => bump());
 
@@ -31,13 +37,23 @@ export function useAdminDataTick(): number {
 
     window.addEventListener('focus', bump);
     window.addEventListener('online', bump);
-    const iv = setInterval(bump, 20_000);
+    // v2.80.0 perf — the 20s poll sat on top of the sync engine's ~12s status
+    // churn, so a connected console re-ran every mounted section's full data
+    // load roughly every 12 seconds. 60s poll + hidden-tab guard + refresh
+    // the moment the tab returns keeps data just as fresh at a fraction of
+    // the work (writes and finished sync cycles still bump instantly).
+    const iv = setInterval(bump, 60_000);
+    const onVis = () => {
+      if (!document.hidden) bump();
+    };
+    document.addEventListener('visibilitychange', onVis);
 
     return () => {
       offLocal();
       offSync();
       window.removeEventListener('focus', bump);
       window.removeEventListener('online', bump);
+      document.removeEventListener('visibilitychange', onVis);
       clearInterval(iv);
     };
   }, []);

@@ -238,8 +238,27 @@ export const useAppStore = create<AppState>()(
         shopName: state.shopName,
       }),
       onRehydrateStorage: () => {
-        return (state) => {
-          state?.setHasHydrated(true);
+        return (state, error) => {
+          // v2.80.0 audit L1 — a CORRUPT "ps-telecom-store" JSON (interrupted
+          // write / WebView storage glitch) throws inside zustand's
+          // JSON.parse; the callback then receives (undefined, error) and the
+          // old `state?.setHasHydrated(true)` no-op'd, leaving _hasHydrated
+          // false FOREVER — the app stuck on the splash screen at 100% until
+          // someone cleared site data by hand. Boot must always proceed: on
+          // error the store keeps its in-code defaults (language, theme,
+          // tutorial flag) and the SplashScreen force-boot below is the
+          // second belt-and-braces layer. The corrupt localStorage key is
+          // deliberately left untouched (owner rule: never reset
+          // ps-telecom-store).
+          if (error || !state) {
+            // Deferred one tick — this callback can fire synchronously during
+            // store creation, before the useAppStore binding exists.
+            setTimeout(() => {
+              try { useAppStore.getState().setHasHydrated(true); } catch { /* store not ready */ }
+            }, 0);
+            return;
+          }
+          state.setHasHydrated(true);
         };
       },
     }

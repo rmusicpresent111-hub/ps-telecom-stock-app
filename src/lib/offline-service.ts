@@ -161,9 +161,65 @@ function localTxnsToTransactions(localTxns: OfflineDBSchema['transactions']['val
   });
 }
 
-/** Cost basis for a transaction: the SNAPSHOT taken at sale time, falling back to the current product. */
-function txnCostBasis(t: Transaction, products: Product[]): number {
-  return t.product?.purchasePrice ?? products.find(p => p.id === t.productId)?.purchasePrice ?? 0;
+/** Cost basis for a transaction: the SNAPSHOT taken at sale time, falling back to the current product.
+ *  ⚡ v2.80.0 perf — also accepts a prebuilt productId→purchasePrice Map
+ *  (productCostMap) so hot aggregation loops stop paying an O(n)
+ *  products.find() per transaction. */
+function txnCostBasis(t: Transaction, products: Product[] | ReadonlyMap<string, number>): number {
+  if (Array.isArray(products)) return t.product?.purchasePrice ?? products.find(p => p.id === t.productId)?.purchasePrice ?? 0;
+  return t.product?.purchasePrice ?? products.get(t.productId) ?? 0;
+}
+
+/** ⚡ v2.80.0 perf — O(1) productId→purchasePrice lookup for the hot
+ *  aggregation loops (dashboard chart + today profit, cash-book FIFO profit,
+ *  daily/monthly/category reports, inventory + staff analytics). Building ONE
+ *  Map per call replaces an O(txns × products) products.find() scan per reload. */
+function productCostMap(products: Product[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const p of products) m.set(p.id, Number(p.purchasePrice) || 0);
+  return m;
+}
+
+/**
+ * v2.80.0 audit B8 — blended FIFO cost for returned/restocked units.
+ * A cart bill can sell one product on SEVERAL lines at different FIFO lot
+ * costs; the old first-row-only lookup costed every credit/restock lot of
+ * that product at the first line's snapshot. Allocation walks the bill's sale
+ * rows in order; `alreadyReturned` units consume the earliest lots first
+ * (mirroring the order earlier returns actually booked), so a second return
+ * on the same bill continues the walk instead of re-costing lot #1. Falls
+ * back to the product's current purchase price when no sale rows survive.
+ */
+function allocatedReturnCost(
+  rows: OfflineDBSchema['transactions']['value'][] | undefined,
+  qty: number,
+  alreadyReturned: number,
+  fallback: number
+): number {
+  if (!rows || rows.length === 0 || qty <= 0) return fallback;
+  let skip = Math.max(0, Math.floor(alreadyReturned) || 0);
+  let costSum = 0;
+  let taken = 0;
+  for (const r of rows) {
+    if (taken >= qty) break;
+    const avail = Math.max(0, Math.floor(Number(r.quantity) || 0));
+    const cost = Math.max(0, Number(r.product?.purchasePrice) || 0);
+    const fresh = Math.max(0, avail - skip);
+    skip = Math.max(0, skip - avail);
+    if (fresh <= 0) continue;
+    const take = Math.min(fresh, qty - taken);
+    costSum += take * cost;
+    taken += take;
+  }
+  if (taken <= 0) return fallback;
+  if (taken < qty) {
+    // The rows cover less than the returned qty (imported/hand-edited
+    // history) — top the remainder up at the last lot's cost instead of
+    // silently zero-costing it.
+    const lastCost = Math.max(0, Number(rows[rows.length - 1]?.product?.purchasePrice) || 0) || fallback;
+    costSum += (qty - taken) * lastCost;
+  }
+  return round2(costSum / qty);
 }
 
 /** A "sale" = SELL *or* STOCK_OUT — both consume stock and earn revenue.
@@ -1292,6 +1348,8 @@ export async function getDashboardOffline(userId: string) {
   const liveReturnIds = liveReturnIdSet(localReturnExchanges);
 
   const products = localProducts.map(p => stripSync<Product>(p));
+  // ⚡ v2.80.0 perf — O(1) cost lookups for the chart + today-profit loops.
+  const prodCostById = productCostMap(products);
   const categories = localCategories.map(c => stripSync<Category>(c));
   const transactions = localTxnsToTransactions(localTransactions);
 
@@ -1333,7 +1391,7 @@ export async function getDashboardOffline(userId: string) {
     // Daily profit line for the dashboard chart — same FIFO snapshot math as
     // todayProfit below, so bar + line can never disagree.
     existing.profit += (t.totalAmount || 0)
-      - (t.quantity || 0) * (t.product?.purchasePrice ?? products.find(p => p.id === t.productId)?.purchasePrice ?? 0);
+      - (t.quantity || 0) * (t.product?.purchasePrice ?? prodCostById.get(t.productId) ?? 0);
     saleMap.set(t.date, existing);
   }
 
@@ -1385,7 +1443,7 @@ export async function getDashboardOffline(userId: string) {
     // Same fallback as txnCostBasis(): legacy/imported rows without a price
     // snapshot cost the product's CURRENT purchase price — never ₹0-cost.
     const cost = (tx.quantity || 0)
-      * (tx.product?.purchasePrice ?? products.find(p => p.id === tx.productId)?.purchasePrice ?? 0);
+      * (tx.product?.purchasePrice ?? prodCostById.get(tx.productId) ?? 0);
     return sum + ((tx.totalAmount || 0) - cost);
   }, 0)
     // v2.45.1 audit fix: service profit (repairing income / withdraw-deposit
@@ -1783,7 +1841,16 @@ export async function updateDueEntryOffline(
   // Collection progress lives on the entry (payments only ever go through
   // recordDueEntryPaymentOffline) — an edit can lower the total, never the
   // already-collected amount.
-  const paidAmount = round2(Math.min(amount, Number(row.paidAmount) || 0));
+  // v2.80.0 audit B6 — the old Math.min(amount, paid) CLAMPED the stored
+  // collected value down to the edited total: a ₹1,000 due with ₹800
+  // collected, edited to ₹500, stored paidAmount 500 while its own
+  // duePayments ledger (and the cash book) still recorded ₹800 taken — the
+  // two money fields on the same row disagreed forever. The ledger is the
+  // truth: paidAmount keeps the real collected value; every read side
+  // (dueEntryOutstanding, dashboard banner, Due Book) already clamps the
+  // outstanding at 0, so an over-collected entry shows as settled, never
+  // negative, and no collected money is ever erased by an edit.
+  const paidAmount = round2(Number(row.paidAmount) || 0);
 
   let schedule = row.schedule;
   if (updates.schedule !== undefined) {
@@ -2315,6 +2382,8 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   const liveReturnIds = liveReturnIdSet(localReturnExchanges);
 
   const products = localProducts.map(p => stripSync<Product>(p));
+  // ⚡ v2.80.0 perf — O(1) cost lookups inside the FIFO profit loop.
+  const prodCostById = productCostMap(products);
   const txns = localTxnsToTransactions(localTxns);
   const txnById = new Map(txns.map(t => [t.id, t]));
   // v2.47.0 audit fix: cart bills mint ONE SELL txn per line but only stored
@@ -2343,7 +2412,7 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   }
 
   const fifoProfit = (t: Transaction): number =>
-    round2((t.totalAmount || 0) - (t.quantity || 0) * txnCostBasis(t, products));
+    round2((t.totalAmount || 0) - (t.quantity || 0) * txnCostBasis(t, prodCostById));
 
   const entries: CashLedgerEntry[] = [];
 
@@ -2357,8 +2426,16 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   //    recorded kisti becomes its own entry dated by the payment's `at`.
   //    Legacy rows (pre-2.45, no duePayments) keep the old single-entry shape.
   for (const b of localBills) {
-    // v2.61.0 Phase 8 — drafts book nothing; cancelled bills were reversed.
-    if (!isActiveBill(b)) continue;
+    // v2.61.0 Phase 8 — drafts book nothing (they never touched money).
+    // v2.80.0 audit B5 — a CANCELLED bill no longer vanishes from the cash
+    // book. Cancel reverses stock/revenue but never refunds the customer, so
+    // the money collected on that bill is still in the drawer — skipping the
+    // row silently shrank the balance and rewrote the daily graph. The
+    // entries stay with profit and due zeroed (revenue was already reversed
+    // via the billCancelled stamps, so the cash book and the Profit tab can
+    // never disagree) and the title marked বাতিল.
+    const cancelledBill = b.billStatus === 'cancelled';
+    if (!isActiveBill(b) && !cancelledBill) continue;
     const paid = round2(Number(b.paidAmount) || 0);
     if (paid <= 0) continue; // pure-due bill — nothing in cash yet
     // v2.47.0 audit fix: the profit line must cover EVERY documented txn —
@@ -2369,24 +2446,29 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
       ...(Array.isArray(b.transactionIds) ? (b.transactionIds.filter(x => typeof x === 'string') as string[]) : []),
     ]);
     let profit = 0;
-    for (const tid of docIds) {
-      const tx = txnById.get(tid);
-      if (tx && !tx.correction) profit += fifoProfit(tx);
-    }
-    if (legacyCartCreatedAt.has(b.createdAt || '')) {
-      // v2.48.0 audit fix: this repair branch was UNREACHABLE — it required
-      // `docIds.size === 0`, but every bill in legacyCartCreatedAt carries a
-      // transactionId, so docIds was never empty. Sibling-line profit of
-      // pre-2.47 cart bills vanished (ids[0] only in docIds, siblings
-      // excluded from section 2). The same-millisecond group sum is ADDITIVE
-      // and self-guarded (`!billTxnIds.has` skips ids already covered by
-      // docIds/transactionIds), so it is safe for legacy AND v2.47+ bills.
-      for (const t of txns) {
-        if (t.createdAt === b.createdAt && isSaleType(t.type) && !billTxnIds.has(t.id) && !t.correction) profit += fifoProfit(t);
+    if (!cancelledBill) {
+      for (const tid of docIds) {
+        const tx = txnById.get(tid);
+        if (tx && !tx.correction) profit += fifoProfit(tx);
       }
+      if (legacyCartCreatedAt.has(b.createdAt || '')) {
+        // v2.48.0 audit fix: this repair branch was UNREACHABLE — it required
+        // `docIds.size === 0`, but every bill in legacyCartCreatedAt carries a
+        // transactionId, so docIds was never empty. Sibling-line profit of
+        // pre-2.47 cart bills vanished (ids[0] only in docIds, siblings
+        // excluded from section 2). The same-millisecond group sum is ADDITIVE
+        // and self-guarded (`!billTxnIds.has` skips ids already covered by
+        // docIds/transactionIds), so it is safe for legacy AND v2.47+ bills.
+        for (const t of txns) {
+          if (t.createdAt === b.createdAt && isSaleType(t.type) && !billTxnIds.has(t.id) && !t.correction) profit += fifoProfit(t);
+        }
+      }
+      profit = round2(profit);
     }
-    profit = round2(profit);
-    const due = round2(Number(b.dueAmount) || 0);
+    const due = cancelledBill ? 0 : round2(Number(b.dueAmount) || 0);
+    // v2.80.0 audit B5 — cancelled bills are marked so the money trail stays
+    // readable (same Bengali tone the cash book already uses).
+    const billTitle = `${b.billNumber || '—'} · ${b.customerName || 'Walk-in'}${cancelledBill ? ' · বাতিল' : ''}`;
 
     // v2.48.0: split the bill's cash by payment day. kistiSum = money taken
     // AFTER creation via the installment ledger; the rest arrived on bill day.
@@ -2420,7 +2502,7 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
         kind: 'sale',
         date: day || localDateStr(),
         at: atMs,
-        title: `${b.billNumber || '—'} · ${b.customerName || 'Walk-in'}`,
+        title: billTitle,
         sub: 'বাকি কিস্তি',
         cashIn: amount,
         cashOut: 0,
@@ -2435,7 +2517,7 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
         kind: 'sale',
         date: b.date,
         at: Date.parse(b.createdAt) || 0,
-        title: `${b.billNumber || '—'} · ${b.customerName || 'Walk-in'}`,
+        title: billTitle,
         sub: due > 0 ? String(due) : '',
         cashIn: base,
         cashOut: 0,
@@ -2449,7 +2531,7 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
         kind: 'sale',
         date: b.date,
         at: Date.parse(b.createdAt) || 0,
-        title: `${b.billNumber || '—'} · ${b.customerName || 'Walk-in'}`,
+        title: billTitle,
         sub: due > 0 ? String(due) : '',
         cashIn: 0,
         cashOut: 0,
@@ -2983,6 +3065,9 @@ export async function getReportsOffline(userId: string, type: string, options?: 
   ]);
 
   const products = localProducts.map(p => stripSync<Product>(p));
+  // ⚡ v2.80.0 perf — O(1) product + cost lookups for the report loops.
+  const prodCostById = productCostMap(products);
+  const productById = new Map(products.map(p => [p.id, p]));
   const categories = localCategories.map(c => stripSync<Category>(c));
   const transactions = localTxnsToTransactions(localTransactions);
   const liveReturnIds = liveReturnIdSet(localReturnExchanges);
@@ -3048,7 +3133,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
         dailyMap.set(t.date, { date: t.date, revenue: 0, cost: 0, profit: 0, stockIn: 0, stockOut: 0, sell: 0 });
       }
       const entry = dailyMap.get(t.date)!;
-      const costBasis = txnCostBasis(t, products);
+      const costBasis = txnCostBasis(t, prodCostById);
 
       // SELL *and* STOCK_OUT earn revenue — everyday sales are recorded via
       // Stock Out, so reports must match the Dashboard/Profit surfaces.
@@ -3095,7 +3180,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
         monthlyMap.set(month, { month, revenue: 0, cost: 0, profit: 0, stockIn: 0, stockOut: 0, sell: 0 });
       }
       const entry = monthlyMap.get(month)!;
-      const costBasis = txnCostBasis(t, products);
+      const costBasis = txnCostBasis(t, prodCostById);
 
       if (isRevenueSale(t) && !isDeletedReturnCredit(t, liveReturnIds)) {
         entry.revenue += t.totalAmount || 0;
@@ -3136,7 +3221,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
     }>();
 
     for (const t of filteredTxns) {
-      const product = products.find(p => p.id === t.productId) ?? (t.product ? ({ ...t.product, categoryId: '', createdAt: '', updatedAt: '', boxNumber: '', lowStockThreshold: 0, quantity: 0, userId: '' } as Product) : undefined);
+      const product = productById.get(t.productId) ?? (t.product ? ({ ...t.product, categoryId: '', createdAt: '', updatedAt: '', boxNumber: '', lowStockThreshold: 0, quantity: 0, userId: '' } as Product) : undefined);
       const cat = categories.find(c => c.id === product?.categoryId);
       const catId = cat?.id || 'unknown';
       const catName = cat?.name || 'Unknown';
@@ -3145,7 +3230,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
         categoryMap.set(catId, { categoryId: catId, categoryName: catName, revenue: 0, cost: 0, profit: 0, stockIn: 0, stockOut: 0, sell: 0, quantity: 0 });
       }
       const entry = categoryMap.get(catId)!;
-      const costBasis = txnCostBasis(t, products);
+      const costBasis = txnCostBasis(t, prodCostById);
 
       if (isRevenueSale(t) && !isDeletedReturnCredit(t, liveReturnIds)) {
         entry.revenue += t.totalAmount || 0;
@@ -3268,6 +3353,8 @@ export function buildInventoryReport(
   liveReturnIds?: ReadonlySet<string>
 ): InventoryReport {
   const granularity = opts.granularity === 'weekly' || opts.granularity === 'monthly' ? opts.granularity : 'daily';
+  // ⚡ v2.80.0 perf — O(1) cost lookups inside the per-txn aggregation loop.
+  const prodCostById = productCostMap(products);
 
   const emptyRow = (key: string, from: string, to: string, label: string): InventoryReportRow => ({
     key, from, to, label,
@@ -3314,7 +3401,7 @@ export function buildInventoryReport(
         // Same cost basis as the sales/profit surfaces: FIFO snapshot at sale
         // time, falling back to the product's CURRENT purchase price (a
         // deleted product's snapshot used to silently zero the cost).
-        const cost = q * txnCostBasis(t, products);
+        const cost = q * txnCostBasis(t, prodCostById);
         row.revenue += Number(t.totalAmount) || 0;
         row.cost += cost;
         row.profit += (Number(t.totalAmount) || 0) - cost;
@@ -3527,6 +3614,8 @@ export interface StaffSalesReport {
  * disagree with the sales report.
  */
 export function buildStaffSalesReport(txns: Transaction[], products: Product[], liveReturnIds?: ReadonlySet<string>): StaffSalesReport {
+  // ⚡ v2.80.0 perf — O(1) cost lookups inside the per-txn aggregation loop.
+  const prodCostById = productCostMap(products);
   const byStaff = new Map<string, StaffSalesRow>();
   for (const t of txns) {
     // v2.79.0: orphaned return credits stop feeding staff revenue/profit too.
@@ -3534,7 +3623,7 @@ export function buildStaffSalesReport(txns: Transaction[], products: Product[], 
     const name = String(t.createdBy || '').trim();
     const q = Math.floor(Number(t.quantity) || 0);
     const revenue = Number(t.totalAmount) || 0;
-    const cost = q * txnCostBasis(t, products);
+    const cost = q * txnCostBasis(t, prodCostById);
     let row = byStaff.get(name);
     if (!row) {
       row = { name, salesCount: 0, qty: 0, revenue: 0, cost: 0, profit: 0 };
@@ -4481,6 +4570,28 @@ export async function deleteBillOffline(id: string, userId: string): Promise<{ s
   // Fail loudly — a missing/foreign bill must never report success
   // (the caller toasts "Bill deleted" only when the row really went).
   if (!row || row.userId !== userId) throw new Error('Bill not found');
+
+  // v2.80.0 audit B5 — the bill ROW is the record of money collected (and
+  // money still owed): hard-deleting a paid/part-paid/due bill erased the
+  // collected cash from the cash book and the outstanding due from every
+  // receivable surface with no compensating entry. Cancel (bill.cancel) is
+  // the lifecycle path for these — it keeps the history, reverses
+  // revenue/stock and (this release) preserves the collected-cash truth in
+  // the cash book. Drafts (money never touched) and true ₹0 bills still
+  // delete freely.
+  if (row.billStatus !== 'draft') {
+    const paidMoney = round2(Number(row.paidAmount) || 0);
+    const dueMoney = round2(Number(row.dueAmount) || 0);
+    const kistiMoney = round2(
+      (Array.isArray(row.duePayments) ? row.duePayments : []).reduce(
+        (s, p) => s + Math.max(0, Number((p as { amount?: number } | null)?.amount) || 0),
+        0
+      )
+    );
+    if (paidMoney > 0 || dueMoney > 0 || kistiMoney > 0) {
+      throw new Error('Ei bill e taka ache (paid/due) — delete na kore bill CANCEL korun; cancel korle history o taka duto thakbe');
+    }
+  }
 
   void tx.objectStore('bills').delete(id);
 
@@ -5540,6 +5651,23 @@ export async function importBackupOffline(userId: string, backupData: {
       _synced: now,
       _dirty: Date.now(),
     }) as unknown as OfflineDBSchema['productCodes']['value']);
+  // v2.80.0 audit B11 — a merged/hand-edited backup can carry the same code
+  // twice; the live create path refuses duplicate registrations of one code
+  // but the restore path only shape-filtered, so scanner resolution could
+  // land on matches[0] arbitrarily. Dedupe by the SAME normalized code the
+  // live guard checks (last row wins — the rule the cashEntries restore
+  // already uses); nothing else about the rows is touched.
+  {
+    const byCode = new Map<string, OfflineDBSchema['productCodes']['value']>();
+    const blankCode: OfflineDBSchema['productCodes']['value'][] = [];
+    for (const r of codeRows) {
+      const k = normalizeCode(String(r.code || '')) || String(r.code || '').trim();
+      if (k) byCode.set(k, r);
+      else blankCode.push(r);
+    }
+    codeRows.length = 0;
+    codeRows.push(...byCode.values(), ...blankCode);
+  }
   const adjRows: OfflineDBSchema['adjustments']['value'][] = adjustments
     .filter((r) => typeof r.productId === 'string' && r.productId)
     .map((row) => coerce({
@@ -5716,6 +5844,24 @@ export async function importBackupOffline(userId: string, backupData: {
       _dirty: Date.now(),
     }, { warrantyMonths: 'int', purchasePrice: 'num', sellingPrice: 'num' }) as unknown as OfflineDBSchema['serialItems']['value']
   );
+  // v2.80.0 audit B11 — the same merged-backup risk for the IMEI registry:
+  // duplicate rows for ONE physical unit let a sale flip one row to 'sold'
+  // while its twin stayed 'available' (ghost double-sell) and lifecycle
+  // writes landed on the wrong row. Dedupe by normalized imei1 (last row
+  // wins, mirroring the cashEntries restore rule); the live registry never
+  // allows duplicates, so this only restores what the live path would have
+  // accepted.
+  {
+    const byImei = new Map<string, OfflineDBSchema['serialItems']['value']>();
+    const imeiless: OfflineDBSchema['serialItems']['value'][] = [];
+    for (const r of siRows) {
+      const k = String(r.imei1 || '').trim().toLowerCase();
+      if (k) byImei.set(k, r);
+      else imeiless.push(r);
+    }
+    siRows.length = 0;
+    siRows.push(...byImei.values(), ...imeiless);
+  }
   const reRows: OfflineDBSchema['returnExchanges']['value'][] = returnExchanges
     .filter((r) => typeof r.billId === 'string' && r.billId)
     .map((row) => coerce({
@@ -8696,11 +8842,17 @@ export async function createReturnOffline(input: {
     ...(typeof billRow.transactionId === 'string' && billRow.transactionId ? [billRow.transactionId] : []),
     ...((Array.isArray(billRow.transactionIds) ? billRow.transactionIds : []) as string[]),
   ]);
-  const saleRowsByProduct = new Map<string, OfflineDBSchema['transactions']['value']>();
+  // v2.80.0 audit B8 — keep EVERY sale row per product: a cart bill can sell
+  // the same product on several lines at different FIFO lots, and costing
+  // every credit/restock of that product at the FIRST line's snapshot
+  // misstated the reversed profit and the restock value.
+  const saleRowsByProduct = new Map<string, OfflineDBSchema['transactions']['value'][]>();
   for (const tid of billTxnIds) {
     const t = await txnsOs.get(tid);
     if (t && t.userId === input.userId && isSaleType(t.type) && !t.correction && !t.billCancelled && !t.billDeleted) {
-      if (!saleRowsByProduct.has(t.productId)) saleRowsByProduct.set(t.productId, t);
+      const list = saleRowsByProduct.get(t.productId) || [];
+      list.push(t);
+      saleRowsByProduct.set(t.productId, list);
     }
   }
 
@@ -8719,6 +8871,17 @@ export async function createReturnOffline(input: {
   const resolvedLines: ReturnLine[] = [];
   const serialsToMarkReturned: Array<{ serial: string; condition: ReturnCondition; restock: boolean }> = [];
   const productsTouched = new Map<string, OfflineDBSchema['products']['value']>();
+  // v2.80.0 audit B2 — lines for the SAME product inside ONE call each passed
+  // the capacity check independently (it read only previously PERSISTED
+  // records), so [{X,2},{X,2}] against a 2-unit sale booked two credit rows,
+  // two restocks and a double cash refund in a single atomic commit.
+  const inCallReturned = new Map<string, number>();
+  // v2.80.0 audit B1 — bill-level discount ratio for the refund basis below.
+  const billSubtotal = round2(Number(billRow.subtotal) || 0);
+  const billNet = round2(billSubtotal - round2(Number(billRow.discountAmount) || 0));
+  const discountRatio = billSubtotal > 0 && billNet >= 0
+    ? clampNumber(billNet / billSubtotal, 0, 1)
+    : 1;
 
   for (const l of input.lines) {
     const qty = Math.floor(Number(l.quantity));
@@ -8740,13 +8903,29 @@ export async function createReturnOffline(input: {
       throw new ReturnError(`${fresh.name} is not on this invoice`);
     }
     const soldQty = Math.max(0, Math.floor(Number(billItem.quantity) || 0));
-    const remaining = soldQty - (alreadyReturned.get(l.productId) || 0);
+    // v2.80.0 audit B2 — count lines accepted earlier in THIS call too.
+    const remaining = soldQty
+      - (alreadyReturned.get(l.productId) || 0)
+      - (inCallReturned.get(l.productId) || 0);
     if (qty > remaining) {
       tx.abort();
       try { await tx.done; } catch { /* aborted as intended */ }
       throw new ReturnError(`${fresh.name}: only ${remaining} of ${soldQty} left to return`);
     }
-    const refundPerUnit = round2(Math.max(0, Number(billItem.unitPrice) || 0));
+    inCallReturned.set(l.productId, (inCallReturned.get(l.productId) || 0) + qty);
+    // v2.80.0 audit B1 — refund the DISCOUNTED price the customer actually
+    // paid. The bill's SELL revenue is restated to the after-discount amount
+    // (v2.54.0), but this credit was built from the PRE-discount unitPrice, so
+    // returning goods from a discounted bill (a) refunded cash the shop never
+    // collected and (b) booked phantom negative profit. Each line scales by
+    // the bill's net/subtotal ratio — an undiscounted bill yields exactly 1,
+    // so those refunds stay byte-identical.
+    const lineGross = round2(Math.max(0, Number(billItem.total) || 0))
+      || round2(Math.max(0, Number(billItem.unitPrice) || 0) * soldQty);
+    const lineNet = round2(lineGross * discountRatio);
+    const refundPerUnit = soldQty > 0
+      ? round2(lineNet / soldQty)
+      : round2(Math.max(0, Number(billItem.unitPrice) || 0) * discountRatio);
 
     // Serialized units: one line per registry unit, the unit MUST be the one
     // this invoice sold (registry row status 'sold' + matching billId).
@@ -8788,7 +8967,10 @@ export async function createReturnOffline(input: {
       quantity: qty,
       condition: l.condition,
       refundPerUnit,
-      refundTotal: round2(refundPerUnit * qty),
+      // v2.80.0 audit B1 — a FULL-line return refunds exactly the line's
+      // after-discount net (per-unit rounding cannot drift it); a partial
+      // return stays proportional.
+      refundTotal: qty >= soldQty ? lineNet : round2(refundPerUnit * qty),
       ...(cleanPhase6Text(l.reason, 200) ? { reason: cleanPhase6Text(l.reason, 200) } : {}),
     });
     if (serial && l.serialItemId) {
@@ -8811,6 +8993,35 @@ export async function createReturnOffline(input: {
   const exchangeFifoHistory = fifoHistory;
 
   if (input.kind === 'exchange') {
+    // v2.80.0 audit B3 — replacement items were stock-checked PER LINE but the
+    // deduction later sums EVERY line of the same product, so two 4-unit lines
+    // passed against 5 units of stock and stored quantity −3 (every later sell
+    // then failed on "Insufficient stock — only -3 left"). Validate the
+    // COMBINED per-product quantity first — the same grouping rule the cart
+    // path already uses.
+    const exchangeQtyByProduct = new Map<string, number>();
+    for (const it of input.exchangeItems || []) {
+      const preQty = Math.floor(Number(it?.quantity));
+      if (!Number.isFinite(preQty) || preQty <= 0) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError('Replacement quantity must be a positive whole number');
+      }
+      exchangeQtyByProduct.set(it.productId, (exchangeQtyByProduct.get(it.productId) || 0) + preQty);
+    }
+    for (const [prePid, preTotal] of exchangeQtyByProduct) {
+      const preFresh = await prodStore.get(prePid);
+      if (!preFresh || preFresh.userId !== input.userId) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError('Replacement product not found');
+      }
+      if ((Number(preFresh.quantity) || 0) < preTotal) {
+        tx.abort();
+        try { await tx.done; } catch { /* aborted as intended */ }
+        throw new ReturnError(`Insufficient stock — ${preFresh.name}: only ${preFresh.quantity} left`);
+      }
+    }
     const seenExchangeSerial = new Set<string>();
     for (const it of input.exchangeItems || []) {
       const qty = Math.floor(Number(it.quantity));
@@ -9049,10 +9260,15 @@ export async function createReturnOffline(input: {
   const lineCount = resolvedLines.length;
   for (let idx = 0; idx < resolvedLines.length; idx++) {
     const l = resolvedLines[idx];
-    const saleRow = saleRowsByProduct.get(l.productId);
-    const fifoCost = saleRow && Number.isFinite(Number(saleRow.product?.purchasePrice))
-      ? Number(saleRow.product?.purchasePrice)
-      : Math.max(0, Number(productsTouched.get(l.productId)?.purchasePrice) || 0);
+    // v2.80.0 audit B8 — blend this line's qty across the bill's sale rows for
+    // the product (earlier returns consume the earliest lots first), instead
+    // of costing everything at the first line's snapshot.
+    const fifoCost = allocatedReturnCost(
+      saleRowsByProduct.get(l.productId),
+      l.quantity,
+      alreadyReturned.get(l.productId) || 0,
+      Math.max(0, Number(productsTouched.get(l.productId)?.purchasePrice) || 0)
+    );
     const isLast = idx === lineCount - 1;
     // cash actually out for THIS line: cash/upi/card refunds pay every line;
     // due/exchange leftovers ride on the LAST line (one payout event).

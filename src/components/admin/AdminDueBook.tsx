@@ -481,7 +481,7 @@ export default function AdminDueBook() {
     const msg = encodeURIComponent(
       `${ta('due.remindMsg', lang)}\n\n${g.name} — ${fmtMoney(g.totalDue)} (${g.items.length} ${ta('due.itemsCount', lang)})`
     );
-    window.open(`https://wa.me/${phone}?text=${msg}`, '_blank');
+    window.open(`https://wa.me/${phone}?text=${msg}`, '_blank', 'noopener,noreferrer');
   };
 
   /** v2.44.0 — native SMS app reminder (sms: URI, Android/iOS). */

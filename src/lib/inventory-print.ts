@@ -316,7 +316,9 @@ export function printAdjustmentsRegister(opts: {
 /** Formula-injection guard (admin csv.ts pattern) + quoting. */
 export function csvEscapeCell(v: unknown): string {
   let s = String(v ?? '');
-  if (/^[=+@\t\r-]/.test(s)) s = `'${s}`;
+  // v2.80.0 hardening — also catch leading whitespace and the '|' bar char
+  // (extended from the v2.47.0 first-char-only guard).
+  if (/^\s*[=+@\t\r|/-]/.test(s)) s = `'${s}`;
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

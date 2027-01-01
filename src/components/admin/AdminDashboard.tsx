@@ -197,19 +197,23 @@ export default function AdminDashboard({
       const svc = await import('@/lib/offline-service');
       const [d, b, c, de, p, tx, cats, extras, iv, lj, rs, lrIds] = await Promise.all([
         loadCached('admin:dashboard', () => svc.getDashboardOffline(DEFAULT_USER_ID)),
-        svc.getBillsOffline(DEFAULT_USER_ID),
+        // v2.80.0 perf — every one of these used to be a DIRECT full-store
+        // read on each tick (~28 whole-store reads per dashboard reload).
+        // They ride the shared admin cache now: deduped across sections,
+        // invalidated on every write and on every finished sync cycle.
+        loadCached('admin:bills', () => svc.getBillsOffline(DEFAULT_USER_ID)),
         loadCached('admin:cashbook', () => svc.getCashBookOffline(DEFAULT_USER_ID)),
-        svc.getDueEntriesOffline(DEFAULT_USER_ID),
-        svc.getProductsOffline(DEFAULT_USER_ID),
-        svc.getTransactionsOffline(DEFAULT_USER_ID),
-        svc.getCategoriesOffline(DEFAULT_USER_ID),
-        svc.getExtraIncomeOffline(DEFAULT_USER_ID),
+        loadCached('admin:dueEntries', () => svc.getDueEntriesOffline(DEFAULT_USER_ID)),
+        loadCached('admin:products', () => svc.getProductsOffline(DEFAULT_USER_ID)),
+        loadCached('admin:txns', () => svc.getTransactionsOffline(DEFAULT_USER_ID)),
+        loadCached('admin:categories', () => svc.getCategoriesOffline(DEFAULT_USER_ID)),
+        loadCached('admin:extraIncome', () => svc.getExtraIncomeOffline(DEFAULT_USER_ID)),
         loadCached('admin:invDash', () => svc.getInventoryDashboardOffline(DEFAULT_USER_ID)),
         // v2.69.0 PRD Phase 7 — pending label jobs + today's returns feeds
-        svc.listLabelJobsOffline(DEFAULT_USER_ID),
-        svc.getReturnsSummaryOffline(DEFAULT_USER_ID),
+        loadCached('admin:labelJobs', () => svc.listLabelJobsOffline(DEFAULT_USER_ID)),
+        loadCached('admin:retSummary', () => svc.getReturnsSummaryOffline(DEFAULT_USER_ID)),
         // v2.79.0 — deleted-return profit guard: live return record ids.
-        svc.getLiveReturnIds(DEFAULT_USER_ID),
+        loadCached('admin:liveReturnIds', () => svc.getLiveReturnIds(DEFAULT_USER_ID)),
       ]);
       if (!alive) return;
       setData(d);
@@ -245,6 +249,23 @@ export default function AdminDashboard({
     for (const p of products) m.set(p.id, Number(p.purchasePrice || 0));
     return m;
   }, [products]);
+
+  // v2.80.0 perf — precomputed ABOVE the early return (hooks must stay
+  // unconditional): the bills sort/filter used to re-run on EVERY render of
+  // this component.
+  // v2.54.0 audit — legacy/cloud rows can lack `date`; a bare .localeCompare
+  // on undefined crashed the whole dashboard render.
+  const recentBills = useMemo(
+    () => [...bills]
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+      .slice(0, 8),
+    [bills]
+  );
+  // v2.44.0 — To Collect sub line splits the combined total: stats.totalDue
+  // ALREADY = bill dues + বাকি এন্ট্রি outstanding (v2.37.0), so the value
+  // needs no recomputation — adding entries again would double-count.
+  const billDueCount = useMemo(() => bills.filter((b) => (b.dueAmount || 0) > 0.009).length, [bills]);
+  const openEntryCount = useMemo(() => dueEntries.filter((e) => dueEntryOutstanding(e) > 0.009).length, [dueEntries]);
 
   // v2.69.0 PRD Phase 7 — today's PURCHASE money card (the money side of
   // todayIn: Σ today's STOCK_IN rows = GRN receiving + manual stock-in), the
@@ -361,17 +382,8 @@ export default function AdminDashboard({
   const { stats, stockOverview, lowStockProducts, todayProfit, saleOverview } = data;
   const saleToday = saleOverview[6]?.sales || 0;
   const maxCatValue = Math.max(1, ...stockOverview.map((s) => s.value));
-  // v2.54.0 audit — legacy/cloud rows can lack `date`; a bare .localeCompare
-  // on undefined crashed the whole dashboard render.
-  const recentBills = [...bills]
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
-    .slice(0, 8);
-
-  // v2.44.0 — To Collect sub line now splits the combined total: stats.totalDue
-  // ALREADY = bill dues + বাকি এন্ট্রি outstanding (v2.37.0), so the value needs
-  // no recomputation — adding entries again would double-count.
-  const billDueCount = bills.filter((b) => (b.dueAmount || 0) > 0.009).length;
-  const openEntryCount = dueEntries.filter((e) => dueEntryOutstanding(e) > 0.009).length;
+  // recentBills / billDueCount / openEntryCount live in the memos above the
+  // early return (v2.80.0 perf).
 
   const fade = (delay: number): React.CSSProperties => ({ animationDelay: `${delay}s` });
 

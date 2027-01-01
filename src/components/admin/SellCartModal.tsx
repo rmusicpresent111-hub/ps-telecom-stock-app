@@ -78,6 +78,7 @@ import { useAdminStore } from '@/store/adminStore';
 import { ta, taf } from '@/lib/admin-i18n';
 import { Badge, Btn, Field, Modal, TextInput, adminToast, fmtMoney } from './admin-ui';
 import { printBillReceipt } from './print';
+import { loadCached } from './adminCache';
 import type { Bill, BillingSettings, Category, DueEntry, PaymentMethod, Product } from '@/lib/types';
 
 /** Payment choices of the cart flow — Cash / UPI / Card / বাকি (Due Book). */
@@ -251,7 +252,15 @@ export default function SellCartModal({
     if (!open) return;
     let alive = true;
     setLoading(true);
-    Promise.all([getProductsOffline(DEFAULT_USER_ID), getCategoriesOffline(DEFAULT_USER_ID)])
+    // v2.80.0 perf — the POS dialog used to re-read 4 FULL stores on every
+    // open (products/cats always, bills/dueEntries only for the checkout
+    // dues panel). All four ride the shared admin cache now — invalidated on
+    // every write and finished sync, so a sale made in between always
+    // reloads fresh.
+    Promise.all([
+      loadCached('admin:products', () => getProductsOffline(DEFAULT_USER_ID)),
+      loadCached('admin:categories', () => getCategoriesOffline(DEFAULT_USER_ID)),
+    ])
       .then(([ps, cs]) => {
         if (alive) {
           setProducts(ps);
@@ -269,7 +278,10 @@ export default function SellCartModal({
       .catch(() => undefined);
     // v2.37.0: load the Due Book so checkout can show the customer's
     // previous dues right while billing ("bill korar somoy due book dekha jay")
-    Promise.all([getBillsOffline(DEFAULT_USER_ID), getDueEntriesOffline(DEFAULT_USER_ID)])
+    Promise.all([
+      loadCached('admin:bills', () => getBillsOffline(DEFAULT_USER_ID)),
+      loadCached('admin:dueEntries', () => getDueEntriesOffline(DEFAULT_USER_ID)),
+    ])
       .then(([bs, es]) => {
         if (alive) setOpenDues({ bills: bs, entries: es });
       })

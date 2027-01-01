@@ -89,6 +89,7 @@ import { useAdminDataTick } from './useAdminData';
 import { printGenericReport, escHtml } from './print';
 import type { GenericReportOpts } from './print';
 import { downloadCsvFile } from './csv';
+import { loadCached } from './adminCache';
 import {
   AdminCard,
   Badge,
@@ -233,6 +234,13 @@ export default function AdminReports() {
   // profit guard: an erased entry's amount leaves every profit surface).
   const [liveReturnIds, setLiveReturnIds] = useState<Set<string>>(new Set());
   const [products, setProducts] = useState<Product[]>([]);
+  // ⚡ v2.80.0 perf — O(1) cost lookup for the salesStats + category loops
+  // (was a products.find() scan per transaction on every render/tick).
+  const prodCost = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of products) m.set(p.id, Number(p.purchasePrice) || 0);
+    return m;
+  }, [products]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [staffPayments, setStaffPayments] = useState<StaffPayment[]>([]);
@@ -263,18 +271,26 @@ export default function AdminReports() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [ts, ats, prods, cats, ex, sp, lrIds] = await Promise.all([
-        getTransactionsOffline(DEFAULT_USER_ID, { from: range.from, to: range.to }),
-        getTransactionsOffline(DEFAULT_USER_ID),
-        getProductsOffline(DEFAULT_USER_ID),
-        getCategoriesOffline(DEFAULT_USER_ID),
+      // v2.80.0 perf — the range-independent sources ride the shared admin
+      // cache; the ranged txns slice now derives from the SAME all-txns load
+      // instead of scanning the whole store a second time per tick.
+      const [ats, prods, cats, ex, sp, lrIds] = await Promise.all([
+        loadCached('admin:txns', () => getTransactionsOffline(DEFAULT_USER_ID)),
+        loadCached('admin:products', () => getProductsOffline(DEFAULT_USER_ID)),
+        loadCached('admin:categories', () => getCategoriesOffline(DEFAULT_USER_ID)),
         getExpensesOffline(DEFAULT_USER_ID, { from: range.from, to: range.to }),
         getStaffPaymentsOffline(DEFAULT_USER_ID, { from: range.from, to: range.to }),
         // v2.79.0 — deleted-return profit guard: live return record ids.
-        getLiveReturnIds(DEFAULT_USER_ID),
+        loadCached('admin:liveReturnIds', () => getLiveReturnIds(DEFAULT_USER_ID)),
       ]);
       if (!alive) return;
-      setTxns(ts);
+      // v2.80.0 perf — pure date filter over the already-normalized, sorted
+      // rows (same shape the ranged service call returned).
+      const ranged = ats.filter((x) => {
+        const d = String(x.date || '').slice(0, 10);
+        return d >= range.from && d <= range.to;
+      });
+      setTxns(ranged);
       setAllTxns(ats);
       setLiveReturnIds(lrIds);
       setProducts(prods);
@@ -359,7 +375,7 @@ export default function AdminReports() {
       // v2.36.0 audit: for a deleted product the row's snapshot is gone —
       // fall back to the current product's purchasePrice (same as mobile
       // ProfitScreen) instead of 0, which overstated profit.
-      const cost = (x.quantity || 0) * (x.product?.purchasePrice ?? products.find((p) => p.id === x.productId)?.purchasePrice ?? 0);
+      const cost = (x.quantity || 0) * (x.product?.purchasePrice ?? prodCost.get(x.productId) ?? 0);
       const profit = (x.totalAmount || 0) - cost;
       totalSales += x.totalAmount || 0;
       totalProfit += profit;
@@ -474,7 +490,7 @@ export default function AdminReports() {
       const name = prodCat.get(x.productId) || '';
       const row = name ? ensure(name) : unknown;
       const revenue = x.totalAmount || 0;
-      const cost = (x.quantity || 0) * (x.product?.purchasePrice ?? products.find((p) => p.id === x.productId)?.purchasePrice ?? 0);
+      const cost = (x.quantity || 0) * (x.product?.purchasePrice ?? prodCost.get(x.productId) ?? 0);
       row.soldQty += x.quantity || 0;
       row.revenue += revenue;
       row.cost += cost;

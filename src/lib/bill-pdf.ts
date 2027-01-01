@@ -803,6 +803,10 @@ function whatsappUrl(mobile: string, message: string): string {
 export function openWhatsappChat(mobile: string, message: string): void {
   const url = whatsappUrl(mobile, message);
   const win = window.open(url, '_blank');
+  // v2.80.0 hardening — sever the opener cross-site channel WITHOUT using a
+  // 'noopener' features arg: that makes window.open return null, which would
+  // wrongly trigger the popup-blocked same-tab navigation below.
+  try { if (win) win.opener = null; } catch { /* cross-origin guard */ }
   if (!win) window.location.href = url;
 }
 

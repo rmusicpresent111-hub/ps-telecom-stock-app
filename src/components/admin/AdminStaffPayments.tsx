@@ -21,6 +21,7 @@ import { useAdminStore } from '@/store/adminStore';
 import { ta } from '@/lib/admin-i18n';
 import { useAdminDataTick } from './useAdminData';
 import { printGenericReport, escHtml } from './print';
+import { loadCached } from './adminCache';
 import {
   AdminCard,
   Badge,
@@ -121,10 +122,12 @@ export default function AdminStaffPayments() {
   }, [tick, range]);
 
   // staff name suggestions from ALL-TIME rows (not just the visible range)
+  // v2.80.0 perf — rides the shared admin cache (invalidated on every write
+  // + finished sync).
   const [allNames, setAllNames] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
-    getStaffPaymentsOffline(DEFAULT_USER_ID)
+    loadCached('admin:staffAll', () => getStaffPaymentsOffline(DEFAULT_USER_ID))
       .then((res) => {
         if (!alive) return;
         setAllNames(res.summary.byStaff.map((s) => s.name));

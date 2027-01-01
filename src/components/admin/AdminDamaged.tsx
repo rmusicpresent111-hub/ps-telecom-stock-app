@@ -125,7 +125,8 @@ export default function AdminDamaged() {
     return rows.filter((m) => m.kind === kindFilter);
   }, [movements, kindFilter]);
 
-  const markCandidates = products.filter((p) => (Number(p.quantity) || 0) > 0);
+  // v2.80.0 perf — the candidates list used to rebuild on EVERY render.
+  const markCandidates = useMemo(() => products.filter((p) => (Number(p.quantity) || 0) > 0), [products]);
 
   const parsedQty = Math.floor(Number(qty) || 0);
   const maxQty = action === 'mark'

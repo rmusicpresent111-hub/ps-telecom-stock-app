@@ -51,6 +51,10 @@ import {
 } from './admin-ui';
 import type { Category, Product } from '@/lib/types';
 
+// v2.80.0 perf — the products table renders in pages of this size; "Show
+// more" reveals the rest, so no row is ever hidden from the owner.
+const PRODUCT_PAGE_SIZE = 300;
+
 type FormState = {
   name: string;
   categoryId: string;
@@ -305,6 +309,18 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
       return true;
     });
   }, [products, search, catFilter, brandFilter, stockFilter]);
+
+  // v2.80.0 perf — a big catalogue used to render EVERY filtered row on each
+  // keystroke (with 3 serial-list allocations per row). Pages of 300 keep
+  // typing instant; the button below reveals the rest.
+  const [visibleCount, setVisibleCount] = useState(PRODUCT_PAGE_SIZE);
+  useEffect(() => {
+    setVisibleCount(PRODUCT_PAGE_SIZE);
+  }, [search, catFilter, brandFilter, stockFilter]);
+  const visibleProducts = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
 
   const totals = useMemo(() => {
     // v2.54.0 audit — legacy/corrupt rows can miss numeric fields; raw
@@ -597,7 +613,8 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
         {filtered.length === 0 ? (
           <EmptyState icon={<Package size={22} />} title={t('c.noData')} />
         ) : (
-          <div className="overflow-x-auto max-h-[62vh] overflow-y-auto">
+          <>
+            <div className="overflow-x-auto max-h-[62vh] overflow-y-auto">
             <table className="w-full min-w-[760px]">
               <thead className="bg-[var(--psa-hover)] sticky top-0 z-10">
                 <tr>
@@ -612,14 +629,18 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((p) => (
+                {visibleProducts.map((p) => {
+                  // v2.80.0 perf — serialsOf(p) allocated a fresh list 3× per
+                  // row before; compute once.
+                  const serials = serialsOf(p);
+                  return (
                   <tr key={p.id} className="hover:bg-[var(--psa-row-hover)] transition-colors">
                     <Td>
                       <span className="font-semibold">{p.name}</span>
-                      {serialsOf(p).length > 0 && (
+                      {serials.length > 0 && (
                         <div className="mt-0.5 text-xs text-[var(--psa-muted)] font-mono tracking-tight">
-                          S/N: {serialsOf(p).slice(0, 2).join(', ')}
-                          {serialsOf(p).length > 2 ? ` +${serialsOf(p).length - 2}` : ''}
+                          S/N: {serials.slice(0, 2).join(', ')}
+                          {serials.length > 2 ? ` +${serials.length - 2}` : ''}
                         </div>
                       )}
                       <div className="sm:hidden mt-1">{statusBadge(p)}</div>
@@ -687,10 +708,22 @@ export default function AdminProducts({ onQuickSell }: { onQuickSell?: (p: Produ
                       </div>
                     </Td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
+          {filtered.length > visibleProducts.length && (
+            <div className="flex justify-center py-3">
+              <button
+                onClick={() => setVisibleCount((c) => c + PRODUCT_PAGE_SIZE)}
+                className="px-4 h-9 rounded-xl text-[13px] font-semibold text-[#1769FF] bg-[var(--psa-hover)] hover:bg-[var(--psa-hover2)] transition-colors"
+              >
+                {t('prod.showMore')} · +{Math.min(PRODUCT_PAGE_SIZE, filtered.length - visibleProducts.length).toLocaleString('en-IN')}
+              </button>
+            </div>
+          )}
+          </>
         )}
       </AdminCard>
 

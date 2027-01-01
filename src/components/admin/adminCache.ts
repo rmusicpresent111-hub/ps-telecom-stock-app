@@ -23,7 +23,12 @@ import { DEFAULT_USER_ID } from '@/lib/local-auth';
 type Entry = { at: number; p: Promise<unknown> };
 
 const cache = new Map<string, Entry>();
-const TTL_MS = 4_000; // only absorbs rapid remounts — writes/sync clear it anyway
+// v2.80.0 perf — 15s instead of 4s: a section switch inside the window now
+// serves the cached rows instead of re-scanning IndexedDB. Still safe — the
+// cache is cleared on EVERY local write (onLocalDataChanged) and on every
+// finished D1 sync cycle, so a refetch after any change always sees fresh
+// rows; the TTL only absorbs no-write-in-between remounts.
+const TTL_MS = 15_000;
 
 let wired = false;
 

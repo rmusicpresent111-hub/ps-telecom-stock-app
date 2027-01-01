@@ -111,11 +111,20 @@ export default function AdminBills() {
 
   const range = rangeForFilter(dateFilter, customFrom, customTo);
 
+  // v2.80.0 perf — typing used to re-scan the WHOLE bills store per keystroke
+  // (search was a fetch dependency). The fetch now runs on a 250 ms debounced
+  // copy while the input itself stays instant.
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const h = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(h);
+  }, [search]);
+
   useEffect(() => {
     let alive = true;
     (async () => {
       const rows = await getBillsOffline(DEFAULT_USER_ID, {
-        search: search.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         from: range.from,
         to: range.to,
         // Phase 8 — the register manages the WHOLE lifecycle; the service's
@@ -131,7 +140,7 @@ export default function AdminBills() {
     return () => {
       alive = false;
     };
-  }, [tick, search, range.from, range.to]);
+  }, [tick, debouncedSearch, range.from, range.to]);
 
   // live bill settings → A4 invoice header / signature / terms
   useEffect(() => {

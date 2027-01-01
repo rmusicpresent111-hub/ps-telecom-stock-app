@@ -438,7 +438,7 @@ export default function AdminDueEntry({ formSignal = 0 }: { formSignal?: number 
     const msg = encodeURIComponent(
       `${ta('due.remindMsg', lang)}\n\n${e.customerName} — ${fmtMoney(dueEntryOutstanding(e))} (${e.productName})`
     );
-    window.open(`https://wa.me/${phone}?text=${msg}`, '_blank');
+    window.open(`https://wa.me/${phone}?text=${msg}`, '_blank', 'noopener,noreferrer');
   };
 
   /** v2.44.0 — native SMS app reminder (sms: URI works on Android/iOS). */
