@@ -1147,7 +1147,7 @@ const D: Record<string, Entry> = {
   // v2.78.0 — per-entry delete (record-only: the list entry goes, money/stock stay)
   'ret.del': { bn: 'মুছে ফেলুন', en: 'Delete', hi: 'मिटाएँ' },
   'ret.delTitle': { bn: 'এন্ট্রি ডিলিট করবেন?', en: 'Delete this entry?', hi: 'यह एंट्री मिटाएँ?' },
-  'ret.delWarn': { bn: 'শুধু এই এন্ট্রিটাই লিস্ট ও রিটার্নের হিসাব থেকে মুছে যাবে — স্টক, টাকা, বিল ও সিরিয়াল রেজিস্ট্রি সব আগের মতোই থাকবে। ডিলিট করলে আর ফেরানো যাবে না।', en: 'Only this entry leaves the list and the returns stats — stock, money, bills and the serial registry stay exactly as they are. Deletion is permanent.', hi: 'केवल यह एंट्री सूची और रिटर्न आँकड़ों से हटेगी — स्टॉक, पैसा, बिल और सीरियल रजिस्ट्री सब अपरिवर्तित रहेंगे। डिलीट स्थायी है।' },
+  'ret.delWarn': { bn: 'শুধু এই এন্ট্রিটাই লিস্ট, রিটার্নের হিসাব ও লাভ/রিপোর্টের হিসাব থেকে মুছে যাবে — স্টক, টাকা, বিল ও সিরিয়াল রেজিস্ট্রি সব আগের মতোই থাকবে। ডিলিট করলে আর ফেরানো যাবে না।', en: 'Only this entry leaves the list, the returns stats and the profit/report calculations — stock, money, bills and the serial registry stay exactly as they are. Deletion is permanent.', hi: 'केवल यह एंट्री सूची, रिटर्न आँकड़ों और लाभ/रिपोर्ट गणना से हटेगी — स्टॉक, पैसा, बिल और सीरियल रजिस्ट्री सब अपरिवर्तित रहेंगे। डिलीट स्थायी है।' },
   'ret.delOk': { bn: 'ডিলিট করুন', en: 'Delete entry', hi: 'डिलीट करें' },
   'ret.delDone': { bn: 'এন্ট্রি ডিলিট হয়েছে', en: 'Entry deleted', hi: 'एंट्री डिलीट हो गई' },
 

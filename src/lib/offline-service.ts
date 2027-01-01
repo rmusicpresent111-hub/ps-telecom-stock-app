@@ -212,6 +212,53 @@ export function isRevenueSale(t: Pick<Transaction, 'type' | 'correction' | 'bill
   return isSaleType(t.type) && !t.correction && !t.billDeleted && !t.billCancelled && !isNonSaleStockOut(t);
 }
 
+// ── v2.79.0 — deleted-return profit guard (owner: "Return exchange er item
+//    delete korar poreo profit section theke amount bad jayni eta fix koro") ──
+// v2.78.0 lets the owner delete a return/exchange ENTRY (record-only: the
+// credit/restock/money rows booked at return time stay in the DB forever).
+// Those rows still reverse profit in every aggregation, so a deleted return's
+// amount never left the Profit tab / dashboard / reports. An ORPHANED credit
+// row (reason 'customer-return' whose returnId no longer resolves to a
+// returnExchanges record) must therefore stop COUNTING in profit/revenue/cost
+// surfaces. The rows themselves are never rewritten or deleted — financial
+// history, sync integrity and the cash book's money (real refund out) stay
+// byte-identical; only the profit math stops counting the erased entry.
+
+/** Shared zero-set for pure builders called without a live-return set. */
+const EMPTY_RETURN_ID_SET: ReadonlySet<string> = new Set<string>();
+
+/** ids of the returnExchanges records that still exist (from rows already loaded). */
+export function liveReturnIdSet(rows: ReadonlyArray<{ id?: string } | null | undefined>): Set<string> {
+  const ids = new Set<string>();
+  for (const r of rows) if (r && typeof r.id === 'string' && r.id) ids.add(r.id);
+  return ids;
+}
+
+/** ids of the returnExchanges records that still exist (component-side load). */
+export async function getLiveReturnIds(userId: string): Promise<Set<string>> {
+  const rows = await offlineReturnExchanges.getAll(userId);
+  return liveReturnIdSet(rows);
+}
+
+/**
+ * TRUE = this transaction is a return-credit row whose returnExchanges record
+ * was deleted by the owner (v2.78.0 per-entry delete) — its profit/revenue
+ * effect must leave every profit surface. Rows WITHOUT a returnId (legacy or
+ * hand-imported) stay counted (live by default), and an UNDEFINED set (a
+ * caller that did not load the store) changes nothing — pure backward safety.
+ * An EMPTY set is meaningful: the owner deleted every return, so every
+ * credited row is orphaned.
+ */
+export function isDeletedReturnCredit(
+  t: Pick<Transaction, 'reason' | 'returnId'>,
+  liveReturnIds: ReadonlySet<string> | undefined
+): boolean {
+  if (!liveReturnIds) return false;
+  return t.reason === 'customer-return'
+    && typeof t.returnId === 'string' && t.returnId !== ''
+    && !liveReturnIds.has(t.returnId);
+}
+
 // ── v2.61.0 PRD Phase 8 (owner D7.2) — bill lifecycle helpers ──────────────
 /** A saved-not-yet-sold invoice: deducts nothing, books nothing, appears in
  *  NO money/stock/due surface. Only the Bills register (status:'all') shows it. */
@@ -1226,7 +1273,7 @@ export async function getTransactionsOffline(userId: string, options?: { type?: 
 // ============ DASHBOARD (Local) ============
 
 export async function getDashboardOffline(userId: string) {
-  const [localProducts, localCategories, localTransactions, localBills, localDueEntries, localExtraIncome, localServiceTxns] = await Promise.all([
+  const [localProducts, localCategories, localTransactions, localBills, localDueEntries, localExtraIncome, localServiceTxns, localReturnExchanges] = await Promise.all([
     offlineProducts.getAll(userId),
     offlineCategories.getAll(userId),
     offlineTransactions.getAll(userId),
@@ -1239,7 +1286,10 @@ export async function getDashboardOffline(userId: string) {
     // v2.45.1 audit fix: today's profit must match the Profit tab — service
     // income/expense rows are part of that definition.
     offlineServiceTransactions.getAll(userId),
+    // v2.79.0: deleted-return profit guard — live return record ids.
+    offlineReturnExchanges.getAll(userId),
   ]);
+  const liveReturnIds = liveReturnIdSet(localReturnExchanges);
 
   const products = localProducts.map(p => stripSync<Product>(p));
   const categories = localCategories.map(c => stripSync<Category>(c));
@@ -1272,7 +1322,9 @@ export async function getDashboardOffline(userId: string) {
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
   const sevenDaysAgoStr = localDateStr(sevenDaysAgo);
 
-  const saleTxns = transactions.filter(t => isRevenueSale(t) && t.date >= sevenDaysAgoStr);
+  // v2.79.0: orphaned return credits (owner deleted the entry) stop counting
+  // in the 7-day sales/profit chart — same rule as the Profit tab.
+  const saleTxns = transactions.filter(t => isRevenueSale(t) && !isDeletedReturnCredit(t, liveReturnIds) && t.date >= sevenDaysAgoStr);
   const saleMap = new Map<string, { sales: number; quantity: number; profit: number }>();
   for (const t of saleTxns) {
     const existing = saleMap.get(t.date) || { sales: 0, quantity: 0, profit: 0 };
@@ -1329,7 +1381,7 @@ export async function getDashboardOffline(userId: string) {
   // Profit = totalAmount − (quantity × FIFO cost snapshot at sale time).
   // Both SELL and STOCK_OUT count — everyday sales are recorded via Stock Out.
   const todayProfit = todayTxns.reduce((sum, tx) => {
-    if (!isRevenueSale(tx)) return sum;
+    if (!isRevenueSale(tx) || isDeletedReturnCredit(tx, liveReturnIds)) return sum;
     // Same fallback as txnCostBasis(): legacy/imported rows without a price
     // snapshot cost the product's CURRENT purchase price — never ₹0-cost.
     const cost = (tx.quantity || 0)
@@ -2250,14 +2302,17 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
   // v2.47.0 audit fix: due ENTRIES load too — cash collected against a
   // বাকি এন্ট্রি (recordDueEntryPaymentOffline) never appeared in the cash
   // book before; the balance and the growth graph under-reported real cash.
-  const [localBills, localTxns, localExpenses, localInvestments, localProducts, localDueEntries] = await Promise.all([
+  const [localBills, localTxns, localExpenses, localInvestments, localProducts, localDueEntries, localReturnExchanges] = await Promise.all([
     offlineBills.getAll(userId),
     offlineTransactions.getAll(userId),
     offlineExpenses.getAll(userId),
     offlineInvestments.getAll(userId),
     offlineProducts.getAll(userId),
     offlineDueEntries.getAll(userId),
+    // v2.79.0: deleted-return profit guard — live return record ids.
+    offlineReturnExchanges.getAll(userId),
   ]);
+  const liveReturnIds = liveReturnIdSet(localReturnExchanges);
 
   const products = localProducts.map(p => stripSync<Product>(p));
   const txns = localTxnsToTransactions(localTxns);
@@ -2427,7 +2482,11 @@ export async function getCashBookOffline(userId: string, options?: { limit?: num
         sub: String(t.note || '').slice(0, 80),
         cashIn: 0,
         cashOut,
-        profit: fifoProfit(t),
+        // v2.79.0: an orphaned credit (owner deleted the return entry) keeps
+        // its REAL refund cashOut (money truly left the drawer) but stops
+        // reversing profit — the Profit tab and the cash book can never
+        // disagree about a deleted return.
+        profit: isDeletedReturnCredit(t, liveReturnIds) ? 0 : fifoProfit(t),
         due: 0,
       });
       continue;
@@ -2915,15 +2974,18 @@ export async function deleteCashEntryOffline(id: string, userId: string): Promis
 // ============ REPORTS (Local) ============
 
 export async function getReportsOffline(userId: string, type: string, options?: { from?: string; to?: string }) {
-  const [localProducts, localCategories, localTransactions] = await Promise.all([
+  const [localProducts, localCategories, localTransactions, localReturnExchanges] = await Promise.all([
     offlineProducts.getAll(userId),
     offlineCategories.getAll(userId),
     offlineTransactions.getAll(userId),
+    // v2.79.0: deleted-return profit guard — live return record ids.
+    offlineReturnExchanges.getAll(userId),
   ]);
 
   const products = localProducts.map(p => stripSync<Product>(p));
   const categories = localCategories.map(c => stripSync<Category>(c));
   const transactions = localTxnsToTransactions(localTransactions);
+  const liveReturnIds = liveReturnIdSet(localReturnExchanges);
 
   // Apply date filters
   let filteredTxns = transactions;
@@ -2990,7 +3052,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
 
       // SELL *and* STOCK_OUT earn revenue — everyday sales are recorded via
       // Stock Out, so reports must match the Dashboard/Profit surfaces.
-      if (isRevenueSale(t)) {
+      if (isRevenueSale(t) && !isDeletedReturnCredit(t, liveReturnIds)) {
         entry.revenue += t.totalAmount || 0;
         entry.cost += (t.quantity || 0) * costBasis;
         entry.profit += (t.totalAmount || 0) - (t.quantity || 0) * costBasis;
@@ -3035,7 +3097,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
       const entry = monthlyMap.get(month)!;
       const costBasis = txnCostBasis(t, products);
 
-      if (isRevenueSale(t)) {
+      if (isRevenueSale(t) && !isDeletedReturnCredit(t, liveReturnIds)) {
         entry.revenue += t.totalAmount || 0;
         entry.cost += (t.quantity || 0) * costBasis;
         entry.profit += (t.totalAmount || 0) - (t.quantity || 0) * costBasis;
@@ -3085,7 +3147,7 @@ export async function getReportsOffline(userId: string, type: string, options?: 
       const entry = categoryMap.get(catId)!;
       const costBasis = txnCostBasis(t, products);
 
-      if (isRevenueSale(t)) {
+      if (isRevenueSale(t) && !isDeletedReturnCredit(t, liveReturnIds)) {
         entry.revenue += t.totalAmount || 0;
         entry.cost += (t.quantity || 0) * costBasis;
         entry.profit += (t.totalAmount || 0) - (t.quantity || 0) * costBasis;
@@ -3200,7 +3262,10 @@ function addDays(dateStr: string, n: number): string {
 export function buildInventoryReport(
   txns: Transaction[],
   products: Product[],
-  opts: { granularity: InventoryGranularity; from?: string; to?: string }
+  opts: { granularity: InventoryGranularity; from?: string; to?: string },
+  // v2.79.0: orphaned return credits (owner deleted the entry) stop feeding
+  // this report's revenue/cost/profit — pass the live return-id set.
+  liveReturnIds?: ReadonlySet<string>
 ): InventoryReport {
   const granularity = opts.granularity === 'weekly' || opts.granularity === 'monthly' ? opts.granularity : 'daily';
 
@@ -3244,7 +3309,7 @@ export function buildInventoryReport(
     } else if (t.type === 'STOCK_OUT' || t.type === 'SELL') {
       row.outQty += q;
       row.outCount += 1;
-      if (isRevenueSale(t)) {
+      if (isRevenueSale(t) && !isDeletedReturnCredit(t, liveReturnIds ?? EMPTY_RETURN_ID_SET)) {
         row.saleQty += q;
         // Same cost basis as the sales/profit surfaces: FIFO snapshot at sale
         // time, falling back to the product's CURRENT purchase price (a
@@ -3461,10 +3526,11 @@ export interface StaffSalesReport {
  * reconciles EXACTLY with the canonical surfaces — the grand total can never
  * disagree with the sales report.
  */
-export function buildStaffSalesReport(txns: Transaction[], products: Product[]): StaffSalesReport {
+export function buildStaffSalesReport(txns: Transaction[], products: Product[], liveReturnIds?: ReadonlySet<string>): StaffSalesReport {
   const byStaff = new Map<string, StaffSalesRow>();
   for (const t of txns) {
-    if (!isRevenueSale(t)) continue;
+    // v2.79.0: orphaned return credits stop feeding staff revenue/profit too.
+    if (!isRevenueSale(t) || isDeletedReturnCredit(t, liveReturnIds ?? EMPTY_RETURN_ID_SET)) continue;
     const name = String(t.createdBy || '').trim();
     const q = Math.floor(Number(t.quantity) || 0);
     const revenue = Number(t.totalAmount) || 0;

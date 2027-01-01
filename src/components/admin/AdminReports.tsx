@@ -70,6 +70,8 @@ import {
   localDateStr,
   dayOfIsoLocal,
   isRevenueSale,
+  getLiveReturnIds,
+  isDeletedReturnCredit,
   buildInventoryReport,
   buildPurchaseAnalytics,
   buildStaffSalesReport,
@@ -227,6 +229,9 @@ export default function AdminReports() {
   const [invTo, setInvTo] = useState(localDateStr());
   const [txns, setTxns] = useState<Transaction[]>([]);
   const [allTxns, setAllTxns] = useState<Transaction[]>([]);
+  // v2.79.0 — ids of returnExchanges records that still exist (deleted-return
+  // profit guard: an erased entry's amount leaves every profit surface).
+  const [liveReturnIds, setLiveReturnIds] = useState<Set<string>>(new Set());
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -249,24 +254,29 @@ export default function AdminReports() {
         }),
         products,
         { granularity: invGran, from: invRange.from, to: invRange.to },
+        // v2.79.0 — deleted-return profit guard.
+        liveReturnIds,
       ),
-    [allTxns, products, invGran, invRange.from, invRange.to],
+    [allTxns, products, invGran, invRange.from, invRange.to, liveReturnIds],
   );
 
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [ts, ats, prods, cats, ex, sp] = await Promise.all([
+      const [ts, ats, prods, cats, ex, sp, lrIds] = await Promise.all([
         getTransactionsOffline(DEFAULT_USER_ID, { from: range.from, to: range.to }),
         getTransactionsOffline(DEFAULT_USER_ID),
         getProductsOffline(DEFAULT_USER_ID),
         getCategoriesOffline(DEFAULT_USER_ID),
         getExpensesOffline(DEFAULT_USER_ID, { from: range.from, to: range.to }),
         getStaffPaymentsOffline(DEFAULT_USER_ID, { from: range.from, to: range.to }),
+        // v2.79.0 — deleted-return profit guard: live return record ids.
+        getLiveReturnIds(DEFAULT_USER_ID),
       ]);
       if (!alive) return;
       setTxns(ts);
       setAllTxns(ats);
+      setLiveReturnIds(lrIds);
       setProducts(prods);
       setCategories(cats);
       setExpenses(ex.expenses);
@@ -338,7 +348,8 @@ export default function AdminReports() {
 
   // ── shared sales math (per-transaction profit via FIFO cost snapshot) ──
   const salesStats = useMemo(() => {
-    const sales = txns.filter((x) => isRevenueSale(x));
+    // v2.79.0: orphaned return credits (owner deleted the entry) stop counting.
+    const sales = txns.filter((x) => isRevenueSale(x) && !isDeletedReturnCredit(x, liveReturnIds));
     let totalSales = 0;
     let totalProfit = 0;
     const dayMap = new Map<string, { day: string; sales: number; profit: number }>();
@@ -372,7 +383,7 @@ export default function AdminReports() {
     // v2.48.0 audit fix: `products` was missing from the deps — the cost
     // fallback reads it, so a products refresh without a txns refresh kept
     // stale prices in the FIFO fallback.
-  }, [txns, products]);
+  }, [txns, products, liveReturnIds]);
 
   // ── Master PRD Phase 7 (v2.69.0) — pure analytics over already-loaded rows
   // (same no-extra-IDB-pass pattern as the v2.62.0 inventory report) ──
@@ -390,7 +401,7 @@ export default function AdminReports() {
   const purchaseAnalytics = useMemo(() => buildPurchaseAnalytics(purchaseTxns), [purchaseTxns]);
 
   /** Sales attribution (createdBy) over the period's revenue sales. */
-  const staffSales = useMemo(() => buildStaffSalesReport(txns, products), [txns, products]);
+  const staffSales = useMemo(() => buildStaffSalesReport(txns, products, liveReturnIds), [txns, products, liveReturnIds]);
 
   /** Period's return/exchange records (createdAt-based filter, newest first). */
   const periodReturns = useMemo(
@@ -458,7 +469,8 @@ export default function AdminReports() {
       }
     }
     for (const x of txns) {
-      if (!isRevenueSale(x)) continue;
+      // v2.79.0: orphaned return credits stop feeding revenue/cost/profit.
+      if (!isRevenueSale(x) || isDeletedReturnCredit(x, liveReturnIds)) continue;
       const name = prodCat.get(x.productId) || '';
       const row = name ? ensure(name) : unknown;
       const revenue = x.totalAmount || 0;
@@ -472,7 +484,7 @@ export default function AdminReports() {
     const list = [...rows.values()].filter((r) => r.products > 0 || r.soldQty > 0 || r.inQty > 0);
     list.sort((a, b) => b.revenue - a.revenue || b.stockQty - a.stockQty || a.name.localeCompare(b.name));
     return list;
-  }, [products, prodCat, allTxns, txns, t]);
+  }, [products, prodCat, allTxns, txns, t, liveReturnIds]);
 
   // v2.48.0 audit fix — ALL-TIME category quantities for the catqty tab.
   // catAgg's soldQty/revenue/cost/profit come from `txns` (the period-filtered

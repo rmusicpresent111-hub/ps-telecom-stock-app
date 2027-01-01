@@ -59,6 +59,8 @@ import {
   getDashboardOffline,
   dueEntryOutstanding,
   isRevenueSale,
+  getLiveReturnIds,
+  isDeletedReturnCredit,
   localDateStr,
 } from '@/lib/offline-service';
 import type { CashBook, InventoryDashboardData } from '@/lib/offline-service';
@@ -177,6 +179,9 @@ export default function AdminDashboard({
   const [range, setRange] = useState<7 | 30 | 90>(7);
   const [products, setProducts] = useState<Product[]>([]);
   const [txns, setTxns] = useState<Transaction[]>([]);
+  // v2.79.0 — deleted-return profit guard: ids of returnExchanges records that
+  // still exist; an erased entry's amount leaves every profit surface here.
+  const [liveReturnIds, setLiveReturnIds] = useState<Set<string>>(new Set());
   const [catMap, setCatMap] = useState<Map<string, Category>>(new Map());
   // v2.53.0 — extra income rides into the 30/90D profit line so the chart's
   // definition matches the 7D overview (getDashboardOffline folds extra
@@ -190,7 +195,7 @@ export default function AdminDashboard({
     let alive = true;
     (async () => {
       const svc = await import('@/lib/offline-service');
-      const [d, b, c, de, p, tx, cats, extras, iv, lj, rs] = await Promise.all([
+      const [d, b, c, de, p, tx, cats, extras, iv, lj, rs, lrIds] = await Promise.all([
         loadCached('admin:dashboard', () => svc.getDashboardOffline(DEFAULT_USER_ID)),
         svc.getBillsOffline(DEFAULT_USER_ID),
         loadCached('admin:cashbook', () => svc.getCashBookOffline(DEFAULT_USER_ID)),
@@ -203,6 +208,8 @@ export default function AdminDashboard({
         // v2.69.0 PRD Phase 7 — pending label jobs + today's returns feeds
         svc.listLabelJobsOffline(DEFAULT_USER_ID),
         svc.getReturnsSummaryOffline(DEFAULT_USER_ID),
+        // v2.79.0 — deleted-return profit guard: live return record ids.
+        svc.getLiveReturnIds(DEFAULT_USER_ID),
       ]);
       if (!alive) return;
       setData(d);
@@ -211,6 +218,7 @@ export default function AdminDashboard({
       setDueEntries(de);
       setProducts(p as Product[]);
       setTxns(tx as Transaction[]);
+      setLiveReturnIds(lrIds);
       setCatMap(new Map((cats as Category[]).map((x) => [x.id, x])));
       setInv(iv);
       setLabelJobs(lj);
@@ -288,7 +296,8 @@ export default function AdminDashboard({
       byDay.set(localDateStr(d), { sales: 0, profit: 0 });
     }
     for (const tx of txns) {
-      if (!isRevenueSale(tx)) continue;
+      // v2.79.0: orphaned return credits (owner deleted the entry) stop counting.
+      if (!isRevenueSale(tx) || isDeletedReturnCredit(tx, liveReturnIds)) continue;
       // v2.53.0 audit — tx.date is already a local YYYY-MM-DD string (legacy
       // rows normalized by localTxnsToTransactions); the old Date round-trip
       // parsed it as UTC midnight and shifted the bucket a day back in any
@@ -316,7 +325,7 @@ export default function AdminDashboard({
         : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
       return { label, sales: v.sales, profit: v.profit };
     });
-  }, [range, data, txns, prodCost, extraByDay, todayKey]);
+  }, [range, data, txns, prodCost, extraByDay, todayKey, liveReturnIds]);
 
   /** Stock distribution (real inventory counts). */
   const stockDist = useMemo(() => {
@@ -1037,11 +1046,13 @@ function ProfitDayModal({
     setExpandedDay(null);
     (async () => {
       const svc = await import('@/lib/offline-service');
-      const [txns, products, svcTxns, extra] = await Promise.all([
+      const [txns, products, svcTxns, extra, lrIds] = await Promise.all([
         svc.getTransactionsOffline(DEFAULT_USER_ID),
         svc.getProductsOffline(DEFAULT_USER_ID),
         svc.getServiceTransactionsOffline(DEFAULT_USER_ID),
         svc.getExtraIncomeOffline(DEFAULT_USER_ID),
+        // v2.79.0 — deleted-return profit guard.
+        svc.getLiveReturnIds(DEFAULT_USER_ID),
       ]);
       if (!alive) return;
 
@@ -1057,7 +1068,8 @@ function ProfitDayModal({
       };
 
       for (const tx of txns as Transaction[]) {
-        if (!isRevenueSale(tx)) continue;
+        // v2.79.0: orphaned return credits (owner deleted the entry) stop counting.
+        if (!isRevenueSale(tx) || isDeletedReturnCredit(tx, lrIds)) continue;
         const day = dayOfIsoLocal(tx.date || '');
         const cost =
           (tx.quantity || 0) *

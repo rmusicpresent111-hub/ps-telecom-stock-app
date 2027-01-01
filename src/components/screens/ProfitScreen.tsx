@@ -6,7 +6,7 @@ import { t } from '@/lib/i18n';
 import { Product, Transaction, ServiceTransaction, ExtraIncome } from '@/lib/types';
 import { TrendingUp, Calendar, CalendarDays, ChevronDown, Package, IndianRupee, ArrowUpRight, ArrowDownRight, Wrench, ArrowLeftRight, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
-import { getTransactionsOffline, getProductsOffline, getServiceTransactionsOffline, getExtraIncomeOffline, localDateStr, isRevenueSale } from '@/lib/offline-service';
+import { getTransactionsOffline, getProductsOffline, getServiceTransactionsOffline, getExtraIncomeOffline, getLiveReturnIds, isDeletedReturnCredit, localDateStr, isRevenueSale } from '@/lib/offline-service';
 import { motion, AnimatePresence } from 'framer-motion';
 import dynamic from 'next/dynamic';
 
@@ -137,6 +137,9 @@ export default function ProfitScreen() {
   const [products, setProducts] = useState<Product[]>([]);
   const [serviceTransactions, setServiceTransactions] = useState<ServiceTransaction[]>([]);
   const [extraIncome, setExtraIncome] = useState<ExtraIncome[]>([]);
+  // v2.79.0 — deleted-return profit guard: ids of returnExchanges records that
+  // still exist; an erased entry's amount leaves every profit surface here.
+  const [liveReturnIds, setLiveReturnIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [showAllProducts, setShowAllProducts] = useState(false);
   // v2.49.0 — which day's profit-source breakdown is expanded (one at a time)
@@ -146,17 +149,20 @@ export default function ProfitScreen() {
     if (!user?.id) return;
     try {
       setLoading(true);
-      const [txns, prods, svcTxns, eiRows] = await Promise.all([
+      const [txns, prods, svcTxns, eiRows, lrIds] = await Promise.all([
         getTransactionsOffline(user.id),
         getProductsOffline(user.id),
         getServiceTransactionsOffline(user.id),
         // v2.38.0: extra income adds DIRECTLY to the profit total
         getExtraIncomeOffline(user.id),
+        // v2.79.0 — deleted-return profit guard: live return record ids.
+        getLiveReturnIds(user.id),
       ]);
       setTransactions(txns || []);
       setProducts(prods || []);
       setServiceTransactions(svcTxns || []);
       setExtraIncome(eiRows || []);
+      setLiveReturnIds(lrIds);
     } catch {
       toast.error(t('error', language));
     } finally {
@@ -183,8 +189,10 @@ export default function ProfitScreen() {
   const sellTransactions = useMemo(() => {
     // v2.47.0 audit: quantity CORRECTIONS (₹0 mirror rows) are not sales —
     // an un-flagged count used to book a phantom loss of qty × purchase price.
-    return transactions.filter(t => isRevenueSale(t) && inRange(t.date));
-  }, [transactions, inRange]);
+    // v2.79.0: orphaned return credits (owner deleted the entry) stop counting —
+    // the deleted return's amount leaves the Profit tab entirely.
+    return transactions.filter(t => isRevenueSale(t) && !isDeletedReturnCredit(t, liveReturnIds) && inRange(t.date));
+  }, [transactions, inRange, liveReturnIds]);
 
   // Product map for quick lookup
   const productMap = useMemo(() => {
