@@ -970,7 +970,9 @@ export type ExchangeNewItem = {
 /** One append-only return / exchange record (v2.68.0, Master PRD Phase 6).
  *  Numbers: RET-<DDMMYY>-NNNN / EXC-<DDMMYY>-NNNN. The record IS the credit
  *  note; the ledger carries the negative SELL credit rows + the STOCK_IN
- *  restock rows that reference it by returnId. NEVER deleted or edited. */
+ *  restock rows that reference it by returnId. Never edited; v2.78.0 lets the
+ *  owner delete the RECORD from the admin history list (record-only — the
+ *  ledger/money/stock effects stay; the removal tombstone-syncs). */
 export type ReturnExchange = {
   id: string;
   userId: string;

@@ -121,7 +121,7 @@ function stripSync<T>(row: Record<string, unknown>): T {
  * the cloud on device B.
  */
 async function recordPendingDelete(
-  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories' | 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers' | 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems' | 'labelJobs',
+  storeName: 'products' | 'expenses' | 'cashEntries' | 'serviceTransactions' | 'bills' | 'staffPayments' | 'investments' | 'dueEntries' | 'duePlans' | 'extraIncome' | 'categories' | 'productCodes' | 'adjustments' | 'auditLogs' | 'staffUsers' | 'purchases' | 'purchaseItems' | 'goodsReceipts' | 'goodsReceiptItems' | 'labelJobs' | 'returnExchanges',
   itemId: string,
   userId: string
 ): Promise<void> {
@@ -9234,4 +9234,52 @@ export async function getReturnsSummaryOffline(userId: string): Promise<ReturnsS
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
     .slice(0, 10);
   return { returnCount, exchangeCount, refundTotal, refundCashTotal, todayCount, todayRefund, conditionCounts, recent };
+}
+
+/**
+ * v2.78.0 (owner request) — delete ONE return/exchange ENTRY from the admin
+ * Returns & Exchange history list. RECORD-ONLY by design: the credit-note
+ * record is removed and tombstoned through the normal pendingDeletes
+ * pipeline, so the removal syncs to every device + the cloud mirror, and the
+ * list, stat cards and returns analytics simply stop counting it. The
+ * money/stock effects that were applied when the return was booked are
+ * financial history and stay EXACTLY as they are — the ledger credit/restock
+ * rows (they reference the record by returnId), product stock, serial-registry
+ * states, bill dues and cash payouts are never rewritten here. Because the
+ * per-bill already-returned guard is built from these records, deleting an
+ * entry re-opens that bill's return capacity (the deliberate escape hatch for
+ * booking a corrected return); serialized units stay protected by the
+ * registry status check inside createReturnOffline.
+ */
+export async function deleteReturnExchangeOffline(input: {
+  userId: string;
+  returnId: string;
+  actor?: string;
+}): Promise<{ success: boolean }> {
+  const db = await getOfflineDB();
+  // Single readwrite tx, re-read inside the tx (deleteCategoryOffline
+  // v2.55.0 pattern): a concurrent createReturnOffline against the same bill
+  // resolves this record inside its own tx, so a delete can never interleave
+  // with a booking that is mid-flight on the same rows.
+  const tx = db.transaction(['returnExchanges'], 'readwrite');
+  const row = await tx.objectStore('returnExchanges').get(input.returnId);
+  if (!row || row.userId !== input.userId) {
+    tx.abort();
+    try { await tx.done; } catch { /* aborted as intended */ }
+    throw new Error('Return entry not found');
+  }
+  void tx.objectStore('returnExchanges').delete(input.returnId);
+  await tx.done;
+
+  await recordPendingDelete('returnExchanges', input.returnId, input.userId);
+  void appendAuditLog({
+    userId: input.userId,
+    actor: String(input.actor ?? 'admin').trim().slice(0, 100) || 'admin',
+    action: 'return.delete',
+    entityType: 'returnExchange',
+    entityId: input.returnId,
+    summary: `${row.number} (${row.kind}) entry deleted from the returns list — record-only, money/stock untouched`,
+  });
+  notifyLocalDataChanged(input.userId);
+  return { success: true };
 }

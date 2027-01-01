@@ -7,14 +7,15 @@
  * good → good stock · damaged/defective → the tracked damaged state) and
  * exchanges (credit applied as the replacement bill's discount, difference
  * settled). Every booking is ONE atomic service tx: credit-note SELL rows +
- * restock rows + registry lifecycle + the append-only record. History is
- * never deleted.
+ * restock rows + registry lifecycle + the append-only record. v2.78.0: the
+ * owner can delete an ENTRY from the history list — record-only (the
+ * money/stock effects stay); see deleteReturnExchangeOffline.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Repeat, Search, Undo2 } from 'lucide-react';
+import { Repeat, Search, Trash2, Undo2 } from 'lucide-react';
 import {
-  createReturnOffline, getProductsOffline, listReturnExchangesOffline,
+  createReturnOffline, deleteReturnExchangeOffline, getProductsOffline, listReturnExchangesOffline,
 } from '@/lib/offline-service';
 import { DEFAULT_USER_ID } from '@/lib/local-auth';
 import { useAdminStore } from '@/store/adminStore';
@@ -76,6 +77,11 @@ export default function AdminReturns() {
 
   // detail modal
   const [detail, setDetail] = useState<ReturnExchange | null>(null);
+
+  // v2.78.0 — per-entry delete (record-only; money/stock untouched)
+  const [delTarget, setDelTarget] = useState<ReturnExchange | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
+  const delBusyRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -240,6 +246,26 @@ export default function AdminReturns() {
     }
   };
 
+  const runDelete = async () => {
+    if (!delTarget || delBusyRef.current) return;
+    delBusyRef.current = true;
+    setDelBusy(true);
+    try {
+      await deleteReturnExchangeOffline({
+        userId: DEFAULT_USER_ID,
+        returnId: delTarget.id,
+        actor: 'admin',
+      });
+      adminToast(t('ret.delDone'));
+      setDelTarget(null);
+    } catch (e) {
+      adminToast(e instanceof Error ? e.message : 'Error', 'err');
+    } finally {
+      delBusyRef.current = false;
+      setDelBusy(false);
+    }
+  };
+
   const kindBadge = (r: ReturnExchange) => (
     r.kind === 'exchange'
       ? <Badge tone="orange">{t('ret.kindExchange')}</Badge>
@@ -329,8 +355,11 @@ export default function AdminReturns() {
                     <Td className="text-right tabular-nums font-semibold">₹{Number(r.refundTotal || 0).toLocaleString('en-IN')}</Td>
                     <Td className="text-right tabular-nums text-[var(--psa-sub)]">₹{Number(r.refundCash || 0).toLocaleString('en-IN')}</Td>
                     <Td>
-                      <div className="flex justify-end">
+                      <div className="flex justify-end gap-1.5">
                         <Btn size="sm" variant="outline" onClick={() => setDetail(r)}>{t('ret.detail')}</Btn>
+                        <Btn size="sm" variant="danger" onClick={() => setDelTarget(r)} title={t('ret.del')}>
+                          <Trash2 size={13} />
+                        </Btn>
                       </div>
                     </Td>
                   </tr>
@@ -537,6 +566,34 @@ export default function AdminReturns() {
         <p className="text-xs text-[var(--psa-muted)] mt-2">
           {tab === 'exchange' ? t('ret.confirmExchange') : t('ret.confirmReturn')}
         </p>
+      </Modal>
+
+      {/* v2.78.0 — per-entry delete confirm (record-only) */}
+      <Modal
+        open={!!delTarget}
+        onClose={() => { if (!delBusy) setDelTarget(null); }}
+        title={t('ret.delTitle')}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Btn variant="outline" onClick={() => setDelTarget(null)} disabled={delBusy}>{t('ret.cancel')}</Btn>
+            <Btn variant="danger" onClick={runDelete} disabled={delBusy}>
+              <Trash2 size={14} /> {t('ret.delOk')}
+            </Btn>
+          </div>
+        }
+      >
+        {delTarget && (
+          <div className="space-y-2">
+            <div className="rounded-xl border border-[var(--psa-border)] bg-[var(--psa-soft-slate)] px-3 py-2 text-sm">
+              <div className="flex items-center gap-2">
+                {kindBadge(delTarget)}
+                <span className="font-semibold text-[var(--psa-ink)]">{delTarget.number}</span>
+              </div>
+              <p className="text-xs text-[var(--psa-muted)] mt-1">{delTarget.billNumber} · {delTarget.customerName || 'Walk-in'} · ₹{Number(delTarget.refundTotal || 0).toLocaleString('en-IN')}</p>
+            </div>
+            <p className="text-xs text-[var(--psa-muted)]">{t('ret.delWarn')}</p>
+          </div>
+        )}
       </Modal>
 
       {/* Detail modal */}

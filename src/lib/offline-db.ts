@@ -1042,9 +1042,11 @@ export const offlineSerialItems = {
 
 // ============ RETURNS & EXCHANGES (v2.68.0 — Master PRD Phase 6) ============
 
-/** Append-only credit notes. NO delete / NO update-by-key API on purpose —
- *  a return is financial history, never rewritten (only clearOfflineData /
- *  backup-restore wipe it). */
+/** Append-only credit notes. NO update-by-key API — a return is written once
+ *  by createReturnOffline and never rewritten (only clearOfflineData /
+ *  backup-restore wipe it). v2.78.0: the owner-facing record-only delete
+ *  lives in offline-service (deleteReturnExchangeOffline) and goes through
+ *  the tombstone pipeline; the CRUD surface here stays read/put-only. */
 export const offlineReturnExchanges = {
   getAll: (userId: string) => getAllByUser('returnExchanges', userId),
   getById: async (id: string) => {

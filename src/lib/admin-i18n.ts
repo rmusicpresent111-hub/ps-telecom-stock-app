@@ -1144,6 +1144,12 @@ const D: Record<string, Entry> = {
   'ret.confirmExchange': { bn: 'নিশ্চিত? এক্সচেঞ্জ বিল + ক্রেডিট নোট তৈরি হবে — পার্থক্য হিসাব হবে', en: 'Confirm? An exchange bill + credit note are minted — the difference settles', hi: 'पुष्टि? एक्सचेंज बिल + क्रेडिट नोट बनेंगे — अंतर हिसाब होगा' },
   'ret.exchangeDetail': { bn: 'এক্সচেঞ্জ বিল', en: 'Exchange bill', hi: 'एक्सचेंज बिल' },
   'ret.dueCredit': { bn: 'বাকি থেকে কাটা হয়েছে', en: 'Settled from the due', hi: 'बाकी से समायोजित' },
+  // v2.78.0 — per-entry delete (record-only: the list entry goes, money/stock stay)
+  'ret.del': { bn: 'মুছে ফেলুন', en: 'Delete', hi: 'मिटाएँ' },
+  'ret.delTitle': { bn: 'এন্ট্রি ডিলিট করবেন?', en: 'Delete this entry?', hi: 'यह एंट्री मिटाएँ?' },
+  'ret.delWarn': { bn: 'শুধু এই এন্ট্রিটাই লিস্ট ও রিটার্নের হিসাব থেকে মুছে যাবে — স্টক, টাকা, বিল ও সিরিয়াল রেজিস্ট্রি সব আগের মতোই থাকবে। ডিলিট করলে আর ফেরানো যাবে না।', en: 'Only this entry leaves the list and the returns stats — stock, money, bills and the serial registry stay exactly as they are. Deletion is permanent.', hi: 'केवल यह एंट्री सूची और रिटर्न आँकड़ों से हटेगी — स्टॉक, पैसा, बिल और सीरियल रजिस्ट्री सब अपरिवर्तित रहेंगे। डिलीट स्थायी है।' },
+  'ret.delOk': { bn: 'ডিলিট করুন', en: 'Delete entry', hi: 'डिलीट करें' },
+  'ret.delDone': { bn: 'এন্ট্রি ডিলিট হয়েছে', en: 'Entry deleted', hi: 'एंट्री डिलीट हो गई' },
 
   // ── Master PRD Phase 7 (v2.69.0) — Dashboard, Reports & Business Analytics ──
   'rep.tab.purchasewise': { bn: 'ক্রয় অ্যানালিটিক্স', en: 'Purchase Analytics', hi: 'खरीद विश्लेषण' },
