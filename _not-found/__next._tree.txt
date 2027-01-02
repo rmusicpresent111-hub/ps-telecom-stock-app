@@ -1,0 +1,3 @@
+:HL["/ps-telecom-stock-app/_next/static/chunks/7af0e173cf372ed8.css","style"]
+:HL["/ps-telecom-stock-app/_next/static/chunks/c7cf8ec2e0c43036.css","style"]
+0:{"buildId":"bTr9qp2dO9dthpq0eXR5j","tree":{"name":"","paramType":null,"paramKey":"","hasRuntimePrefetch":false,"slots":{"children":{"name":"/_not-found","paramType":null,"paramKey":"/_not-found","hasRuntimePrefetch":false,"slots":{"children":{"name":"__PAGE__","paramType":null,"paramKey":"__PAGE__","hasRuntimePrefetch":false,"slots":null,"isRootLayout":false}},"isRootLayout":false}},"isRootLayout":true},"staleTime":300}

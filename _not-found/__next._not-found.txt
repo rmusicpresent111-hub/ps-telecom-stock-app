@@ -1,0 +1,4 @@
+1:"$Sreact.fragment"
+2:I[39756,["/ps-telecom-stock-app/_next/static/chunks/bc267848b0bf8dec.js","/ps-telecom-stock-app/_next/static/chunks/db3d4b5ddae5a039.js"],"default"]
+3:I[37457,["/ps-telecom-stock-app/_next/static/chunks/bc267848b0bf8dec.js","/ps-telecom-stock-app/_next/static/chunks/db3d4b5ddae5a039.js"],"default"]
+0:{"buildId":"bTr9qp2dO9dthpq0eXR5j","rsc":["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","template":["$","$L3",null,{}]}]]}],"loading":null,"isPartial":false}

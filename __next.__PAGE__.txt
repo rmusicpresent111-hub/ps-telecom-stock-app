@@ -1,0 +1,9 @@
+1:"$Sreact.fragment"
+2:I[47257,["/ps-telecom-stock-app/_next/static/chunks/db3d4b5ddae5a039.js"],"ClientPageRoot"]
+3:I[52683,["/ps-telecom-stock-app/_next/static/chunks/bc267848b0bf8dec.js","/ps-telecom-stock-app/_next/static/chunks/5feace1a8e4b3469.js","/ps-telecom-stock-app/_next/static/chunks/efc7e43730ac814d.js","/ps-telecom-stock-app/_next/static/chunks/5b0b728c0accb391.js","/ps-telecom-stock-app/_next/static/chunks/92497f3eb077f462.js","/ps-telecom-stock-app/_next/static/chunks/8516d9d876704499.js"],"default"]
+6:I[97367,["/ps-telecom-stock-app/_next/static/chunks/db3d4b5ddae5a039.js"],"OutletBoundary"]
+7:"$Sreact.suspense"
+0:{"buildId":"bTr9qp2dO9dthpq0eXR5j","rsc":["$","$1","c",{"children":[["$","$L2",null,{"Component":"$3","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@4","$@5"]}}],[["$","script","script-0",{"src":"/ps-telecom-stock-app/_next/static/chunks/5feace1a8e4b3469.js","async":true}],["$","script","script-1",{"src":"/ps-telecom-stock-app/_next/static/chunks/efc7e43730ac814d.js","async":true}],["$","script","script-2",{"src":"/ps-telecom-stock-app/_next/static/chunks/5b0b728c0accb391.js","async":true}],["$","script","script-3",{"src":"/ps-telecom-stock-app/_next/static/chunks/92497f3eb077f462.js","async":true}],["$","script","script-4",{"src":"/ps-telecom-stock-app/_next/static/chunks/8516d9d876704499.js","async":true}]],["$","$L6",null,{"children":["$","$7",null,{"name":"Next.MetadataOutlet","children":"$@8"}]}]]}],"loading":null,"isPartial":false}
+4:{}
+5:"$0:rsc:props:children:0:props:serverProvidedParams:params"
+8:null
