@@ -102,6 +102,9 @@ export interface OfflineDBSchema {
       /** v2.66.0 Phase 4 (R4) — tracked damaged state (mirror of the Product
        *  type addition; legacy rows lack it ⇒ 0). NOT sellable stock. */
       damagedQty?: number;
+      /** v2.81.0 Label Center — stickers already generated (mirror of the
+       *  Product type addition; legacy rows lack it ⇒ 0). */
+      labelsGenerated?: number;
       userId: string;
       createdAt: string;
       updatedAt: string;

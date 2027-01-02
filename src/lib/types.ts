@@ -95,6 +95,14 @@ export interface Product {
    *  `quantity` (every report/FIFO/POS surface untouched); damaged units are
    *  managed (restored / written off) via the `damagedMovements` ledger. */
   damagedQty?: number;
+  /** v2.81.0 Label Center — stickers already generated for this product
+   *  (sheet prints, PDF exports and label-job prints each bump it; test
+   *  prints and pending Save-as-Job do NOT). Additive optional — legacy rows
+   *  lack it ⇒ 0 generated. Remaining-to-generate = max(0, quantity −
+   *  labelsGenerated): the GENERATE picker hides products with nothing
+   *  remaining and re-shows them with only the new balance when stock is
+   *  added. NEVER touches stock — a pure label counter. */
+  labelsGenerated?: number;
   userId: string;
   createdAt: string;
   updatedAt: string;

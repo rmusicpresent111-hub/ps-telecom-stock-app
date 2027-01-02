@@ -32,6 +32,7 @@ import {
   verifyLabelJobOffline,
   applyLabelJobOffline,
   deleteLabelJobOffline,
+  bumpLabelGeneratedOffline,
 } from '@/lib/offline-service';
 import {
   LabelSize,
@@ -74,6 +75,14 @@ interface BatchItem {
 }
 
 const MAX_BATCH = 60;
+// v2.81.0 — incremental label generation: per-item copies cap widened 99→999
+// (a high-stock product defaults to its full remaining quantity; the
+// Save-as-Job path chunks at the existing 200/job cap). Remaining-to-generate
+// = good stock − stickers already generated. Printing counts; stock untouched.
+const MAX_ITEM_COPIES = 999;
+const remainingOf = (p: Product): number =>
+  Math.max(0, Math.floor(p.quantity || 0) - Math.floor(p.labelsGenerated || 0));
+const clampCopies = (n: number): number => Math.max(1, Math.min(MAX_ITEM_COPIES, Math.floor(Number(n)) || 1));
 
 type Tab = 'generate' | 'jobs';
 type JobFilter = 'all' | LabelJob['status'];
@@ -127,6 +136,10 @@ export default function LabelsScreen() {
     searchPh: t('labelsSearchPh', language),
     batch: t('labelsBatch', language),
     copies: t('labelsCopies', language),
+    stock: t('labelsStock', language),
+    remaining: t('labelsRemaining', language),
+    printedBefore: t('labelsPrintedBefore', language),
+    allDone: t('labelsAllDone', language),
     size: t('labelsSize', language),
     sizeSmall: t('labelsSizeSmall', language),
     sizeMedium: t('labelsSizeMedium', language),
@@ -237,7 +250,7 @@ export default function LabelsScreen() {
       setBatch((prev) => {
         if (prev.some((b) => b.product.id === labelPrefillProductId)) return prev;
         const p = products.find((x) => x.id === labelPrefillProductId);
-        return p ? [...prev, { product: p, copies: 1 }] : prev;
+        return p ? [...prev, { product: p, copies: clampCopies(remainingOf(p)) }] : prev;
       });
     }
     // products intentionally read once here — the effect consumes the handoff
@@ -251,7 +264,7 @@ export default function LabelsScreen() {
         toast.error(labels.tooMany);
         return prev;
       }
-      return [...prev, { product: p, copies: 1 }];
+      return [...prev, { product: p, copies: clampCopies(remainingOf(p)) }];
     });
     toast.success(labels.added);
     setSearch('');
@@ -265,10 +278,27 @@ export default function LabelsScreen() {
   const changeCopies = useCallback((productId: string, delta: number) => {
     setBatch((prev) => prev.map((b) =>
       b.product.id === productId
-        ? { ...b, copies: Math.max(1, Math.min(99, b.copies + delta)) }
+        ? { ...b, copies: clampCopies(b.copies + delta) }
         : b,
     ));
   }, []);
+
+  // v2.81.0 — keep batch cards in sync with freshly loaded products so the
+  // stock / already-printed / remaining counters stay truthful after a print
+  // bump or a stock edit (the product objects themselves are replaced, the
+  // chosen copies never move).
+  useEffect(() => {
+    setBatch((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((b) => {
+        const fresh = products.find((p) => p.id === b.product.id);
+        if (fresh && fresh !== b.product) { changed = true; return { ...b, product: fresh }; }
+        return b;
+      });
+      return changed ? next : prev;
+    });
+  }, [products]);
 
   // ---------- internal QR generation (no-code products) ----------
   const generateQr = useCallback(async (productId: string, silent = false) => {
@@ -291,18 +321,25 @@ export default function LabelsScreen() {
   }, [user?.id, loadData, labels.qrOk, labels.error]);
 
   // ---------- search suggestions ----------
-  const suggestions = useMemo(() => {
+  // v2.81.0 — only products with labels REMAINING are offered; fully-labeled
+  // matches are counted separately so the picker can explain WHY the list is
+  // empty (owner rule: generate once → hidden until new stock arrives).
+  const searchLists = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return [];
-    return products
-      .filter((p) =>
-        (p.name || '').toLowerCase().includes(q) ||
-        (p.boxNumber || '').toLowerCase().includes(q) ||
-        (p.barcode || '').toLowerCase().includes(q) ||
-        (p.sku || '').toLowerCase().includes(q))
-      .filter((p) => !batch.some((b) => b.product.id === p.id))
-      .slice(0, 8);
+    const matches = !q ? [] : products.filter((p) =>
+      (p.name || '').toLowerCase().includes(q) ||
+      (p.boxNumber || '').toLowerCase().includes(q) ||
+      (p.barcode || '').toLowerCase().includes(q) ||
+      (p.sku || '').toLowerCase().includes(q));
+    return {
+      suggestions: matches
+        .filter((p) => remainingOf(p) > 0)
+        .filter((p) => !batch.some((b) => b.product.id === p.id))
+        .slice(0, 8),
+      doneCount: matches.filter((p) => remainingOf(p) <= 0 && !batch.some((b) => b.product.id === p.id)).length,
+    };
   }, [search, products, batch]);
+  const suggestions = searchLists.suggestions;
 
   // ---------- code image cache ----------
   const imgCacheRef = useRef(new Map<string, string>());
@@ -363,10 +400,13 @@ export default function LabelsScreen() {
   }, [batch, codes, imageFor]);
 
   const totalLabels = useMemo(
-    () => batch.reduce((sum, b) => sum + Math.max(1, Math.min(99, b.copies)), 0),
+    () => batch.reduce((sum, b) => sum + clampCopies(b.copies), 0),
     [batch],
   );
   const grid = labelGrid(size, custom);
+
+  // v2.81.0 — every active product fully labeled → gentle explainer chip
+  const allLabeled = !loading && products.length > 0 && products.every((p) => remainingOf(p) === 0);
 
   // Ready batch = products that actually carry a printable code (used by the
   // sticky bar + Save-as-Job — declared BEFORE the callbacks that read it).
@@ -390,12 +430,23 @@ export default function LabelsScreen() {
       });
       if (res.skipped > 0) toast.warning(`${res.skipped} ${labels.skipped}`);
       toast.success(`${res.printed} ${labels.printOk}`);
+      // v2.81.0 — real stickers came out: count them per product (remaining
+      // shrinks; fully-labeled products leave the picker until new stock).
+      // Non-fatal: the counter is bookkeeping — the labels themselves are out.
+      if (user?.id && batchReady.length > 0) {
+        await bumpLabelGeneratedOffline(
+          user.id,
+          batchReady.map((b) => ({ productId: b.product.id, add: clampCopies(b.copies) })),
+        ).catch(() => {});
+        setBatch([]);
+        await loadData();
+      }
     } catch (err) {
       toast.error((err as Error).message || labels.error);
     } finally {
       setBusy(null);
     }
-  }, [batch, busy, buildCards, language, shopName, size, custom, showPrice, showShop, labels]);
+  }, [batch, busy, buildCards, language, shopName, size, custom, showPrice, showShop, labels, user?.id, batchReady, loadData]);
 
   const handlePdf = useCallback(async () => {
     if (batch.length === 0 || busy) return;
@@ -416,14 +467,25 @@ export default function LabelsScreen() {
       });
       if (res.skipped > 0) toast.warning(`${res.skipped} ${labels.skipped}`);
       toast.success(`${res.labels} ${labels.pdfOk}`);
+      // v2.81.0 — same bump as the sheet print (PDF labels count as generated)
+      if (user?.id && batchReady.length > 0) {
+        await bumpLabelGeneratedOffline(
+          user.id,
+          batchReady.map((b) => ({ productId: b.product.id, add: clampCopies(b.copies) })),
+        ).catch(() => {});
+        setBatch([]);
+        await loadData();
+      }
     } catch (err) {
       toast.error((err as Error).message || labels.error);
     } finally {
       setBusy(null);
     }
-  }, [batch, busy, buildCards, language, shopName, size, custom, showPrice, showShop, labels]);
+  }, [batch, busy, buildCards, language, shopName, size, custom, showPrice, showShop, labels, user?.id, batchReady, loadData]);
 
-  // Phase 3 — thermal-sized SINGLE test print (no A4 sheet)
+  // Phase 3 — thermal-sized SINGLE test print (no A4 sheet).
+  // v2.81.0: deliberately does NOT bump labelsGenerated — a one-sticker test
+  // is not batch generation, so the product stays in the picker.
   const handleTestPrint = useCallback(async () => {
     if (batch.length === 0 || busy) return;
     setBusy('test');
@@ -454,17 +516,23 @@ export default function LabelsScreen() {
     try {
       let n = 0;
       for (const b of batchReady) {
-        await createLabelJobOffline({
-          userId: user.id,
-          productId: b.product.id,
-          quantity: b.copies,
-          sizeKey: size,
-          custom: size === 'custom' ? custom : undefined,
-          showPrice,
-          showShop,
-          sourceType: 'manual',
-        });
-        n += 1;
+        // v2.81.0 — quantities above the 200-per-job cap are split into
+        // several queued jobs (same product, sequential chunks) instead of
+        // failing; the jobs tab still shows exact per-job counters.
+        const total = clampCopies(b.copies);
+        for (let done = 0; done < total; done += MAX_LABELS_PER_JOB) {
+          await createLabelJobOffline({
+            userId: user.id,
+            productId: b.product.id,
+            quantity: Math.min(MAX_LABELS_PER_JOB, total - done),
+            sizeKey: size,
+            custom: size === 'custom' ? custom : undefined,
+            showPrice,
+            showShop,
+            sourceType: 'manual',
+          });
+          n += 1;
+        }
       }
       toast.success(`${n} × ${labels.ljSaveJobOk}`);
       await loadData();
@@ -555,6 +623,12 @@ export default function LabelsScreen() {
         filename: `label-job-${job.quantity}x-${Date.now()}.pdf`,
       });
       const res = await printLabelJobOffline({ userId: user.id, jobId: job.id, count, printedBy: shopName });
+      // v2.81.0 — job stickers physically printed: count them against the
+      // product too (same doctrine as sheet/PDF generation; receiving-created
+      // jobs included). Non-fatal bookkeeping.
+      if (user?.id && res.printedNow > 0) {
+        await bumpLabelGeneratedOffline(user.id, [{ productId: job.productId, add: res.printedNow }]).catch(() => {});
+      }
       toast.success(`${res.printedNow} × ${labels.ljPrintOk}`);
       await loadData();
     } catch (err) {
@@ -710,6 +784,11 @@ export default function LabelsScreen() {
                             {r.barcode || r.qr || labels.noCode}
                           </p>
                         </div>
+                        {/* v2.81.0 — stock on hand + labels still to generate */}
+                        <div className="text-right shrink-0 mr-1">
+                          <p className="text-[11px] font-bold text-emerald-400 leading-tight">{remainingOf(p)}</p>
+                          <p className="text-[9px] text-white/40 leading-tight">{labels.stock} {p.quantity || 0}</p>
+                        </div>
                         <Plus size={15} className="text-emerald-400 shrink-0" />
                       </button>
                     );
@@ -717,7 +796,15 @@ export default function LabelsScreen() {
                 </div>
               )}
               {search.trim() && suggestions.length === 0 && !loading && (
-                <p className="text-xs text-white/40 text-center py-3">{labels.noData}</p>
+                searchLists.doneCount > 0 ? (
+                  <p className="text-[11px] text-emerald-400/80 text-center py-3 px-2">{labels.allDone}</p>
+                ) : (
+                  <p className="text-xs text-white/40 text-center py-3">{labels.noData}</p>
+                )
+              )}
+              {/* v2.81.0 — every active product fully labeled */}
+              {!search.trim() && allLabeled && (
+                <p className="text-[11px] text-emerald-400/80 text-center py-2 px-2">{labels.allDone}</p>
               )}
             </motion.div>
 
@@ -823,6 +910,14 @@ export default function LabelsScreen() {
                             className="flex-1 min-w-0 text-left"
                           >
                             <p className="text-sm truncate text-white/90">{b.product.name || '-'}</p>
+                            {/* v2.81.0 — stock / already-printed / still-to-print */}
+                            <p className="text-[10px] text-white/40 mt-0.5">
+                              {labels.stock} <b className="text-white/70">{b.product.quantity || 0}</b>
+                              {(b.product.labelsGenerated ?? 0) > 0 && (
+                                <> · {labels.printedBefore} <b className="text-white/70">{b.product.labelsGenerated}</b></>
+                              )}
+                              {' '}· {labels.remaining} <b className="text-emerald-400">{remainingOf(b.product)}</b>
+                            </p>
                           </button>
                           <button
                             onClick={() => removeFromBatch(b.product.id)}

@@ -388,6 +388,11 @@ export type TranslationKeys = {
   labelsSearchPh: string;
   labelsBatch: string;
   labelsCopies: string;
+  /** v2.81.0 — per-product stock qty + remaining-label counters in the GENERATE picker */
+  labelsStock: string;
+  labelsRemaining: string;
+  labelsPrintedBefore: string;
+  labelsAllDone: string;
   labelsSize: string;
   labelsSizeSmall: string;
   labelsSizeMedium: string;
@@ -944,6 +949,10 @@ const translations: Record<Language, TranslationKeys> = {
     labelsSearchPh: 'প্রোডাক্ট খুঁজুন (নাম/বক্স/কোড)...',
     labelsBatch: 'ব্যাচ',
     labelsCopies: 'কপি',
+    labelsStock: 'স্টক',
+    labelsRemaining: 'বাকি লেবেল',
+    labelsPrintedBefore: 'আগে ছাপা',
+    labelsAllDone: 'সব প্রোডাক্টের লেবেল তৈরি হয়ে গেছে — নতুন স্টক অ্যাড করলে বাকি লেবেলগুলো আবার এখানে দেখা যাবে',
     labelsSize: 'লেবেল সাইজ',
     labelsSizeSmall: 'ছোট',
     labelsSizeMedium: 'মাঝারি',
@@ -1498,6 +1507,10 @@ const translations: Record<Language, TranslationKeys> = {
     labelsSearchPh: 'Search product (name/box/code)...',
     labelsBatch: 'Batch',
     labelsCopies: 'Copies',
+    labelsStock: 'Stock',
+    labelsRemaining: 'Labels left',
+    labelsPrintedBefore: 'Printed before',
+    labelsAllDone: 'Every product is labeled — add new stock and the remaining labels will appear here again',
     labelsSize: 'Label size',
     labelsSizeSmall: 'Small',
     labelsSizeMedium: 'Medium',
@@ -2052,6 +2065,10 @@ const translations: Record<Language, TranslationKeys> = {
     labelsSearchPh: 'प्रोडक्ट खोजें (नाम/बॉक्स/कोड)...',
     labelsBatch: 'बैच',
     labelsCopies: 'कॉपी',
+    labelsStock: 'स्टॉक',
+    labelsRemaining: 'बाकी लेबल',
+    labelsPrintedBefore: 'पहले छपा',
+    labelsAllDone: 'सभी प्रोडक्ट के लेबल बन गए — नया स्टॉक जोड़ने पर बाकी लेबल फिर यहाँ दिखेंगे',
     labelsSize: 'लेबल साइज़',
     labelsSizeSmall: 'छोटा',
     labelsSizeMedium: 'मध्यम',

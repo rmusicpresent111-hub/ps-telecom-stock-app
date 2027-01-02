@@ -1084,6 +1084,44 @@ export async function updateProductOffline(id: string, updates: Partial<Product>
   return { product: prodData as Product };
 }
 
+// v2.81.0 Label Center — bump the "labels already generated" counter after
+// real stickers came out (A4 sheet print, PDF export, label-job print).
+// ONE readwrite tx for the whole batch; every row is re-read INSIDE the tx
+// so a concurrent edit can never be clobbered; only `labelsGenerated`,
+// `updatedAt` and the sync flags are written — stock, prices, serials and
+// every other field pass through untouched (owner rule: no data loss).
+// Rows missing / owned by another account are skipped silently: the labels
+// themselves already printed, and history keeps its own snapshots.
+export async function bumpLabelGeneratedOffline(
+  userId: string,
+  items: { productId: string; add: number }[],
+): Promise<{ bumped: number }> {
+  const clean = items
+    .map((it) => ({ productId: it.productId, add: Math.max(0, Math.floor(Number(it.add)) || 0) }))
+    .filter((it) => it.add > 0);
+  if (clean.length === 0) return { bumped: 0 };
+  const db = await getOfflineDB();
+  const now = Date.now();
+  const tx = db.transaction('products', 'readwrite');
+  const store = tx.objectStore('products');
+  let bumped = 0;
+  for (const it of clean) {
+    const p = await store.get(it.productId);
+    if (!p || p.userId !== userId) continue;
+    store.put({
+      ...p,
+      labelsGenerated: Math.max(0, (Number(p.labelsGenerated) || 0) + it.add),
+      updatedAt: new Date().toISOString(),
+      _synced: now,
+      _dirty: now,
+    } as OfflineDBSchema['products']['value']);
+    bumped += 1;
+  }
+  await tx.done;
+  if (bumped > 0) notifyLocalDataChanged(userId);
+  return { bumped };
+}
+
 export async function deleteProductOffline(id: string, userId: string): Promise<{ message: string }> {
   // Ownership check — a product must never be deleted by a different account
   // on a shared device. The delete itself runs in a single atomic
